@@ -20,8 +20,27 @@ const EXTENSIONS: Record<AssetMime, string> = {
   "image/gif": "gif",
 };
 
-/** Room left in a 255-byte name for `-images` (and a little margin). */
-const MAX_FOLDER_STEM = 240;
+/** A file name's limit on every OS we ship to, in UTF-8 bytes. */
+const MAX_NAME_BYTES = 255;
+/** `-images`, plus `-100`: the longest suffix a taken name can get. */
+const FOLDER_SUFFIX_BYTES = "-images".length + "-100".length;
+
+const utf8 = new TextEncoder();
+
+/**
+ * `text` cut to at most `max` UTF-8 bytes, on a code point boundary (an
+ * emoji or a CJK character is never split, so no lone surrogate).
+ */
+export function truncateUtf8(text: string, max: number): string {
+  let bytes = 0;
+  let out = "";
+  for (const char of text) {
+    bytes += utf8.encode(char).byteLength;
+    if (bytes > max) break;
+    out += char;
+  }
+  return out;
+}
 
 /** `3-1a2b3c4d.png`: the image's place in the document, digest and type. */
 export function exportImageFileName(
@@ -35,13 +54,15 @@ export function exportImageFileName(
 /**
  * The image folder beside an exported Markdown file: `Q4 plan.md` →
  * `Q4 plan-images`. Built from the name the person saved under (already a
- * legal file name there), minus its extension.
+ * legal file name there), minus its extension, cut so the folder's name,
+ * with a `-2` … `-100` suffix if it is taken, stays within 255 UTF-8 bytes.
  */
 export function imageFolderName(markdownFileName: string): string {
   const dot = markdownFileName.lastIndexOf(".");
-  const stem = (dot > 0 ? markdownFileName.slice(0, dot) : markdownFileName)
-    .slice(0, MAX_FOLDER_STEM)
-    .trim();
+  const stem = truncateUtf8(
+    dot > 0 ? markdownFileName.slice(0, dot) : markdownFileName,
+    MAX_NAME_BYTES - FOLDER_SUFFIX_BYTES,
+  ).trim();
   return `${stem || "Untitled"}-images`;
 }
 

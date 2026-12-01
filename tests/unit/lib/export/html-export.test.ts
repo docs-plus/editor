@@ -13,6 +13,7 @@ import {
   imageDataUrl,
   imageFolderName,
   relativeImageLink,
+  truncateUtf8,
 } from "@/lib/export/export-images";
 import { documentToHtml } from "@/lib/export/html-export";
 
@@ -67,7 +68,29 @@ describe("documentToHtml", () => {
     expect(html).not.toContain("contenteditable");
     expect(html).toContain('href="https://example.com"');
     expect(html).toContain(`src="asset:sha256-${HEX}"`);
+    expect(html).toContain("img-src data:;");
     expect(documentToHtml(doc(), "x")).toBe(documentToHtml(doc(), "x"));
+  });
+
+  test("a remote image becomes a link: opening the page requests nothing", () => {
+    const html = documentToHtml(
+      doc(
+        {
+          type: "image",
+          attrs: { src: "https://images.example.com/a.png", alt: "Map" },
+        },
+        {
+          type: "image",
+          attrs: { src: "https://images.example.com/b.png", alt: "" },
+        },
+      ),
+      "Trip",
+    );
+    expect(html).not.toMatch(/<img[^>]+src="https:/);
+    expect(html).toContain('<a href="https://images.example.com/a.png"');
+    expect(html).toContain(">Map</a>");
+    expect(html).toContain(">https://images.example.com/b.png</a>");
+    expect(html).not.toContain("img-src data: https:");
   });
 });
 
@@ -80,7 +103,23 @@ describe("export image names", () => {
   test("the folder follows the saved name; links survive spaces and parentheses", () => {
     expect(imageFolderName("Plan (v2).md")).toBe("Plan (v2)-images");
     expect(imageFolderName(".md")).toBe(".md-images");
-    expect(imageFolderName("x".repeat(300)).length).toBeLessThanOrEqual(255);
+    const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
+    for (const long of [
+      "x".repeat(300),
+      "計画".repeat(100),
+      "🙂".repeat(100),
+    ]) {
+      const folder = imageFolderName(`${long}.md`);
+      expect(bytes(`${folder}-100`)).toBeLessThanOrEqual(255);
+      expect(folder.endsWith("-images")).toBe(true);
+      // No lone surrogate: the name round-trips through UTF-8.
+      expect(new TextDecoder().decode(new TextEncoder().encode(folder))).toBe(
+        folder,
+      );
+      expect(folder.isWellFormed()).toBe(true);
+    }
+    expect(truncateUtf8("a🙂b", 4)).toBe("a");
+    expect(truncateUtf8("a🙂b", 5)).toBe("a🙂");
     expect(relativeImageLink("Plan (v2)-images", "1-ab.png")).toBe(
       "Plan%20%28v2%29-images/1-ab.png",
     );
