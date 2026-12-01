@@ -10,6 +10,7 @@ import {
   getLocalDocStore,
   LOCAL_ORIGIN,
   type LocalBinding,
+  OFFLINE_CLEARED_CHANNEL,
   OFFLINE_EDIT_BUDGET_BYTES,
   removeLocalCopy,
 } from "@/lib/offline";
@@ -317,12 +318,19 @@ export function forgetLocalCopy(name: string): void {
 
 /**
  * Writes every pending offline copy now (page hidden or closing, or before
- * a reload). Settles once every write has finished or failed.
+ * a reload); with `force`, every open document's copy, pending or not
+ * (another tab deleted the offline copies). Settles once every write has
+ * finished or failed.
  */
-export async function flushAllLocalCopies(): Promise<void> {
+export async function flushAllLocalCopies(force = false): Promise<void> {
   await Promise.allSettled(
-    [...sessions.values()].map((entry) => entry.binding?.flush()),
+    [...sessions.values()].map((entry) => entry.binding?.flush(force)),
   );
+}
+
+if (typeof BroadcastChannel !== "undefined") {
+  new BroadcastChannel(OFFLINE_CLEARED_CHANNEL).onmessage = () =>
+    void flushAllLocalCopies(true);
 }
 
 if (typeof window !== "undefined") {

@@ -269,8 +269,9 @@ export class LocalDocStore {
 
   /**
    * "Delete offline copies": every copy except this server's copies of the
-   * documents in `keep` (open, or with edits not yet on the server; the
-   * same set `prune` never touches). Other servers' copies go too.
+   * documents in `keep` (the same rule as `prune`'s `keep` argument: the
+   * documents this tab has open or holds unsynced edits for). Other
+   * servers' copies go too.
    */
   async clearExcept(keep: ReadonlySet<string>): Promise<void> {
     if (keep.size === 0) return this.clear();
@@ -347,8 +348,11 @@ export class LocalDocStore {
 export type LocalBinding = {
   /** Resolves once the local copy (if any) is applied; true if it had content. */
   hydrated: Promise<boolean>;
-  /** Writes pending changes now. */
-  flush(): Promise<void>;
+  /**
+   * Writes pending changes now; with `force`, writes the copy even when
+   * nothing is pending (another tab deleted the offline copies).
+   */
+  flush(force?: boolean): Promise<void>;
   destroy(): void;
 };
 
@@ -447,9 +451,9 @@ export function bindLocalCopy(
 
   return {
     hydrated,
-    async flush() {
+    async flush(force = false) {
       await migration;
-      if (!timer) return;
+      if (!timer && !force) return;
       clearTimeout(timer);
       await write();
     },

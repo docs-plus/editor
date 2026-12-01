@@ -24,9 +24,9 @@ export function OfflineDataControl() {
   const onDelete = async () => {
     setStatus("deleting");
     try {
-      // The rule the Settings dialog follows: keep what this tab has open
-      // or unsynced. /privacy has no document open, so that is none; a
-      // document open in another tab writes its copy again on its next save.
+      // Same rule as `prune`'s `keep` argument: what this tab has open or
+      // unsynced, which on /privacy is nothing. Every other open tab is
+      // told and saves its open documents' copies again at once.
       await clearOfflineData(new Set());
       setStatus("deleted");
     } catch {

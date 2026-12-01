@@ -247,7 +247,7 @@ test.describe("web Settings dialog", () => {
       .getByRole("button", { name: "Delete offline copies…" })
       .click();
     await expect(
-      dialog.getByText(/changes not yet saved to the server, are kept/),
+      dialog.getByText(/other open tabs save theirs again/),
     ).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog
@@ -265,6 +265,43 @@ test.describe("web Settings dialog", () => {
     await expect(
       dialog.getByRole("link", { name: /Privacy policy/ }),
     ).toHaveAttribute("href", "/privacy");
+  });
+
+  test("Privacy: after a delete, another open tab saves its document's copy again", async ({
+    context,
+    page,
+  }) => {
+    const otherDoc = `settings-other-${Date.now()}`;
+    const other = await context.newPage();
+    await open(other, "new", { docId: otherDoc });
+    await typeInNewParagraphAtEnd(other, "other-tab-marker");
+    await expect
+      .poll(() => storedCopies(other), { timeout: 10_000 })
+      .toContain(otherDoc);
+    // Let the other tab's debounced save finish: nothing stays pending.
+    await other.waitForTimeout(1500);
+
+    const docId = `settings-this-${Date.now()}`;
+    await open(page, "new", { docId });
+    await expect
+      .poll(() => storedCopies(page), { timeout: 10_000 })
+      .toContain(docId);
+    const dialog = await openFromMore(page);
+    await dialog.getByRole("tab", { name: "Privacy" }).click();
+    await dialog
+      .getByRole("button", { name: "Delete offline copies…" })
+      .click();
+    await dialog
+      .getByRole("button", { name: "Delete offline copies", exact: true })
+      .click();
+    await expect(
+      dialog.getByText("Offline copies deleted from this browser."),
+    ).toBeVisible();
+    // Deleted here (not open in this tab), then written again by its tab.
+    await expect
+      .poll(() => storedCopies(page), { timeout: 10_000 })
+      .toEqual(expect.arrayContaining([docId, otherDoc]));
+    await other.close();
   });
 
   test("the Page popover's Page settings… opens Settings on Page", async ({

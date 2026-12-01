@@ -65,12 +65,18 @@ export function sweepLocalCopies(
 }
 
 /**
+ * Told on this channel after "Delete offline copies": every tab writes its
+ * open documents' copies again at once (`flushAllLocalCopies(true)`).
+ */
+export const OFFLINE_CLEARED_CHANNEL = "tinydocy-offline-cleared";
+
+/**
  * Deletes the offline copies on this device ("Delete offline copies"),
  * including the images cached by shared-document pages (`/s/`, P4.3+),
- * except `keep`: the documents this tab has open or holds unsynced edits
- * for (`liveSessionNames()`), whose copy may be the only one of those
- * edits. Documents open in other tabs write their copy again on their next
- * save.
+ * except `keep` (the same rule as `prune`'s `keep` argument: the documents
+ * this tab has open or holds unsynced edits for, `liveSessionNames()`).
+ * Then it tells every other tab, which writes its open documents' copies
+ * again. Edits made offline in documents open in no tab are lost.
  */
 export async function clearOfflineData(
   keep: ReadonlySet<string>,
@@ -79,4 +85,8 @@ export async function clearOfflineData(
     getLocalDocStore()?.clearExcept(keep),
     deleteShareAssetCache(),
   ]);
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(OFFLINE_CLEARED_CHANNEL);
+  channel.postMessage("cleared");
+  channel.close();
 }

@@ -5,8 +5,9 @@
  * 24, §4.2): Share anonymous usage statistics (the consent the banner and
  * /privacy already keep, off until turned on, and locked off when the
  * browser sends Global Privacy Control or Do Not Track), Delete offline
- * copies… (with a confirmation step; open documents and ones with
- * changes not yet on the server keep theirs), and the privacy policy.
+ * copies… (with a confirmation step: documents open in this tab keep
+ * their copy, other open tabs save theirs again, and offline edits in
+ * documents open nowhere are lost), and the privacy policy.
  */
 import { useEffect, useState } from "react";
 
@@ -26,7 +27,7 @@ import { clearOfflineData, OFFLINE_CACHE_ENABLED } from "@/lib/offline";
 import { SettingRow, SettingSwitch } from "../controls";
 
 export const DELETE_CONFIRM_TEXT =
-  "Delete the offline copies in this browser? Documents open here, and documents with changes not yet saved to the server, are kept.";
+  "Delete the offline copies in this browser? Documents open in this tab keep their copy, and other open tabs save theirs again. Edits made offline in documents that aren't open right now are lost.";
 
 export const USAGE_HINTS = {
   on: "Counts pages visited, without document names or content. Off until you turn it on.",
@@ -88,7 +89,8 @@ function OfflineCopiesRow() {
   const onDelete = async () => {
     setStatus("deleting");
     try {
-      // Open documents and unsynced edits keep their copy (as `prune`).
+      // Same rule as `prune`'s `keep` argument: this tab's open documents
+      // keep their copy; other tabs save theirs again when told.
       await clearOfflineData(liveSessionNames());
       setStatus("deleted");
     } catch {
