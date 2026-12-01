@@ -33,7 +33,7 @@ since the previous tag.
 
 Nothing can insert a chip yet: pasting chip HTML makes one only with
 `NEXT_PUBLIC_DOC_CHIPS=1` (off), and the picker's Insert as comes with the
-next PR. Editor chunk group: +14 B (the `linkHost.extensions` spread,
+next PR. Editor chunk group: +17 B (the `linkHost.extensions` spread,
 inside LK1's 60 B ledger line).
 
 **Deploy:** none.
