@@ -21,9 +21,9 @@ since the previous tag.
   re-renders only when the list of headings or a drag changes. Drag and
   drop, section moves, folding and filtering work as before. In the
   desktop app at 8 MiB, typing p95 in the title drops from 1,230 to
-  836 ms, and to 164 ms with the other LD1 changes (spike B0's scripts,
-  interleaved with `main`). Editor chunk +658 B gz (ledger line
-  recorded).
+  836 ms, and to 164 ms with the other LD1 changes (interleaved runs against `main`:
+  `docs/research/spike-evidence/b0/ld1-interleaved/`, #269). Editor chunk +658 B gz (ledger line
+  recorded; +1,153 B for the four LD1 changes together).
 
 **Deploy:** none.
 
