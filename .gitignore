@@ -65,6 +65,8 @@ db-soak-test.sqlite-shm
 
 # Pseudo-locale catalogs, built by `bun run i18n:pseudo` (scripts/i18n/pseudo.ts)
 /locales/pseudo/
+# Translation work lists, written by `bun run i18n:draft` (scripts/i18n/draft.ts)
+/.i18n-drafts/
 
 # Built by scripts/build-workers.ts (postinstall, dev, build)
 /public/workers/

@@ -330,8 +330,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   opens (or the page's when opened from code); the bubble's own
  *   provider, which was lazy, goes (clean builds on
  *   fix/bubble-submenu-chevron at 4825735: +23,336 → +23,537 B).
+ * - L1a `lazyWithMessages` (languages §3.7, `feat/l1a-lazy-messages`):
+ *   +88 B, over L1a's 400 B line (L2a spent it). The helper in
+ *   `lib/i18n/lazy-messages.ts` and its wrap of the editor's surface
+ *   loaders (colour, Insert, identity dialog, bubble, menu bodies, "/"
+ *   menu, palette, with `actions` and `reasons` where rows are registry
+ *   actions); the loader map and catalogs stay behind `import()`. The
+ *   English `core` catalog now ships as a lazy chunk holding
+ *   `EDITOR_MARKER` too, so the editor chunk is the largest one with it.
+ *   Clean builds on feat/l2-chrome at 81c08bc: +21,280 → +21,368 B.
+ *   7,360 + 88 = 7,448.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_261;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_349;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -398,9 +408,14 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
   const sources = new Map(
     scripts.map((name) => [name, readFileSync(join(chunksDir, name), "utf8")]),
   );
-  const editor = scripts.find((name) =>
-    sources.get(name)?.includes(EDITOR_MARKER),
-  );
+  // The English `core` catalog holds the marker too: a small lazy chunk
+  // that `lazyWithMessages` never fetches in English. The editor's own
+  // chunk is by far the largest that holds it.
+  const editor = scripts
+    .filter((name) => sources.get(name)?.includes(EDITOR_MARKER))
+    .sort(
+      (a, b) => (sources.get(b)?.length ?? 0) - (sources.get(a)?.length ?? 0),
+    )[0];
   if (!editor) throw new Error(`No chunk contains "${EDITOR_MARKER}".`);
 
   const editorPath = `static/chunks/${editor}`;

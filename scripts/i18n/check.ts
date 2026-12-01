@@ -99,6 +99,66 @@ function diffKeys(
   return changed.length > 5 ? `${shown} and ${changed.length - 5} more` : shown;
 }
 
+/**
+ * What is wrong with one message in `locale`, by the shared rules (ICU
+ * subset, banned literals, the `core` limits, plural categories). `parse`
+ * is set when the message doesn't parse, so nothing else was checked.
+ */
+export function messageProblems(
+  locale: string,
+  key: string,
+  text: string,
+): string[] & { parse?: true } {
+  const problems: string[] & { parse?: true } = [];
+  try {
+    parseMessage(text);
+  } catch (error) {
+    problems.push((error as Error).message);
+    problems.parse = true;
+    return problems;
+  }
+  for (const [pattern, what] of BANNED) {
+    if (pattern.test(text)) problems.push(`banned ${what}`);
+  }
+  if (namespaceOf(key) === "core") {
+    if (!isSimpleMessage(text)) {
+      problems.push(
+        "core messages use only {name} (no plural, select, number, date or tags)",
+      );
+    }
+    if (CORE_ESCAPE.test(text)) {
+      problems.push(
+        "core messages can't use ICU apostrophe escapes ('' '{ '}): t-core prints them as written",
+      );
+    }
+  }
+  const needed = new Intl.PluralRules(locale).resolvedOptions()
+    .pluralCategories;
+  for (const plural of pluralCategoriesUsed(text)) {
+    const missing = needed.filter(
+      (category) => !plural.categories.includes(category),
+    );
+    if (missing.length) {
+      problems.push(
+        `plural {${plural.name}} needs ${missing.join(", ")} for ${locale}`,
+      );
+    }
+  }
+  return problems;
+}
+
+/** A translation must keep the English placeholders and tags, no more. */
+export function placeholderProblem(
+  english: string,
+  translation: string,
+): string | null {
+  const want = [...messageArguments(english)].sort().join(", ");
+  const have = [...messageArguments(translation)].sort().join(", ");
+  return want === have
+    ? null
+    : `placeholders [${have}] differ from English [${want}]`;
+}
+
 export function checkCatalogs(
   root: string,
   {
@@ -163,40 +223,9 @@ export function checkCatalogs(
   }
   const checkMessage = (locale: string, key: string, text: string) => {
     const at = `${LOCALES_DIR}/${locale}: "${key}"`;
-    try {
-      parseMessage(text);
-    } catch (error) {
-      errors.push(`${at}: ${(error as Error).message}`);
-      return false;
-    }
-    for (const [pattern, what] of BANNED) {
-      if (pattern.test(text)) errors.push(`${at}: banned ${what}`);
-    }
-    if (namespaceOf(key) === "core") {
-      if (!isSimpleMessage(text)) {
-        errors.push(
-          `${at}: core messages use only {name} (no plural, select, number, date or tags)`,
-        );
-      }
-      if (CORE_ESCAPE.test(text)) {
-        errors.push(
-          `${at}: core messages can't use ICU apostrophe escapes ('' '{ '}): t-core prints them as written`,
-        );
-      }
-    }
-    const needed = new Intl.PluralRules(locale).resolvedOptions()
-      .pluralCategories;
-    for (const plural of pluralCategoriesUsed(text)) {
-      const missing = needed.filter(
-        (category) => !plural.categories.includes(category),
-      );
-      if (missing.length) {
-        errors.push(
-          `${at}: plural {${plural.name}} needs ${missing.join(", ")} for ${locale}`,
-        );
-      }
-    }
-    return true;
+    const problems = messageProblems(locale, key, text);
+    for (const problem of problems) errors.push(`${at}: ${problem}`);
+    return !problems.parse;
   };
   for (const [key, text] of sourceText) {
     checkMessage(SOURCE_LOCALE_DIR, key, text);
@@ -238,13 +267,8 @@ export function checkCatalogs(
           continue;
         }
         if (!checkMessage(locale, key, entry.text)) continue;
-        const want = [...messageArguments(source)].sort().join(", ");
-        const have = [...messageArguments(entry.text)].sort().join(", ");
-        if (want !== have) {
-          errors.push(
-            `${at}: placeholders [${have}] differ from English [${want}]`,
-          );
-        }
+        const differ = placeholderProblem(source, entry.text);
+        if (differ) errors.push(`${at}: ${differ}`);
         if (entry.src !== sourceHash(source)) {
           warnings.push(`${at} is stale: its English has changed`);
         }

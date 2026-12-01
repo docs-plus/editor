@@ -27,6 +27,7 @@ const FORBIDDEN = [
 /** The only `lib/i18n` files the editor chunk may carry (L1a's ledger line). */
 const EAGER_I18N = [
   "lib/i18n/dir.ts",
+  "lib/i18n/lazy-messages.ts",
   "lib/i18n/registry-labels.ts",
   "lib/i18n/t-core.ts",
 ];
@@ -57,13 +58,25 @@ describe("the eager i18n modules", () => {
   // The editor test above passes vacuously until L1a wires `t-core` in, so
   // pin what the eager modules pull in themselves.
   it("t-core and registry-labels reach only dir.ts and each other", () => {
-    expect(i18nFilesIn(reachable("lib/i18n/registry-labels.ts"))).toEqual(
-      EAGER_I18N,
-    );
+    expect(i18nFilesIn(reachable("lib/i18n/registry-labels.ts"))).toEqual([
+      "lib/i18n/dir.ts",
+      "lib/i18n/registry-labels.ts",
+      "lib/i18n/t-core.ts",
+    ]);
     expect(i18nFilesIn(reachable("lib/i18n/t-core.ts"))).toEqual([
       "lib/i18n/dir.ts",
       "lib/i18n/t-core.ts",
     ]);
+  });
+
+  it("lazyWithMessages reaches only t-core and dir.ts; catalogs stay dynamic", () => {
+    const files = reachable("lib/i18n/lazy-messages.ts");
+    expect(i18nFilesIn(files)).toEqual([
+      "lib/i18n/dir.ts",
+      "lib/i18n/lazy-messages.ts",
+      "lib/i18n/t-core.ts",
+    ]);
+    expect(offendersIn(files)).toEqual([]);
   });
 
   it("would flag a graph that reaches the formatter (positive control)", () => {

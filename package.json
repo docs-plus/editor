@@ -43,6 +43,7 @@
     "test:yjs-soak": "playwright test --project=yjs-soak",
     "i18n:extract": "bun scripts/i18n/extract.ts",
     "i18n:check": "bun scripts/i18n/check.ts",
+    "i18n:draft": "bun scripts/i18n/draft.ts",
     "i18n:pseudo": "bun scripts/i18n/pseudo.ts",
     "i18n:hardcoded": "bun scripts/i18n/hardcoded.ts",
     "build:desktop-app": "bun desktop/build/build.ts"
