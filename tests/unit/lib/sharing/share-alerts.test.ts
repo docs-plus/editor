@@ -17,6 +17,9 @@ const THRESHOLDS = {
   failed_tokens: 10,
   bans: 0,
   reports: 1,
+  asset_bytes_uploaded: 1000,
+  quota_refusals: 0,
+  blocked_hash_hits: 1,
 };
 
 afterEach(() => {
@@ -46,7 +49,13 @@ describe("createShareAlerts", () => {
     expect(sent).toEqual([alert as ShareAlert]);
     expect(alert).toMatchObject({
       type: "tinydocy_share_alert",
-      counts: { shares_created: 3, failed_tokens: 0, bans: 50, reports: 1 },
+      counts: {
+        shares_created: 3,
+        failed_tokens: 0,
+        bans: 50,
+        reports: 1,
+        asset_bytes_uploaded: 0,
+      },
       // Bans have threshold 0: counted, never alerted.
       over: ["shares_created", "reports"],
       window_start: "2026-12-01T11:00:00.000Z",
@@ -84,7 +93,15 @@ describe("createAlertSender", () => {
     type: "tinydocy_share_alert",
     window_start: "a",
     window_end: "b",
-    counts: { shares_created: 0, failed_tokens: 0, bans: 0, reports: 2 },
+    counts: {
+      shares_created: 0,
+      failed_tokens: 0,
+      bans: 0,
+      reports: 2,
+      asset_bytes_uploaded: 0,
+      quota_refusals: 0,
+      blocked_hash_hits: 0,
+    },
     over: ["reports"],
     text: "TinyDocy share alert: reports 2",
   };

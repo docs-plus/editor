@@ -13,6 +13,10 @@ export const SHARE_ALERT_METRICS = [
   "failed_tokens",
   "bans",
   "reports",
+  /** S-A2: asset bytes linked to shares, uploads refused for quota, 451s. */
+  "asset_bytes_uploaded",
+  "quota_refusals",
+  "blocked_hash_hits",
 ] as const;
 
 export type ShareAlertMetric = (typeof SHARE_ALERT_METRICS)[number];

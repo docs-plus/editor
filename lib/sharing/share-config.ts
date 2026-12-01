@@ -237,6 +237,13 @@ export const SHARE_ALERT_THRESHOLDS = {
   failed_tokens: parseEnvInt(process.env.SHARE_ALERT_FAILED_TOKENS, 300, 0),
   bans: parseEnvInt(process.env.SHARE_ALERT_BANS, 10, 0),
   reports: parseEnvInt(process.env.SHARE_ALERT_REPORTS, 1, 0),
+  asset_bytes_uploaded: parseEnvInt(
+    process.env.SHARE_ALERT_ASSET_BYTES,
+    1024 ** 3,
+    0,
+  ),
+  quota_refusals: parseEnvInt(process.env.SHARE_ALERT_QUOTA_REFUSALS, 50, 0),
+  blocked_hash_hits: parseEnvInt(process.env.SHARE_ALERT_BLOCKED_HITS, 1, 0),
 };
 
 /**

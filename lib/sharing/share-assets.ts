@@ -92,6 +92,14 @@ export type ShareAssetsOptions = {
   broadcast: (documentName: string, payload: string) => void;
   now?: () => number;
   maxKeys?: number;
+  /**
+   * Counts for the hourly operator alerts (S-A2): asset bytes uploaded,
+   * uploads refused for quota, and uploads of a blocked hash (451).
+   */
+  onMetric?: (
+    metric: "asset_bytes_uploaded" | "quota_refusals" | "blocked_hash_hits",
+    amount?: number,
+  ) => void;
 };
 
 /** What the share API's dispatcher hands an asset route. */
@@ -389,6 +397,7 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     // 4: the quotas (checked again when linking).
     const over = withBusyRetry(() => quotaRefusal(db, shareId, length, quota));
     if (over) {
+      options.onMetric?.("quota_refusals");
       logAbuseEvent("share_asset_quota", {
         ip,
         share_id: shareId,
@@ -398,6 +407,7 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
     }
     // 5: the operator's blocklist.
     if (withBusyRetry(() => isAssetBlocked(db, hex))) {
+      options.onMetric?.("blocked_hash_hits");
       logAbuseEvent("share_asset_blocked", {
         ip,
         share_id: shareId,
@@ -470,6 +480,7 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       if (result.kind === "ended") return fail(kit, result.reason, 410);
       if (result.kind === "view_only") return fail(kit, "forbidden", 403);
       if (result.kind === "refused") {
+        options.onMetric?.("quota_refusals");
         logAbuseEvent("share_asset_quota", {
           ip,
           share_id: shareId,
@@ -479,6 +490,7 @@ export function createShareAssets(options: ShareAssetsOptions): ShareAssets {
       }
       const reply = { hash: hex, size: received.size, type: image.type };
       if (result.kind === "already_linked") return kit.json(200, reply);
+      options.onMetric?.("asset_bytes_uploaded", received.size);
       console.info(
         JSON.stringify({
           type: "share",

@@ -235,6 +235,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
           dir: options.assets.dir,
           broadcast: options.assets.broadcast,
           now,
+          onMetric: (metric, amount) => alerts.count(metric, amount),
           limits: {
             maxAssetBytes: MAX_ASSET_BYTES,
             maxShareAssetBytes: MAX_SHARE_ASSET_BYTES,
