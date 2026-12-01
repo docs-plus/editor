@@ -6,7 +6,14 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -284,6 +291,167 @@ describe("share-admin delete-comment through Hocus", () => {
       const cli = await shareAdmin(["delete-comment", shareId, GONE], {});
       expect(cli.code).toBe(2);
       expect(cli.err).toContain("HOCUS_ADMIN_SOCKET and HOCUS_ADMIN_TOKEN");
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "keeps serving when the socket can't be set up, and creates a missing run/ 0700",
+    async () => {
+      const root = socketPath().replace(/admin\.sock$/, "");
+      const tokenFile = path.join(root, "token");
+      writeFileSync(tokenFile, TOKEN, { mode: 0o600 });
+      // A directory whose parent is missing: refused, Hocus serves on.
+      const broken = await start({
+        HOCUS_ADMIN_SOCKET: path.join(root, "no", "such", "admin.sock"),
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile,
+      });
+      await waitFor(
+        () => broken.stderr().includes("admin socket refused: cannot create"),
+        "refusal logged",
+      );
+      const http = broken.url.replace("ws://", "http://");
+      expect(await (await fetch(http)).text()).toBe("ok");
+      const { name, secrets } = await createShare(broken);
+      await attach(broken, name, secrets.authEdit);
+
+      // The Deploy note's layout: run/ missing, token from a 0600 file.
+      const socket = path.join(root, "run", "admin.sock");
+      const server = await start({
+        HOCUS_ADMIN_SOCKET: socket,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile,
+      });
+      await waitFor(() => existsSync(socket), "admin socket");
+      expect(statSync(path.join(root, "run")).mode & 0o777).toBe(0o700);
+      const ping = await shareAdmin(["ping"], {
+        HOCUS_ADMIN_SOCKET: socket,
+        HOCUS_ADMIN_TOKEN_FILE: tokenFile,
+      });
+      expect(ping).toMatchObject({ code: 0, err: "" });
+      expect(ping.out).toContain("Hocus answered");
+      expect(adminLines(server).at(-1)).toMatchObject({
+        method: "GET",
+        path: "/ping",
+        status: 200,
+      });
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "the CLI refuses extra arguments and a socket in a loose directory before sending the token",
+    async () => {
+      const socket = socketPath();
+      const server = await start({
+        HOCUS_ADMIN_SOCKET: socket,
+        HOCUS_ADMIN_TOKEN: TOKEN,
+      });
+      await waitFor(() => existsSync(socket), "admin socket");
+      const { shareId } = await createShare(server);
+      const env = { HOCUS_ADMIN_SOCKET: socket, HOCUS_ADMIN_TOKEN: TOKEN };
+      const extra = await shareAdmin(
+        ["delete-comment", shareId, GONE, "--force"],
+        env,
+      );
+      expect(extra.code).toBe(2);
+      expect(extra.err).toContain("takes exactly a share id and a thread id");
+      chmodSync(path.dirname(socket), 0o777);
+      const loose = await shareAdmin(["delete-comment", shareId, GONE], env);
+      chmodSync(path.dirname(socket), 0o700);
+      expect(loose.code).toBe(1);
+      expect(loose.err).toContain("writable by group or others");
+      // Nothing reached the socket.
+      expect(adminLines(server)).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "says once that the socket is off while sharing is off",
+    async () => {
+      const socket = socketPath();
+      const server = await spawnHocus({
+        DB_PATH: createTempDbPath(),
+        HOCUS_ADMIN_SOCKET: socket,
+        HOCUS_ADMIN_TOKEN: TOKEN,
+      });
+      servers.push(server);
+      await waitFor(
+        () => server.logs().includes("admin socket off: sharing is off"),
+        "logged",
+      );
+      expect(existsSync(socket)).toBe(false);
+    },
+    TIMEOUT_MS,
+  );
+
+  it.skipIf(!Bun.which("redis-server"))(
+    "deletes for every client with the Redis extension on (HOCUS_REDIS=1)",
+    async () => {
+      const probe = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: { data() {} },
+      });
+      const port = probe.port;
+      probe.stop(true);
+      const redis = Bun.spawn(
+        [
+          "redis-server",
+          "--port",
+          String(port),
+          "--bind",
+          "127.0.0.1",
+          "--save",
+          "",
+          "--appendonly",
+          "no",
+        ],
+        { stdout: "ignore", stderr: "ignore" },
+      );
+      try {
+        await waitFor(() => {
+          try {
+            return (
+              Bun.spawnSync(["redis-cli", "-p", String(port), "ping"])
+                .stdout.toString()
+                .trim() === "PONG"
+            );
+          } catch {
+            return false;
+          }
+        }, "redis up");
+        const socket = socketPath();
+        const server = await start({
+          HOCUS_ADMIN_SOCKET: socket,
+          HOCUS_ADMIN_TOKEN: TOKEN,
+          HOCUS_REDIS: "1",
+          HOCUS_REDIS_PORT: String(port),
+        });
+        await waitFor(() => existsSync(socket), "admin socket");
+        const { shareId, name, secrets } = await createShare(server);
+        const writer = await attach(server, name, secrets.authEdit);
+        writer.document.transact(() => writeThreads(writer.document));
+        await waitFor(() => !writer.provider.hasUnsyncedChanges, "sent");
+        const reader = await attach(server, name, secrets.authView);
+        const done = await shareAdmin(["delete-comment", shareId, GONE], {
+          HOCUS_ADMIN_SOCKET: socket,
+          HOCUS_ADMIN_TOKEN: TOKEN,
+        });
+        expect(done.code).toBe(0);
+        await waitFor(
+          () =>
+            threadKeys(writer.document, GONE).length === 0 &&
+            threadKeys(reader.document, GONE).length === 0,
+          "deletion received",
+        );
+        expect(
+          storedKeys(server.dbPath, name).filter((key) => key.includes(GONE)),
+        ).toEqual([]);
+      } finally {
+        redis.kill();
+        await redis.exited;
+      }
     },
     TIMEOUT_MS,
   );

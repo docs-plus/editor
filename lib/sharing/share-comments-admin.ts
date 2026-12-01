@@ -6,11 +6,18 @@
  * never writes.
  */
 import type { Database } from "bun:sqlite";
+import { lstatSync } from "node:fs";
+import path from "node:path";
 
 import * as Y from "yjs";
 
 import { listThreads } from "@/lib/comments/list-threads";
 import { isDeletedMessage } from "@/lib/comments/model";
+import {
+  privateDirProblem,
+  readAdminToken,
+  socketPathProblem,
+} from "@/lib/security/hocus-admin";
 import { readDocumentState } from "@/lib/sharing/share-admin";
 
 /** Characters of a quote or message shown per line. */
@@ -80,39 +87,88 @@ export function listShareComments(
   }
 }
 
-export type DeleteCommentOutcome =
-  | { ok: true; removed: number }
+export type AdminCallOutcome =
+  | { ok: true; body: Record<string, unknown> }
   | { ok: false; status: number; error: string };
 
+/** Where to reach Hocus's operator socket, and with what token. */
+export type AdminConnection = { socket: string; token: string };
+
 /**
- * Asks the running Hocus to delete thread `tid` of a share, over its
- * operator socket (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN`): the
- * deletion must go through the server's document so open clients receive
- * it; writing the database directly would be overwritten by the next store.
+ * The operator socket's settings from the environment, the same ones Hocus
+ * runs with: `HOCUS_ADMIN_SOCKET` and the token from `HOCUS_ADMIN_TOKEN_FILE`
+ * (checked owner-only) or `HOCUS_ADMIN_TOKEN`. Throws why when unusable.
  */
-export async function requestCommentDeletion(
-  shareId: string,
-  tid: string,
-  { socket, token }: { socket: string; token: string },
-): Promise<DeleteCommentOutcome> {
-  const response = await fetch(
-    `http://localhost/shares/${encodeURIComponent(shareId)}/comments/${encodeURIComponent(tid)}`,
-    {
-      method: "DELETE",
-      unix: socket,
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(15_000),
-    },
-  );
-  const body = (await response.json().catch(() => ({}))) as {
-    kind?: string;
-    removed?: number;
-    error?: string;
-  };
-  if (response.ok) return { ok: true, removed: body.removed ?? 0 };
+export function adminConnectionFromEnv(
+  env: Record<string, string | undefined>,
+): AdminConnection {
+  const socket = env.HOCUS_ADMIN_SOCKET?.trim();
+  if (!socket)
+    throw new Error(
+      "needs HOCUS_ADMIN_SOCKET and HOCUS_ADMIN_TOKEN_FILE (or HOCUS_ADMIN_TOKEN), the same values Hocus runs with",
+    );
+  const token = readAdminToken({
+    token: env.HOCUS_ADMIN_TOKEN,
+    tokenFile: env.HOCUS_ADMIN_TOKEN_FILE,
+  });
+  return { socket, token };
+}
+
+/**
+ * Why the token must not be sent to `socket`, or null: it must be a socket
+ * owned by this user, in a private directory, so nobody else can stand in
+ * for Hocus and collect the token.
+ */
+export function adminSocketProblem(
+  socket: string,
+  uid = process.getuid?.() ?? -1,
+): string | null {
+  const shape = socketPathProblem(socket);
+  if (shape) return shape;
+  const dir = privateDirProblem(path.dirname(socket), uid);
+  if (dir) return dir;
+  let stats: ReturnType<typeof lstatSync>;
+  try {
+    stats = lstatSync(socket);
+  } catch {
+    return `no socket at ${JSON.stringify(socket)} (is Hocus running with sharing on?)`;
+  }
+  if (!stats.isSocket()) return `${JSON.stringify(socket)} is not a socket`;
+  if (stats.uid !== uid)
+    return `${JSON.stringify(socket)} is owned by uid ${stats.uid}, not ${uid}`;
+  return null;
+}
+
+/**
+ * One call to Hocus's operator socket, after {@link adminSocketProblem}
+ * passes: the deletion must go through the server's document so open
+ * clients receive it; writing the database directly would be overwritten
+ * by the next store.
+ */
+export async function callAdmin(
+  { socket, token }: AdminConnection,
+  method: "GET" | "DELETE",
+  pathname: string,
+): Promise<AdminCallOutcome> {
+  const problem = adminSocketProblem(socket);
+  if (problem) throw new Error(problem);
+  const response = await fetch(`http://localhost${pathname}`, {
+    method,
+    unix: socket,
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = (await response.json().catch(() => ({}))) as Record<
+    string,
+    unknown
+  >;
+  if (response.ok) return { ok: true, body };
   return {
     ok: false,
     status: response.status,
-    error: body.kind ?? body.error ?? "failed",
+    error: String(body.kind ?? body.error ?? "failed"),
   };
 }
+
+export const commentPath = (shareId: string, tid: string) =>
+  `/shares/${encodeURIComponent(shareId)}/comments/${encodeURIComponent(tid)}`;

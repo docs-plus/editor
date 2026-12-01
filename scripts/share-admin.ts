@@ -16,8 +16,10 @@ import {
   takeDownShare,
 } from "../lib/sharing/share-admin";
 import {
+  adminConnectionFromEnv,
+  callAdmin,
+  commentPath,
   listShareComments,
-  requestCommentDeletion,
 } from "../lib/sharing/share-comments-admin";
 import { isShareId } from "../lib/sharing/share-name";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
@@ -35,6 +37,7 @@ import { openSqlite } from "../lib/sqlite-open";
  *   bun scripts/share-admin.ts dismiss <report-id>
  *   bun scripts/share-admin.ts comments <share-id> [--json]
  *   bun scripts/share-admin.ts delete-comment <share-id> <thread-id>
+ *   bun scripts/share-admin.ts ping
  *
  * See docs/operations/share-takedown-runbook.md.
  */
@@ -49,7 +52,9 @@ export const SHARE_ADMIN_USAGE = `Usage: bun scripts/share-admin.ts <command>
   dismiss <report-id>                         close a report without action
   comments <share-id> [--json]                threads: authors, times, first 80 characters
   delete-comment <share-id> <thread-id>       delete one thread through the running Hocus
-                                              (needs HOCUS_ADMIN_SOCKET and HOCUS_ADMIN_TOKEN)
+  ping                                        check Hocus answers on its operator socket
+                                              (both need HOCUS_ADMIN_SOCKET and
+                                              HOCUS_ADMIN_TOKEN_FILE or HOCUS_ADMIN_TOKEN)
 `;
 
 /**
@@ -305,11 +310,12 @@ export function runShareAdmin(
 }
 
 /**
- * `delete-comment`: the one command that talks to the running Hocus (over
- * its operator socket) instead of the database, so open clients receive
- * the deletion. Returns the exit code.
+ * `delete-comment` and `ping`: the commands that talk to the running Hocus
+ * (over its operator socket) instead of the database, so open clients
+ * receive the deletion. The socket must be ours, in a private directory,
+ * before the token is sent. Returns the exit code.
  */
-export async function runDeleteComment(
+export async function runAdminCommand(
   argv: string[],
   env: Record<string, string | undefined>,
   io: Output = {
@@ -317,34 +323,48 @@ export async function runDeleteComment(
     err: (line) => console.error(line),
   },
 ): Promise<number> {
-  const [, shareId = "", tid = ""] = argv;
-  if (!isShareId(shareId) || !ID_PATTERN.test(tid)) {
-    io.err("delete-comment needs a share id and a thread id (from comments).");
+  const [command, ...args] = argv;
+  if (command === "delete-comment") {
+    const [shareId = "", tid = ""] = args;
+    if (args.length !== 2 || !isShareId(shareId) || !ID_PATTERN.test(tid)) {
+      io.err(
+        "delete-comment takes exactly a share id and a thread id (from comments).",
+      );
+      return 2;
+    }
+  } else if (command !== "ping" || args.length > 0) {
+    io.err(SHARE_ADMIN_USAGE);
     return 2;
   }
-  const socket = env.HOCUS_ADMIN_SOCKET?.trim();
-  const token = env.HOCUS_ADMIN_TOKEN?.trim();
-  if (!socket || !token) {
-    io.err(
-      "delete-comment needs HOCUS_ADMIN_SOCKET and HOCUS_ADMIN_TOKEN, the same values Hocus runs with.",
-    );
-    return 2;
-  }
-  let outcome: Awaited<ReturnType<typeof requestCommentDeletion>>;
+  let connection: ReturnType<typeof adminConnectionFromEnv>;
   try {
-    outcome = await requestCommentDeletion(shareId, tid, { socket, token });
+    connection = adminConnectionFromEnv(env);
+  } catch (error) {
+    io.err(`${command} ${(error as Error).message}.`);
+    return 2;
+  }
+  let outcome: Awaited<ReturnType<typeof callAdmin>>;
+  try {
+    outcome =
+      command === "ping"
+        ? await callAdmin(connection, "GET", "/ping")
+        : await callAdmin(connection, "DELETE", commentPath(args[0], args[1]));
   } catch (error) {
     io.err(
-      `Could not reach Hocus at ${socket}: ${error instanceof Error ? error.message : String(error)}`,
+      `Could not use the Hocus socket at ${connection.socket}: ${error instanceof Error ? error.message : String(error)}`,
     );
     return 1;
   }
   if (!outcome.ok) {
-    io.err(`Not deleted (${outcome.status} ${outcome.error}).`);
+    io.err(
+      `${command === "ping" ? "Ping failed" : "Not deleted"} (${outcome.status} ${outcome.error}).`,
+    );
     return 1;
   }
   io.out(
-    `Deleted thread ${tid}: ${outcome.removed} key(s). Open clients receive it now; the stored state no longer has it.`,
+    command === "ping"
+      ? `Hocus answered on ${connection.socket}.`
+      : `Deleted thread ${args[1]}: ${Number(outcome.body.removed ?? 0)} key(s). Open clients receive it now; the stored state no longer has it.`,
   );
   return 0;
 }
@@ -367,8 +387,8 @@ function runCli(): void {
 }
 
 if (import.meta.main) {
-  if (process.argv[2] === "delete-comment")
-    void runDeleteComment(process.argv.slice(2), process.env).then((code) => {
+  if (["delete-comment", "ping"].includes(process.argv[2] ?? ""))
+    void runAdminCommand(process.argv.slice(2), process.env).then((code) => {
       process.exitCode = code;
     });
   else runCli();
