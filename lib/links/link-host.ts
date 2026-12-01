@@ -26,6 +26,7 @@ import {
   createDocChip,
   type DocChipHandle,
   insertDocChip,
+  inTitle,
   stopCapturing,
 } from "@/lib/links/doc-chip";
 import { DOC_CHIP } from "@/lib/links/doc-chip-node";
@@ -55,6 +56,14 @@ export interface LinkHostDeps
     > {
   /** The current library snapshot (`LibraryIndex.snapshot()`). */
   getSnapshot(): LinkIndexSnapshot;
+  /**
+   * `LibraryIndex.subscribe`: lets a paste wait for a loading index
+   * (§4.2a C5). Absent: pastes never wait.
+   */
+  subscribe?(listener: () => void): () => void;
+  /** Whether the first-time paste pill has been shown (§4.2a C5). */
+  pasteHintSeen?(): boolean;
+  markPasteHintSeen?(): void;
   /** Keys of purged documents, when the host knows any (`resolve.ts`). */
   purgedKeys?(): ReadonlySet<string>;
   /**
@@ -136,11 +145,32 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
     onFollow: deps.onFollow && ((event) => deps.onFollow?.(event)),
   });
   const follow = (href: string, newTab: boolean) => navigate(href, { newTab });
+  const subscribe = deps.subscribe;
+  const indexPending = subscribe
+    ? (timeoutMs: number) => {
+        if (deps.getSnapshot().ready !== false) return null;
+        return new Promise<void>((settle) => {
+          let unsubscribe = () => {};
+          const done = () => {
+            clearTimeout(timer);
+            unsubscribe();
+            settle();
+          };
+          const timer = setTimeout(done, timeoutMs);
+          unsubscribe = subscribe(() => {
+            if (deps.getSnapshot().ready !== false) done();
+          });
+        });
+      }
+    : undefined;
   const chips = deps.chips
     ? createDocChip({
         resolve,
         follow,
         insertEnabled: deps.chips.insert,
+        indexPending,
+        pasteHintSeen: deps.pasteHintSeen,
+        markPasteHintSeen: deps.markPasteHintSeen,
         announce: (message, options) => deps.announce(message, options),
         openCard: (editor, anchor, href, pos) => {
           const card = docLinkPreview(
@@ -219,6 +249,8 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
             // another document stays link text (§4.2a C4).
             const link = parseDocLink(href);
             if (!link || (link.kind === "doc" && link.tocId)) return null;
+            // Chips can't go in the title (C-model).
+            if (inTitle(editor, nodePos)) return null;
             return {
               label: "Turn into Chip",
               run: () => {
@@ -232,7 +264,7 @@ export function createLinkHost(deps: LinkHostDeps): LinkHostHandle {
                 if (!range) return;
                 const text = editor.state.doc.textBetween(range.from, range.to);
                 editor.commands.setTextSelection(range);
-                if (insertDocChip(editor, href, text)) {
+                if (insertDocChip(editor, href, text, { spaceAfter: false })) {
                   deps.announce(CHIP_COPY.toChip(text));
                 }
               },

@@ -32,6 +32,8 @@ import type { LibraryIndex } from "@/lib/platform/document-index";
 
 /** localStorage: the first document link's hint was shown (§8). */
 const HINT_KEY = "tinydocy-doc-link-hint";
+/** The first-time paste pill (§4.2a C5), once per device. */
+const PASTE_HINT_KEY = "tinydocy-doc-chip-paste-hint";
 /** Back remembers this many follows. */
 const HISTORY_LIMIT = 50;
 /** How long a follow waits for the target's editor to mount. */
@@ -63,17 +65,17 @@ function editorFor(docId: string): Promise<Editor | null> {
   });
 }
 
-function readHint(): boolean {
+function readHint(key = HINT_KEY): boolean {
   try {
-    return localStorage.getItem(HINT_KEY) === "1";
+    return localStorage.getItem(key) === "1";
   } catch {
     return false;
   }
 }
 
-function writeHint(): void {
+function writeHint(key = HINT_KEY): void {
   try {
-    localStorage.setItem(HINT_KEY, "1");
+    localStorage.setItem(key, "1");
   } catch {
     // Without storage the hint shows again next time; nothing is lost.
   }
@@ -135,6 +137,7 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
 
   const handle = createLinkHost({
     getSnapshot: () => index.snapshot(),
+    subscribe: (listener) => index.subscribe(listener),
     openDocument: (docId, { tocId, title }) => {
       // Window tabs come later: a new tab opens in this window too.
       void follow(docId, tocId, title);
@@ -164,8 +167,10 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
       if (history.length > HISTORY_LIMIT) history.shift();
     },
     loadHeadings: options.docHeadings,
-    hintSeen: readHint,
-    markHintSeen: writeHint,
+    hintSeen: () => readHint(),
+    markHintSeen: () => writeHint(),
+    pasteHintSeen: () => readHint(PASTE_HINT_KEY),
+    markPasteHintSeen: () => writeHint(PASTE_HINT_KEY),
     // Smart chips render in every library document; inserting them waits
     // for NEXT_PUBLIC_DOC_CHIPS=1 (§4.2a Kill switch, off by default).
     chips: { insert: process.env.NEXT_PUBLIC_DOC_CHIPS === "1" },
@@ -228,8 +233,8 @@ export function createDesktopLinks(options: DesktopLinksOptions): DesktopLinks {
             ? { pill: opts.pill, action: { label: "OK", run: () => {} } }
             : undefined,
         ),
-      hintSeen: readHint,
-      markHintSeen: writeHint,
+      hintSeen: () => readHint(),
+      markHintSeen: () => writeHint(),
     });
     triggers.set(editor, trigger);
     live.add(trigger);

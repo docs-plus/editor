@@ -171,9 +171,41 @@ test.describe("inserting chips (NEXT_PUBLIC_DOC_CHIPS on)", () => {
     await expect(chips(page)).toHaveCount(5);
   });
 
+  /** The "Chips:" line as the document holds it: text, chips as [label]. */
+  const chipsLine = (page: Page) =>
+    page.evaluate(() => {
+      type Node = {
+        isText: boolean;
+        text?: string;
+        textContent: string;
+        type: { name: string };
+        attrs: { label?: string };
+        forEach(f: (child: Node) => void): void;
+      };
+      const dom = document.querySelector(".h-editor .ProseMirror") as
+        | (HTMLElement & {
+            editor: {
+              state: { doc: { descendants(f: (n: Node) => unknown): void } };
+            };
+          })
+        | null;
+      let out = "";
+      dom?.editor.state.doc.descendants((node) => {
+        if (node.type.name !== "paragraph") return true;
+        if (!node.textContent.startsWith("Chips:")) return false;
+        node.forEach((child) => {
+          out += child.isText ? child.text : `[${child.attrs.label}]`;
+        });
+        return false;
+      });
+      return out;
+    });
+
   test("Turn into Link and Turn into Chip convert in place", async ({
     page,
   }) => {
+    const before = await chipsLine(page);
+    expect(before).toMatch(/^Chips: \[Old budget title\], \[/);
     await chips(page).first().click();
     await page
       .locator(".doc-link-preview")
@@ -192,6 +224,10 @@ test.describe("inserting chips (NEXT_PUBLIC_DOC_CHIPS on)", () => {
       .click();
     await expect(chips(page)).toHaveCount(5);
     await expect(said(page)).toContainText("Changed to chip: Q4 budget.");
+    // No space added before the comma: the text around it is unchanged.
+    expect(await chipsLine(page)).toBe(
+      before.replace("[Old budget title]", "[Q4 budget]"),
+    );
   });
 
   test("Backspace removes a chip in one press and says so", async ({
@@ -202,6 +238,8 @@ test.describe("inserting chips (NEXT_PUBLIC_DOC_CHIPS on)", () => {
     await picker(page).fill("q4");
     await page.keyboard.press("Enter");
     await expect(chips(page)).toHaveCount(6);
+    // The picker hands focus back a moment after it closes.
+    await expect(editor(page)).toBeFocused();
     // The space after the chip, then the chip itself.
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Backspace");

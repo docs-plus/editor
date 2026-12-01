@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, mock } from "bun:test";
 import { Hyperlink } from "@docs.plus/extension-hyperlink";
 import { Slice } from "@tiptap/pm/model";
 
-import { createDocChip } from "@/lib/links/doc-chip";
+import {
+  createDocChip,
+  type DocChipDeps,
+  insertDocChip,
+} from "@/lib/links/doc-chip";
 import { isAllowedLinkUri } from "@/lib/links/link-host";
 import { chipRefusal, createLinkPicker } from "@/lib/links/link-picker";
 import { type LinkIndexSnapshot, resolveDocLink } from "@/lib/links/resolve";
@@ -24,23 +28,27 @@ const TOC = "00000000-0000-4000-8000-000000000009";
 const DOCS: DocumentEntry[] = [
   { id: "d-budget", title: "Q4 budget", createdAt: 1, linkKey: KEY },
 ];
-const snapshot: LinkIndexSnapshot = { items: DOCS };
+let snapshot: LinkIndexSnapshot = { items: DOCS };
 
 let fixtures: CollabEditorFixture[] = [];
 afterEach(() => {
+  snapshot = { items: DOCS };
   for (const fixture of fixtures) fixture.destroy();
   fixtures = [];
   document.body.replaceChildren();
 });
 
-function setup(insert = true) {
-  const announce = mock((_message: string, _options?: unknown) => {});
+type Announced = { pill?: string; action?: { label: string; run(): void } };
+
+function setup(insert = true, extra: Partial<DocChipDeps> = {}) {
+  const announce = mock((_message: string, _options?: Announced) => {});
   const chips = createDocChip({
     resolve: (href) => resolveDocLink(href, { snapshot }),
     follow: () => {},
     openCard: () => {},
     announce,
     insertEnabled: insert,
+    ...extra,
   });
   const fixture = createCollabEditor({
     extensions: [
@@ -194,6 +202,82 @@ describe("paste (C5)", () => {
     expect(editor.getHTML()).toContain(`href="${HREF}">Q4 budget</a>`);
   });
 
+  it("waits for a loading index, so the label is the title, not “Document”", async () => {
+    let ready!: () => void;
+    const waits: number[] = [];
+    snapshot = { items: [], ready: false };
+    const { editor, chipsIn, type } = setup(true, {
+      indexPending: (ms) => {
+        waits.push(ms);
+        return new Promise<void>((settle) => {
+          ready = settle;
+        });
+      },
+    });
+    type("ab");
+    editor.commands.setTextSelection(editor.state.selection.from - 1);
+    expect(pasteLink(editor)).toBe(true);
+    expect(waits).toEqual([1000]);
+    expect(chipsIn()).toEqual([]);
+    // Typing while it waits moves the spot along.
+    editor.commands.setTextSelection(editor.state.selection.from - 1);
+    type("X");
+    snapshot = { items: DOCS, ready: true };
+    ready();
+    await Promise.resolve();
+    expect(chipsIn()).toEqual(["Q4 budget"]);
+    const text: string[] = [];
+    editor.state.doc.lastChild?.forEach((child) => {
+      text.push(child.isText ? (child.text ?? "") : "[chip]");
+    });
+    expect(text.join("")).toBe("hello worldXa[chip]b");
+  });
+
+  it("labels it “Document” when the index is still loading after the wait", async () => {
+    snapshot = { items: [], ready: false };
+    const { editor, chipsIn } = setup(true, {
+      indexPending: () => Promise.resolve(),
+    });
+    expect(pasteLink(editor)).toBe(true);
+    await Promise.resolve();
+    expect(chipsIn()).toEqual(["Document"]);
+  });
+
+  it("shows the Keep as Link pill the first time only", () => {
+    let seen = false;
+    const { editor, announce } = setup(true, {
+      pasteHintSeen: () => seen,
+      markPasteHintSeen: () => {
+        seen = true;
+      },
+    });
+    pasteLink(editor);
+    pasteLink(editor);
+    expect(announce.mock.calls[0]).toEqual([
+      "Pasted link to Q4 budget. Undo keeps it as a link.",
+      {
+        pill: "Pasted as a chip. ⌘Z keeps it as a link.",
+        action: { label: "Keep as Link", run: expect.any(Function) },
+      },
+    ]);
+    expect(announce.mock.calls[1]).toEqual(["Pasted link to Q4 budget."]);
+  });
+
+  it("Keep as Link undoes only the chip step, and nothing once the writer typed", () => {
+    const first = setup(true, { pasteHintSeen: () => false });
+    pasteLink(first.editor);
+    first.announce.mock.calls[0][1]?.action?.run();
+    expect(first.chipsIn()).toEqual([]);
+    expect(first.editor.getHTML()).toContain(`href="${HREF}">Q4 budget</a>`);
+
+    const later = setup(true, { pasteHintSeen: () => false });
+    pasteLink(later.editor);
+    later.type(" and more");
+    later.announce.mock.calls[0][1]?.action?.run();
+    expect(later.chipsIn()).toEqual(["Q4 budget"]);
+    expect(later.editor.getText()).toContain(" and more");
+  });
+
   it("leaves pastes over a selection, and every paste when chips are off", () => {
     const off = setup(false);
     expect(pasteLink(off.editor)).toBe(false);
@@ -201,6 +285,25 @@ describe("paste (C5)", () => {
     const end = on.editor.state.doc.content.size - 1;
     on.editor.commands.setTextSelection({ from: end - 5, to: end });
     expect(pasteLink(on.editor)).toBe(false);
+  });
+});
+
+describe("converting a link in place", () => {
+  it("adds no space, so a round trip leaves “, ok” as it was", () => {
+    const { editor, type, chipsIn } = setup();
+    type("see Plans, ok");
+    const end = editor.state.selection.from;
+    const from = end - ", ok".length - "Plans".length;
+    editor.commands.setTextSelection({ from, to: from + "Plans".length });
+    expect(insertDocChip(editor, HREF, "Plans", { spaceAfter: false })).toBe(
+      true,
+    );
+    expect(chipsIn()).toEqual(["Plans"]);
+    const text: string[] = [];
+    editor.state.doc.lastChild?.forEach((child) => {
+      text.push(child.isText ? (child.text ?? "") : "[chip]");
+    });
+    expect(text.join("")).toBe("hello worldsee [chip], ok");
   });
 });
 
