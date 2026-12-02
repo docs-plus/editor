@@ -58,6 +58,20 @@ since the previous tag.
 - The `library-webkit` and `library-firefox` projects skip
   `library-links-sheet.spec.ts` (CDP touch, Chromium only).
 
+### Dependencies: tar 8 for desktop packaging
+
+- **`tar` 8.0.2** in `desktop/build` (was pinned to 7.5.21, through
+  electron-builder and node-gyp, packaging only): six new high advisories
+  (GHSA-mhqm-9wj8-w7r4, GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg,
+  GHSA-gvrf-jx37-rjv5, GHSA-4pf9-5fpx-xmr6, GHSA-3wwj-8j6r-q339: symlinks
+  escaping the extraction directory) cover every release below 8.0.0, so
+  the 7.5.21 pin no longer passes the packaging audit. `resolutions` now
+  holds 8.0.2, the newest 8.x past bunfig's three-day release-age floor.
+  electron-builder 26 asks for `^7.5.7` but only calls `tar.extract` and
+  `tar.create`, which 8.x keeps; the packaging jobs on all three systems
+  build, install and test the app with it. Drop the pin when
+  electron-builder takes `tar` 8.
+
 ### Tests: steadier load-sensitive tests
 
 - `fixtures.test.ts` (library-s and library-1k sizes, 6.9 s on CI) and
