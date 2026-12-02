@@ -9,6 +9,50 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: wave 4's flaky tests, and the app races behind four of them
+
+#### Fixed
+
+- **Phones: the selection cells never came back after an Aa sheet
+  action (#365):** focus inside the Aa or Insert sheet (a portal) reached
+  the bar's `onFocus` through React, and a sheet that unmounted with
+  focus inside sent no blur React could deliver, so the bar kept
+  thinking it held focus. After Paint format in the Aa sheet, selecting
+  text never showed the brush cell. Only focus in the bar's own DOM
+  counts now.
+- **Desktop: joining a share could seed an empty title beside the
+  shared one:** the session stored its schema stamp before asking main
+  whether the document was still waiting for its first sync, and main
+  tells a join by its empty storage. With a slow answer (Windows CI) the
+  stamp landed first, the editor seeded an empty document, and the
+  shared content arrived beside it, so the window stayed "Untitled". The
+  session now asks before it stores anything.
+- **Keys typed while a toolbar menu's chunk loads are no longer lost:**
+  they were replayed two frames after the open, which on a busy page
+  could be before the menu took focus. The replay now waits for focus in
+  the open menu (at most a second). Editor chunk +49 B gz, recorded in
+  the ledger (11,466 B).
+- **Safari: Enter on a focused link card split the paragraph under it:**
+  WebKit sends a key aimed at the bare card to the editor that still
+  holds the selection. The card now cancels Enter, deletion and
+  character keys aimed at itself.
+
+#### Tests
+
+- `comments.spec.ts` #365 selects once the Aa sheet has closed (0/10
+  before the fix, 10/10 after).
+- `document-surfaces.spec.ts` Markdown hint: each paste waits until it
+  has landed before the next (8/20 → 20/20 at 12 workers).
+- `palette.spec.ts`: the first Alt+/ waits up to 15 s for the palette's
+  lazy chunks (12/24 → 24/24 at 12 workers).
+- `markdown-paste-size.spec.ts`: each pathological paste is timed as the
+  best of three, as `fastestOf` does.
+- `lazy-surfaces.spec.ts`: every chunk interception ends with no fetch
+  in flight, so one test's leftover fetch can't fail the next.
+- `library-sidebar.spec.ts` axe: scans dialogs only at full opacity.
+- The `library-webkit` and `library-firefox` projects skip
+  `library-links-sheet.spec.ts` (CDP touch, Chromium only).
+
 ### Tests: steadier load-sensitive tests
 
 - `fixtures.test.ts` (library-s and library-1k sizes, 6.9 s on CI) and
