@@ -623,14 +623,13 @@ test.describe("pointer", () => {
     expect((await library(page)).trashCount).toBe(1);
   });
 
-  test("a flick released at once drops on the target under the pointer", async ({
-    page,
-  }) => {
-    // Once the drag is under way (its targets are measured a frame after it
-    // starts), one move from the row onto Trash and the release in the same
-    // breath: the drop must still land (#374).
-    const from = row(page, "doc:d-fa");
-    const a = await from.boundingBox();
+  /**
+   * Starts dragging `doc:d-fa` and waits until the drag is under way (its
+   * targets are measured a frame after it starts). Returns the point on
+   * Trash to release at.
+   */
+  async function startFlick(page: Page) {
+    const a = await row(page, "doc:d-fa").boundingBox();
     const b = await page.getByRole("button", { name: /^Trash/ }).boundingBox();
     if (!a || !b) throw new Error("no box");
     await page.mouse.move(a.x + 30, a.y + a.height / 2);
@@ -643,11 +642,70 @@ test.describe("pointer", () => {
           requestAnimationFrame(() => requestAnimationFrame(done)),
         ),
     );
-    await page.mouse.move(b.x + 40, b.y + b.height / 2);
-    await page.mouse.up();
-    await expect(from).toHaveCount(0);
+    return { x: b.x + 40, y: b.y + b.height / 2 };
+  }
+
+  async function expectTrashed(page: Page) {
+    await expect(row(page, "doc:d-fa")).toHaveCount(0);
     expect((await library(page)).trashCount).toBe(1);
+  }
+
+  test("a flick released at once drops on the target under the pointer", async ({
+    page,
+  }) => {
+    // One move from the row onto Trash and the release in the same breath:
+    // the drop must still land (#374).
+    const to = await startFlick(page);
+    await page.mouse.move(to.x, to.y);
+    await page.mouse.up();
+    await expectTrashed(page);
   });
+
+  // The flick above leaves a Playwright round trip between the move and the
+  // release, so React may render the move first. These two send both from
+  // inside the page, with nothing in between: the release must still drop
+  // on the target of the last move, whatever React has rendered by then.
+  for (const when of ["in the same task", "in the next task"] as const) {
+    test(`a release ${when} as the last move drops on its target`, async ({
+      page,
+    }) => {
+      const to = await startFlick(page);
+      await page.evaluate(
+        ({ x, y, nextTask }) =>
+          new Promise<void>((done) => {
+            const target = document.elementFromPoint(x, y);
+            if (!target) throw new Error("nothing at the release point");
+            const send = (type: string) =>
+              target.dispatchEvent(
+                new PointerEvent(type, {
+                  bubbles: true,
+                  cancelable: true,
+                  composed: true,
+                  pointerId: 1,
+                  pointerType: "mouse",
+                  isPrimary: true,
+                  clientX: x,
+                  clientY: y,
+                  button: type === "pointerup" ? 0 : -1,
+                  buttons: type === "pointerup" ? 0 : 1,
+                }),
+              );
+            send("pointermove");
+            if (!nextTask) {
+              send("pointerup");
+              done();
+              return;
+            }
+            setTimeout(() => {
+              send("pointerup");
+              done();
+            }, 0);
+          }),
+        { ...to, nextTask: when === "in the next task" },
+      );
+      await expectTrashed(page);
+    });
+  }
 });
 
 test.describe("right-to-left", () => {

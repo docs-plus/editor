@@ -14,20 +14,26 @@ since the previous tag.
 #### Fixed
 
 - **Library: a document dragged onto Trash or Pinned and released at
-  once didn't drop in WebKit (#374):** dnd-kit drops on the target of
-  its last render, and a pointer move renders at React's continuous
-  priority, in a later task. WebKit can deliver the release first, so a
-  quick release dropped on the row the pointer had left, or nowhere,
-  even though the target lit up a moment later. The library's pointer
-  sensor now renders the last position synchronously on release before
-  the drop is read: one extra render per drop, none per move.
+  once didn't drop in WebKit (#374):** a pointer move renders at
+  React's continuous priority, in a later task, and WebKit can deliver
+  the release first, so a quick release dropped on the row the pointer
+  had left, or nowhere, even though the target lit up a moment later.
+  The library's pointer sensor now renders the last position
+  synchronously on release, and the drop reads the target from the
+  collisions that render commits, not from dnd-kit's `over`, which is
+  set one passive effect later at default priority and so stays a move
+  behind even after a sync render. One extra render per drop, none per
+  move.
 
 #### Tests
 
 - `library-sidebar.spec.ts` "dropping on Pinned pins, on Trash trashes"
-  runs on `library-webkit` again (it was `test.fixme`), and a new test
-  flicks a row onto Trash in one move and releases at once, on all three
-  library projects. Without the fix both fail 18 of 20 runs on WebKit.
+  runs on `library-webkit` again (it was `test.fixme`). New: a flick
+  onto Trash released at once, and two tests that send the last
+  `pointermove` and the `pointerup` from inside the page, in the same
+  task and in the next one, on all three library projects. Without the
+  fix the in-page tests fail 20 of 20 runs on every project; with the
+  sync render alone (reading `over`) too.
 
 ### Tests: the schema guard's linear-time test uses the CI time budget
 

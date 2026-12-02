@@ -19,6 +19,8 @@ import {
   type DragOverEvent,
   DragOverlay,
   type DragStartEvent,
+  type DroppableContainer,
+  getFirstCollision,
   PointerSensor,
   type PointerSensorProps,
   pointerWithin,
@@ -64,14 +66,13 @@ const SPRING_MS = 700;
 
 /**
  * dnd-kit's `PointerSensor`, with the last move rendered before the drop
- * is read (#374). dnd-kit drops on the target of its last render, and a
- * `pointermove` renders at React's continuous priority, in a later task:
- * WebKit can deliver the `pointerup` first, so a quick release dropped on
- * the row the pointer had left (or nowhere), although the target under
- * the pointer was already highlighted a moment later. On release the
- * last position is sent again inside `flushSync`, which renders it and
- * the `over` it resolves before `onEnd` reads them. One extra render per
- * drop, none per move.
+ * is read (#374). A `pointermove` renders at React's continuous priority,
+ * in a later task, and WebKit can deliver the `pointerup` first (any
+ * engine can, for a release right after the last move). On release the
+ * last position is sent again inside `flushSync`, so the collisions under
+ * the pointer are committed before `onEnd` reads them; see
+ * `targetAtRelease` for why the drop reads those, not `over`. One extra
+ * render per drop, none per move.
  */
 class CommittedPointerSensor extends PointerSensor {
   constructor(props: PointerSensorProps) {
@@ -89,6 +90,24 @@ class CommittedPointerSensor extends PointerSensor {
       },
     });
   }
+}
+
+/**
+ * The drop target under the pointer at release: the first collision, as
+ * dnd-kit derives `over` from it. `event.over` can lag one move behind
+ * (#374): dnd-kit sets it from a passive effect on the new collision,
+ * and React runs that effect's `setOver` at default priority, so even
+ * after `CommittedPointerSensor`'s `flushSync` the drop would read the
+ * row the pointer had left. The collisions are computed in the render
+ * itself and committed in a layout effect, so one sync render makes
+ * them current.
+ */
+function targetAtRelease(event: DragEndEvent): DropTarget | undefined {
+  const hit = getFirstCollision(event.collisions);
+  const container = hit?.data?.droppableContainer as
+    | DroppableContainer
+    | undefined;
+  return container?.data.current as DropTarget | undefined;
 }
 
 interface DragState {
@@ -237,7 +256,7 @@ export function LibraryDnd({ children }: { children: ReactNode }) {
 
   const onDragEnd = (event: DragEndEvent) => {
     const payload = event.active.data.current as DragPayload | undefined;
-    const target = event.over?.data.current as DropTarget | undefined;
+    const target = targetAtRelease(event);
     finish();
     if (!payload || !target) return;
     const { snapshot: snap } = latest.current;
