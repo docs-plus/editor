@@ -3,8 +3,9 @@
  * `plural` (exact `=n`, CLDR categories, `#`), `select`, `number`, `date`,
  * `time` and rich tags. `selectordinal` and nested plurals are rejected.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 
+import { loadFormatter, t } from "@/lib/i18n/format";
 import {
   formatMessage,
   formatMessageParts,
@@ -12,8 +13,7 @@ import {
   messageArguments,
   parseMessage,
   pluralCategoriesUsed,
-  t,
-} from "@/lib/i18n/format";
+} from "@/lib/i18n/message-format";
 import { addMessages, setUiLocale } from "@/lib/i18n/t-core";
 
 const DOCS =
@@ -201,7 +201,14 @@ describe("formatMessage: values are own properties only", () => {
 });
 
 describe("t (lazy chunks)", () => {
+  // Surface loaders wait for the engine before the first render.
+  beforeAll(() => loadFormatter());
   afterEach(() => setUiLocale("en"));
+
+  it("loads the engine once, then formats plurals", () => {
+    expect(loadFormatter()).toBe(loadFormatter());
+    expect(t("library.count", DOCS, { count: 1 })).toBe("1 document");
+  });
 
   it("formats a translation in the interface locale, isolating values", () => {
     setUiLocale("fa");

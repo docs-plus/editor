@@ -35,7 +35,7 @@ import { join, relative } from "node:path";
 
 import ts from "typescript";
 
-import { parseMessage } from "@/lib/i18n/format";
+import { parseMessage } from "@/lib/i18n/message-format";
 import {
   LOADERS_FILE,
   LOCALES_DIR,
@@ -73,6 +73,8 @@ const IN_COMMENT = /(^|\s)\/\/|^\s*\*(?!\/)|(^|[\s{(])\/\*(?!.*\*\/)/;
 const T_MODULE = /^@\/lib\/i18n\/(?:t-core|format)$/;
 /** Any specifier naming one of those modules (alias, relative, extension). */
 const T_MODULE_ANY = /(?:^|\/)i18n\/(?:t-core|format)(?:\.tsx?)?$/;
+/** The formatter's engine, which only `format.ts` loads (one shared chunk). */
+const ENGINE_MODULE = /(?:^|\/)i18n\/message-format(?:\.tsx?)?$/;
 const IMPORT_OR_EXPORT =
   /\b(import|export)\s+(type\s+)?(\*(?:\s+as\s+[\w$]+)?|\{[^}]*\}|[\w$]+(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+[\w$]+))?)\s*from\s*(["'])([^"']+)\4|\bimport\(\s*(["'])([^"']+)\6\s*\)/g;
 
@@ -80,16 +82,24 @@ const IMPORT_OR_EXPORT =
  * Imports of `t-core` or `format` that would hide `t()` calls from the
  * extractor (relative paths, `t as x`, `import *`, re-exports, dynamic
  * imports), so their messages would silently never reach a catalog.
- * Importing other names (`setUiLocale`, `formatMessage`) is fine.
+ * Importing other names (`setUiLocale`, `formatMessage`) is fine. Importing
+ * the engine, `message-format.ts`, is refused too: the chunk would carry a
+ * copy of its own instead of sharing `format.ts`'s (#404).
  */
 function importProblems(src: string, file: string): string[] {
   const problems: string[] = [];
   for (const match of src.matchAll(IMPORT_OR_EXPORT)) {
     const [, kind, typeOnly, clause = "", , spec, , dynamicSpec] = match;
     const target = spec ?? dynamicSpec;
-    if (!T_MODULE_ANY.test(target) || typeOnly) continue;
     const line = src.slice(0, match.index).split("\n").length;
     const at = `${file}:${line}`;
+    if (ENGINE_MODULE.test(target) && !typeOnly) {
+      problems.push(
+        `${at}: imports ${target}: import from "@/lib/i18n/format", which lazy chunks share`,
+      );
+      continue;
+    }
+    if (!T_MODULE_ANY.test(target) || typeOnly) continue;
     const fix = `import { t } from "@/lib/i18n/…" so the extractor sees its calls`;
     if (dynamicSpec)
       problems.push(`${at}: dynamic import of ${target}: ${fix}`);

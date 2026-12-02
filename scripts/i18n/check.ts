@@ -35,7 +35,7 @@ import {
   messageArguments,
   parseMessage,
   pluralCategoriesUsed,
-} from "@/lib/i18n/format";
+} from "@/lib/i18n/message-format";
 import {
   isNamespace,
   LOADERS_FILE,

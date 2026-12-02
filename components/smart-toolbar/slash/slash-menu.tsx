@@ -20,7 +20,7 @@ import {
 import { editorActions } from "@/lib/editor-actions";
 import { computeContext } from "@/lib/editor-context/snapshot";
 import { SCROLL_CLEARANCE } from "@/lib/editor-scroll-clearance";
-import { t } from "@/lib/i18n/format";
+import { loadFormatter, t } from "@/lib/i18n/format";
 import {
   onViewportWidthChange,
   subscribeKeyboardInset,
@@ -333,6 +333,12 @@ function placeGhost(
     ? `${document.documentElement.clientWidth - at.left}px`
     : "";
 }
+
+/**
+ * The ICU engine this chunk's plurals need (#404: one chunk the lazy
+ * surfaces share); the host waits for it before the first render.
+ */
+export { loadFormatter };
 
 /**
  * The listbox under the caret. Focus stays in the editor: ↑, ↓, Home,

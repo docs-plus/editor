@@ -86,14 +86,15 @@ const wordCount: DocumentActionBody = {
   enabled: () => true,
   run(editor) {
     const closing = closingSurface();
+    // A chunk or the ICU engine it waits for that does not load.
     const open = () =>
-      import("@/components/word-count/word-count-host").then(
-        ({ openWordCount }) => openWordCount(editor, closing),
-        () =>
+      import("@/components/word-count/word-count-host")
+        .then(({ openWordCount }) => openWordCount(editor, closing))
+        .catch(() =>
           announce(WORD_COUNT_FAILED, {
             action: { label: "Retry", run: open },
           }),
-      );
+        );
     void open();
     return true;
   },

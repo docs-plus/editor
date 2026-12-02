@@ -15,7 +15,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { t } from "@/lib/i18n/format";
+import { loadFormatter, t } from "@/lib/i18n/format";
 import { linkedFromCount, revealLinkedFrom } from "@/lib/linked-from-events";
 import { whenGone } from "@/lib/when-gone";
 import { countWords, type TextCount } from "@/lib/word-count";
@@ -121,6 +121,8 @@ export async function openWordCount(
   editor: Editor,
   closing: Element | null = null,
 ): Promise<void> {
+  // Its counts are plurals: the ICU engine first (one shared chunk, #404).
+  await loadFormatter();
   if (!root) {
     const container = document.createElement("div");
     container.setAttribute("data-word-count-host", "");

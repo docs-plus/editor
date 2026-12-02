@@ -9,7 +9,7 @@ import {
   formatMessage,
   messageArguments,
   parseMessage,
-} from "@/lib/i18n/format";
+} from "@/lib/i18n/message-format";
 import { printMessage, pseudoMessage } from "@/lib/i18n/pseudo";
 
 const RLO = "\u202E";
