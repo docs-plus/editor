@@ -38,6 +38,7 @@ import {
 } from "@/lib/headless/markdown-export";
 import { t } from "@/lib/i18n/t-core";
 import type { DesktopFiles, ExportRequest } from "@/lib/platform/desktop-files";
+import { boundTablesInJSON } from "@/lib/table-span-json";
 
 export { dayLabel, revealLabel } from "./file-words";
 
@@ -263,11 +264,12 @@ const REMOTE = "img, iframe, video, audio, embed, object, source";
 /**
  * Renders `json` into `container` as static, inert HTML through the
  * schema's own `toDOM` (no `innerHTML`). Links lose their `href`, and
- * images, embeds and frames become a text placeholder.
+ * images, embeds and frames become a text placeholder. Table spans are
+ * bounded first (#397), as the editor bounds them on screen.
  */
 export function renderPreview(json: JSONContent, container: HTMLElement) {
   const schema = getHeadlessSchema();
-  const node = schema.nodeFromJSON(json);
+  const node = schema.nodeFromJSON(boundTablesInJSON(json));
   const fragment = DOMSerializer.fromSchema(schema).serializeFragment(
     node.content,
     { document: container.ownerDocument },

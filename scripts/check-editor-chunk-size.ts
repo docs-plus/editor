@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 11,748 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 13,732 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -50,8 +50,8 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * line), then wave 4 batch E's measured 558 B (its PRs' lines below sum
  * to 490 B; see the `integrate/wave4-e` reconciliation line), and the
  * menu key replay's 87 B (wave 4 flaky cleanup), and the click and key
- * selection fix's 244 B (#382, #387), for 11,748 B; if spike M18
- * confirms it, this becomes 11,828 B
+ * selection fix's 244 B (#382, #387), and the table span bound's 1,984 B
+ * (#397), for 13,732 B; if spike M18 confirms it, this becomes 13,812 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -389,8 +389,27 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   needed no host change but measured +812 B: Turbopack hoists the
  *   editor chunk's modules differently once the graph has an async
  *   module. 11,748 + 27 = 11,775.
+ * - Table span bound (#397, `fix/table-span-clamp-397`): +1,984 B.
+ *   `SpanSafeTableCell`/`SpanSafeTableHeader` replace TableKit's cells
+ *   (each `<table>`'s spans bounded on parse) and `TableSpanGuard`
+ *   (eager: it must bound a stored or remote table before the table
+ *   plugin maps it) joins the editor, both through `boundTableSpans`
+ *   (`lib/table-span.ts`), which shares one budget across a pass's
+ *   tables past each table's own allowance; the guard charges the tables
+ *   it leaves alone (a cost cached per node) so a later pass can't widen
+ *   them, rebuilds the changed ones in one replace step, and gives a raw
+ *   table that meets the same budget its last bound back (y-tiptap hands
+ *   a narrowed table back raw on each remote change).
+ *   `boundTablesInJSON` (exports, previews) sits in
+ *   `lib/table-span-json.ts` so the group never holds it (a marker
+ *   string in it lands only in lazy chunks). Clean
+ *   builds, no flags, on `main` at 37e9b8d: +25,709 → +27,693 B
+ *   (403,597 → 405,581 B gz). 11,748 + 1,984 = 13,732.
+ * - `integrate/batch-c` (#407, #409, #410, #411, #412): the lines
+ *   above sum to 2,011 B. 11,748 + 2,011 = 13,759 (measured total
+ *   pending).
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_775;
+export const EDITOR_CHUNK_LEDGER_BYTES = 13_759;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

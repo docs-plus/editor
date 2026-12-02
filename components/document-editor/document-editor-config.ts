@@ -74,6 +74,11 @@ import { RepeatFormatting } from "@/extensions/repeat-formatting";
 import { SlashTrigger } from "@/extensions/slash-trigger/slash-trigger";
 import { SmartTypography } from "@/extensions/smart-typography/smart-typography";
 import { FastTableOfContents } from "@/extensions/table-of-contents";
+import {
+  SpanSafeTableCell,
+  SpanSafeTableHeader,
+  TableSpanGuard,
+} from "@/extensions/table-span";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
@@ -414,7 +419,10 @@ export function buildDocumentEditorExtensions({
         images?.onError ?? ((error) => console.error("Upload failed:", error)),
     }),
     LinearTable.configure({ resizable: true }),
-    TableKit.configure({ table: false }),
+    TableKit.configure({ table: false, tableCell: false, tableHeader: false }),
+    SpanSafeTableCell,
+    SpanSafeTableHeader,
+    TableSpanGuard,
     Markdown.configure({ marked: createLinearMarked() }),
     // After every existing mark, so their ranks stay put (spec §3).
     TextColor,
