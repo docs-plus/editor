@@ -372,7 +372,8 @@ export function buildDocumentEditorExtensions({
       selectionRender: renderCaretSelection,
     }),
     // A collaborator's caret (or any decoration-only redraw) landing between
-    // a click and its `selectionchange` would put the old caret back (#382).
+    // a click and its `selectionchange` would put the old caret back (#382),
+    // and a key would act on the old selection (#387). Priority 100,000.
     AdoptPendingSelection,
     WriteGate.configure({ canWrite }),
     // Comment highlights and Find hits declare their layers here (rule 6).

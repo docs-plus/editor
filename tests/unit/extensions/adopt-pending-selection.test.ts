@@ -244,3 +244,81 @@ describe("AdoptPendingSelection with a collaborator's caret (#382)", () => {
     expect(e.state.selection.from).toBe(CLICKED);
   });
 });
+
+describe("AdoptPendingSelection on a key (#387)", () => {
+  const LINE = "<p>floor check</p>";
+  const mac = /Mac/.test(navigator.platform);
+
+  /**
+   * Shift+Home: the browser selects the line, and ProseMirror hasn't read
+   * it (its `selectionchange` is still queued behind the next key).
+   */
+  function selectLine(e: Editor): void {
+    const text = e.view.dom.querySelector("p")?.firstChild;
+    if (!text) throw new Error("no paragraph text");
+    const before = e.state.selection;
+    window.getSelection()?.setBaseAndExtent(text, 11, text, 0);
+    expect(e.state.selection.eq(before)).toBe(true);
+  }
+
+  function press(e: Editor, init: KeyboardEventInit): void {
+    e.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
+    );
+  }
+
+  const modB = {
+    key: "b",
+    code: "KeyB",
+    keyCode: 66,
+    metaKey: mac,
+    ctrlKey: !mac,
+  };
+
+  const boldText = (e: Editor) => {
+    let bold = "";
+    e.state.doc.descendants((node) => {
+      if (node.isText && node.marks.some((mark) => mark.type.name === "bold"))
+        bold += node.text;
+    });
+    return bold;
+  };
+
+  it("without it, the shortcut acts on the stale caret (the race)", () => {
+    const e = create(false, { extensions: [], content: LINE });
+    release = holdSelectionChange();
+    selectLine(e);
+    press(e, modB);
+    expect(boldText(e)).toBe("");
+  });
+
+  it("runs a shortcut on the selection the browser moved before ProseMirror read it", () => {
+    const e = create(true, { extensions: [], content: LINE });
+    release = holdSelectionChange();
+    selectLine(e);
+    press(e, modB);
+    expect(boldText(e)).toBe("floor check");
+    expect(e.state.storedMarks).toBeNull();
+  });
+
+  it("leaves a selection ProseMirror already has alone", () => {
+    const e = create(true, { extensions: [], content: LINE });
+    e.commands.setTextSelection({ from: 3, to: 8 });
+    const before = e.state;
+    press(e, { key: "Shift", keyCode: 16 });
+    expect(e.state).toBe(before);
+  });
+
+  it("doesn't read during an IME's key (229)", () => {
+    const e = create(true, { extensions: [], content: LINE });
+    release = holdSelectionChange();
+    const before = e.state.selection;
+    selectLine(e);
+    press(e, { key: "Process", keyCode: 229 });
+    expect(e.state.selection.eq(before)).toBe(true);
+  });
+});
