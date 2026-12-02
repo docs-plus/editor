@@ -21,7 +21,7 @@ import {
   type Node as PMNode,
 } from "@tiptap/pm/model";
 import { TableMap } from "@tiptap/pm/tables";
-import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
+import { prosemirrorJSONToYDoc, yUndoPluginKey } from "@tiptap/y-tiptap";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
@@ -1060,6 +1060,94 @@ describe("TableSpanGuard, third review (#407)", () => {
       .filter((el) => (el as Y.XmlElement).nodeName === "table")
       .at(-1)
       ?.toString();
+
+  it("a stored table of 5,000 colspan-1,000 rows opens and takes remote changes at once, read-only", async () => {
+    // Every cell narrows; one `setNodeMarkup` per cell took 3.1 s to open
+    // and 2.4 s per remote keystroke in Chromium.
+    const rows = 5000;
+    const ydoc = seeded(
+      docWith(
+        table(...filled(rows, () => [cell("tableCell", { colspan: WIDE })])),
+      ),
+    );
+    const start = performance.now();
+    const updates = await open(ydoc, () => false);
+    const openMs = performance.now() - start;
+    const doc = editor?.state.doc as PMNode;
+    const stats = expectBounded(doc);
+    expect(stats.width).toBeLessThan(WIDE);
+    expect(updates).toHaveLength(0);
+
+    const remote = collaborator(ydoc);
+    const title = (remote.fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    const times: number[] = [];
+    // Only the collaborator's own updates reach Yjs.
+    for (let i = 0; i < 5; i += 1) {
+      title.insert(0, "a");
+      const t = performance.now();
+      remote.sync();
+      times.push(performance.now() - t);
+    }
+    times.sort((a, b) => a - b);
+    console.info(
+      `5,000 narrowed rows, read-only: open ${openMs.toFixed(0)} ms, remote change median ${times[2].toFixed(1)} ms`,
+    );
+    expect(openMs).toBeLessThan(budget(1500));
+    expect(times[2]).toBeLessThan(budget(250));
+    expect(editor?.state.doc.child(0).textContent).toBe("aaaaaTitle");
+    expect(tableStats(editor?.state.doc as PMNode).width).toBe(stats.width);
+    expect(updates).toHaveLength(5);
+  });
+
+  it("the clamp is one step and keeps the caret where it was", async () => {
+    const ydoc = seeded(
+      docWith(
+        table(
+          [cell("tableCell", { colspan: HUGE }, "abc")],
+          [cell("tableCell", {}, "def")],
+        ),
+      ),
+    );
+    await open(ydoc);
+    const doc = () => editor?.state.doc as PMNode;
+    // Inside "abc", between "b" and "c".
+    let at = -1;
+    doc().descendants((node, pos) => {
+      if (node.isText && node.text === "abc") at = pos + 2;
+    });
+    editor?.commands.setTextSelection(at);
+    const steps: number[] = [];
+    editor?.on("transaction", ({ appendedTransactions }) => {
+      for (const tr of appendedTransactions)
+        if (tr.docChanged) steps.push(tr.steps.length);
+    });
+
+    // Each remote change hands back the table as Yjs holds it, raw.
+    const remote = collaborator(ydoc);
+    const title = (remote.fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    title.insert(0, "a");
+    remote.sync();
+    expect(steps[0]).toBe(1);
+    expect(spans(doc() as never)[0]).toEqual([1000, 1]);
+    expect(editor?.state.selection.from).toBe(at + 1);
+    editor?.commands.insertContent("X");
+    expect(doc().textContent).toContain("abXc");
+
+    // A local paste that is clamped keeps the caret after it, and undo
+    // takes paste and clamp back together.
+    yUndoPluginKey
+      .getState(editor?.state as never)
+      ?.undoManager.stopCapturing();
+    const before = doc().toJSON();
+    editor?.commands.setTextSelection(doc().content.size - 1);
+    editor?.commands.insertContent(
+      `<table><tr><td colspan="${HUGE}">pasted</td></tr></table><p>after</p>`,
+    );
+    const selection = editor?.state.selection;
+    expect(selection?.$from.parent.textContent).toBe("after");
+    editor?.commands.undo();
+    expect(doc().toJSON()).toEqual(before);
+  });
 
   /**
    * The third review's probe: an honest 150 × 80 sheet below 300 one-row

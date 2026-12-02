@@ -16,17 +16,19 @@
  */
 import { Extension } from "@tiptap/core";
 import { isChangeOrigin } from "@tiptap/extension-collaboration";
-import type { Node as PMNode } from "@tiptap/pm/model";
+import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import {
   type EditorState,
   Plugin,
   PluginKey,
   type Transaction,
 } from "@tiptap/pm/state";
+import { Mapping } from "@tiptap/pm/transform";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
 import {
   boundTableSpans,
+  type CellSpans,
   type SpanBudget,
   spanBudget,
   spanCost,
@@ -123,33 +125,56 @@ function chargeUnchanged(
         chargeUnchanged(child, changed, budget);
 }
 
-/**
- * Sets bounded spans (`boundTableSpans`, spending `budget`) on every cell
- * of `table`, at `pos` in `tr`'s document, that holds others.
- */
-function boundTable(
-  table: PMNode,
-  pos: number,
-  tr: () => Transaction,
-  budget: SpanBudget,
-) {
-  const bounded = boundTableSpans(cellSpans(table), budget);
-  let cellPos = pos + 1;
-  for (const [r, row] of table.children.entries()) {
-    cellPos += 1;
-    for (const [i, cell] of row.children.entries()) {
-      const { colspan, rowspan } = bounded[r][i];
-      if (cell.attrs.colspan !== colspan || cell.attrs.rowspan !== rowspan)
-        // Same size, so later positions stay valid.
-        tr().setNodeMarkup(cellPos, undefined, {
-          ...cell.attrs,
-          colspan,
-          rowspan,
-        });
-      cellPos += cell.nodeSize;
-    }
-    cellPos += 1;
+/** `node` with each child through `map`, or `node` itself when none changed. */
+function mapChildren(
+  node: PMNode,
+  map: (child: PMNode, index: number) => PMNode,
+): PMNode {
+  let children: PMNode[] | null = null;
+  for (let i = 0; i < node.childCount; i += 1) {
+    const child = node.child(i);
+    const next = map(child, i);
+    if (next === child) continue;
+    children ??= node.children.slice();
+    children[i] = next;
   }
+  return children ? node.copy(Fragment.fromArray(children)) : node;
+}
+
+const withSpans = (cell: PMNode, { colspan, rowspan }: CellSpans) =>
+  cell.attrs.colspan === colspan && cell.attrs.rowspan === rowspan
+    ? cell
+    : cell.type.create(
+        { ...cell.attrs, colspan, rowspan },
+        cell.content,
+        cell.marks,
+      );
+
+const isSpannedTable = (node: PMNode) =>
+  node.type.spec.tableRole === "table" && hasSpans(node);
+
+/**
+ * `node` with every changed table in it bounded (`boundTableSpans`,
+ * spending `budget`) in document order, a table before the ones nested in
+ * its cells; `node` itself when all are in range. Builds each changed
+ * node once, so it costs the size of the changed tables, however many
+ * cells narrow: one `setNodeMarkup` per cell rebuilt the table's rows
+ * each time, which took 9 s on a stored table of 10,000 narrowed rows.
+ */
+function boundChanged(
+  node: PMNode,
+  changed: ReadonlySet<PMNode>,
+  budget: SpanBudget,
+): PMNode {
+  if (!changed.has(node)) return node;
+  if (!isSpannedTable(node))
+    return mapChildren(node, (child) => boundChanged(child, changed, budget));
+  const bounded = boundTableSpans(cellSpans(node), budget);
+  return mapChildren(node, (row, r) =>
+    mapChildren(row, (cell, i) =>
+      withSpans(boundChanged(cell, changed, budget), bounded[r][i]),
+    ),
+  );
 }
 
 /**
@@ -157,7 +182,13 @@ function boundTable(
  * `newState`, nested ones too, or null when all are in range. They share
  * one budget with the whole document: the tables left alone are charged
  * first, then the changed ones spend the rest in document order. A table
- * without any span (most) costs one look at each cell.
+ * within its allowance (`spanAllowance`, every honest one) spends nothing
+ * of it, so only tables past theirs depend on that order. A table without
+ * any span (most) costs one look at each cell.
+ *
+ * One replace step over the changed top-level blocks. Bounding changes
+ * attributes only, so every node keeps its size and the selection is set
+ * back where it was.
  */
 function clampChangedSpans(
   transactions: readonly Transaction[],
@@ -166,28 +197,38 @@ function clampChangedSpans(
 ): Transaction | null {
   if (!transactions.some((tr) => tr.docChanged)) return null;
   const changed = new Set<PMNode>([newState.doc]);
-  const tables: [PMNode, number][] = [];
-  changedDescendants(oldState.doc, newState.doc, 0, (node, pos) => {
+  let spanned = false;
+  changedDescendants(oldState.doc, newState.doc, 0, (node) => {
     // Text blocks and leaves hold no tables.
     if (node.isTextblock || node.isLeaf) return false;
     changed.add(node);
-    if (node.type.spec.tableRole === "table" && hasSpans(node))
-      tables.push([node, pos]);
+    spanned ||= isSpannedTable(node);
     // A cell may hold a nested table.
     return true;
   });
-  if (tables.length === 0) return null;
+  if (!spanned) return null;
 
-  let clamp: Transaction | null = null;
-  const tr = () => {
-    clamp ??= newState.tr;
-    return clamp;
-  };
   const budget = spanBudget();
   chargeUnchanged(newState.doc, changed, budget);
-  for (const [table, pos] of tables) boundTable(table, pos, tr, budget);
-  if (!clamp) return null;
-  const result = clamp as Transaction;
+  const before = newState.doc;
+  const doc = boundChanged(before, changed, budget);
+  if (doc === before) return null;
+
+  let from = -1;
+  let to = 0;
+  let pos = 0;
+  for (let i = 0; i < doc.childCount; i += 1) {
+    const size = doc.child(i).nodeSize;
+    if (doc.child(i) !== before.child(i)) {
+      if (from < 0) from = pos;
+      to = pos + size;
+    }
+    pos += size;
+  }
+  const result = newState.tr.replaceWith(from, to, doc.content.cut(from, to));
+  // Sizes are unchanged, so every position still points where it did.
+  result.setSelection(newState.selection.map(result.doc, new Mapping()));
+  if (newState.storedMarks) result.setStoredMarks(newState.storedMarks);
   // From Yjs: shown here without writing back and kept out of undo. After
   // a local change, the clamp joins that change's undo step.
   if (transactions.some(isChangeOrigin))
