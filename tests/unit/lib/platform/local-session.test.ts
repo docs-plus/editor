@@ -157,6 +157,35 @@ describe("local-session open", () => {
     session.markSynced?.("other");
   });
 
+  it("asks whether a join awaits its first sync before storing anything, even when the answer is slow", async () => {
+    // A joined document is created at schema 0 and main answers "joining"
+    // only while it holds no bytes; the schema stamp is an append.
+    library.createDoc(DOC, 0);
+    let appendsWhenAsked = -1;
+    const { session, store } = makeSession({
+      schema: 1,
+      migrations: [{ to: 1, migrate() {} }],
+      awaitsFirstSync: async () => {
+        appendsWhenAsked = store.appends.length;
+        // A slow bridge: past the batch delay before main reads the size.
+        await clock.advance(BATCH_IDLE_MS * 4);
+        return store.appends.length === 0;
+      },
+    });
+    const handle = session.open(DOC);
+    await settle();
+    await clock.advance(BATCH_IDLE_MS * 4);
+    await settle();
+    expect(appendsWhenAsked).toBe(0);
+    expect(handle.getState()).toMatchObject({
+      ready: true,
+      authoritative: false,
+    });
+    // The stamp is still stored once the question is answered.
+    await handle.flush();
+    expect(store.appends.at(-1)?.schemaTo).toBe(1);
+  });
+
   it("a failing first-sync check opens as usual", async () => {
     library.createDoc(DOC, 0);
     const { session } = makeSession({

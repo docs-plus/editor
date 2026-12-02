@@ -256,6 +256,18 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
     for (const { origin, update } of entry.early) batcher.push(origin, update);
     entry.early = [];
 
+    // (Live) A joined document with no content yet syncs before it may be
+    // seeded: an empty title of our own would land beside the server's.
+    // Asked before this session stores anything: main tells a join by its
+    // empty storage, and a schema stamp stored first (a slow answer, past
+    // the batch delay) made it seed beside the shared title.
+    let awaiting = false;
+    try {
+      awaiting = (await options.awaitsFirstSync?.(entry.docId)) === true;
+    } catch {
+      awaiting = false;
+    }
+    if (entry.closed) return;
     const readOnlyReason = loaded.schema > schema ? "doc_too_new" : null;
     if (!readOnlyReason && loaded.schema < schema) {
       try {
@@ -265,15 +277,6 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
         return;
       }
     }
-    // (Live) A joined document with no content yet syncs before it may be
-    // seeded: an empty title of our own would land beside the server's.
-    let awaiting = false;
-    try {
-      awaiting = (await options.awaitsFirstSync?.(entry.docId)) === true;
-    } catch {
-      awaiting = false;
-    }
-    if (entry.closed) return;
     setState(entry, {
       ready: true,
       authoritative: !awaiting || entry.synced,
