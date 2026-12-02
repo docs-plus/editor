@@ -43,12 +43,14 @@ import {
 } from "./content";
 import { copyLibraryBatched } from "./copy-library";
 import {
+  DAILY_COPY_BLOCKED,
   DAILY_DIR,
   type DailyCopyJob,
   dailyCopyName,
   finishDailyCopy,
   listDailyCopies,
   localDate,
+  partialCopyFiles,
   planDailyCopy,
   sweepPartialCopies,
 } from "./daily-copy";
@@ -1127,15 +1129,30 @@ export class Library {
    */
   beginDailyCopy(): DailyCopyJob | null {
     if (this.copyJob || !this.isIdle()) return null;
-    this.copyJob = planDailyCopy(
+    this.copyJob = this.planCopy(false);
+    if (this.copyJob) this.trace?.(`COPY_BEGIN ${this.copyJob.date}`);
+    return this.copyJob;
+  }
+
+  /**
+   * Plans today's copy. A held leftover partial (#223) is recorded as
+   * {@link DAILY_COPY_BLOCKED} (traced once, not on every idle pass), so
+   * Settings shows the copy failing; the next pass tries again.
+   */
+  private planCopy(force: boolean): DailyCopyJob | null {
+    const plan = planDailyCopy(
       this.conn,
       this.host,
       this.dir,
       this.path,
       this.host.now(),
+      force,
     );
-    if (this.copyJob) this.trace?.(`COPY_BEGIN ${this.copyJob.date}`);
-    return this.copyJob;
+    if (plan === null || !("blocked" in plan)) return plan;
+    if (this.lastDailyCopyError !== DAILY_COPY_BLOCKED)
+      this.trace?.(`COPY_BLOCKED ${plan.date}`);
+    this.lastDailyCopyError = DAILY_COPY_BLOCKED;
+    return null;
   }
 
   completeDailyCopy(job: DailyCopyJob, ms: number | null = null): string {
@@ -1157,7 +1174,8 @@ export class Library {
   failDailyCopy(job: DailyCopyJob, reason: string): void {
     if (job === this.copyJob) this.copyJob = null;
     try {
-      this.host.remove(job.partial);
+      // The database first; its journal only once the database is gone.
+      for (const file of partialCopyFiles(job.partial)) this.host.remove(file);
     } catch {
       // Still open in the copy thread (Windows); swept on the next open.
     }
@@ -1265,14 +1283,7 @@ export class Library {
    */
   beginBackupNow(): DailyCopyJob | null {
     if (this.copyJob || this.status.readOnly || this.db === null) return null;
-    this.copyJob = planDailyCopy(
-      this.conn,
-      this.host,
-      this.dir,
-      this.path,
-      this.host.now(),
-      true,
-    );
+    this.copyJob = this.planCopy(true);
     if (this.copyJob) this.trace?.(`COPY_BEGIN ${this.copyJob.date} now`);
     return this.copyJob;
   }
@@ -1576,13 +1587,7 @@ export class Library {
   async takeDailyCopyNow(): Promise<string | null> {
     this.assertWritable();
     if (this.copyJob) return null;
-    const job = planDailyCopy(
-      this.conn,
-      this.host,
-      this.dir,
-      this.path,
-      this.host.now(),
-    );
+    const job = this.planCopy(false);
     if (!job) return null;
     this.copyJob = job;
     return this.copyInline(job);

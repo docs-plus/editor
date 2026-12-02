@@ -148,9 +148,12 @@ describe("daily copy off the writer (begin, copy, complete or fail)", () => {
     idle();
     const job = library.beginDailyCopy();
     if (!job) throw new Error("no job");
-    createTestHost(clock).createExclusive(job.partial, "half a copy");
+    const host = createTestHost(clock);
+    host.createExclusive(job.partial, "half a copy");
+    host.createExclusive(`${job.partial}-journal`, "its rollback journal");
     library.failDailyCopy(job, "quit");
-    expect(createTestHost(clock).exists(job.partial)).toBe(false);
+    expect(host.exists(job.partial)).toBe(false);
+    expect(host.exists(`${job.partial}-journal`)).toBe(false);
     expect(library.listDailyCopies()).toEqual(kept);
     expect(library.stats().lastDailyCopyError).toBe("quit");
     expect(library.beginDailyCopy()).not.toBeNull();
