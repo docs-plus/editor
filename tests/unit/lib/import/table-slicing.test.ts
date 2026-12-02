@@ -10,12 +10,16 @@ import { describe, expect, test } from "bun:test";
 
 import { docxDraft } from "@/lib/import/docx";
 import {
+  DraftTooLargeError,
   fragmentCost,
   fragmentTooLarge,
+  handOffHtml,
+  MAX_HTML_FRAGMENTS,
   packFragments,
   sliceTable,
 } from "@/lib/import/html-handoff";
 import {
+  MAX_DRAFT_HTML_CHARS,
   MAX_HTML_FRAGMENT_CHARS,
   MAX_HTML_FRAGMENT_ITEMS,
 } from "@/lib/import/manifest";
@@ -33,16 +37,24 @@ const rows = (n: number, from = 0) =>
 const table = (n: number, head = HEAD) =>
   `<table>${head}<tbody>${rows(n)}</tbody></table>`;
 
-/** Every slice within the caps, starting with `head`, rows in order. */
-function expectSlices(parts: string[], n: number, head = HEAD) {
+/**
+ * Every slice within the caps, starting with `head` (or `start`), rows in
+ * order.
+ */
+function expectSlices(
+  parts: string[],
+  n: number,
+  head = HEAD,
+  [start, end] = [`<table>${head}<tbody>`, "</tbody></table>"],
+) {
   for (const part of parts) {
     expect(fragmentTooLarge(part)).toBe(false);
     expect(part.length).toBeLessThanOrEqual(MAX_HTML_FRAGMENT_CHARS);
     expect(fragmentCost(part).items).toBeLessThanOrEqual(
       MAX_HTML_FRAGMENT_ITEMS,
     );
-    expect(part).toStartWith(`<table>${head}<tbody>`);
-    expect(part).toEndWith("</tbody></table>");
+    expect(part).toStartWith(start);
+    expect(part).toEndWith(end);
   }
   const found: string[] = [...(parts.join("").match(/<p>a\d+<\/p>/g) ?? [])];
   expect(found).toEqual(Array.from({ length: n }, (_, i) => `<p>a${i}</p>`));
@@ -128,11 +140,214 @@ describe("sliceTable", () => {
   });
 });
 
+describe("sliceTable: rowspan, row groups and stray content", () => {
+  /** Tables whose rows come in groups of `size`, the first row's cell spanning them. */
+  const spanned = (attr: string, size: number, groups: number) =>
+    Array.from(
+      { length: groups },
+      (_, g) =>
+        `<tr><td ${attr}><p>a${size * g}</p></td><td><p>x</p></td></tr>${Array.from(
+          { length: size - 1 },
+          (_, k) => `<tr><td><p>a${size * g + k + 1}</p></td></tr>`,
+        ).join("")}`,
+    ).join("");
+
+  for (const attr of [
+    'rowspan=" 3"',
+    'rowspan="+3"',
+    "rowspan=3",
+    'ROWSPAN="3 rows"',
+    'rowspan="&#51;"',
+  ])
+    test(`${attr} is read as the HTML table model reads it`, () => {
+      const parts = sliceTable(
+        `<table><tbody>${spanned(attr, 3, 400)}</tbody></table>`,
+      );
+      if (!parts) throw new Error("not sliced");
+      expect(parts.length).toBeGreaterThan(1);
+      expectSlices(parts, 1200, "");
+      for (const part of parts)
+        expect(part).toStartWith(`<table><tbody><tr><td ${attr}>`);
+    });
+
+  test("rowspan inside another attribute's value is not a rowspan", () => {
+    const row = (i: number) =>
+      `<tr><td title="a rowspan=5000"><p>a${i}</p></td></tr>`;
+    const body = Array.from({ length: 1500 }, (_, i) => row(i)).join("");
+    const parts = sliceTable(`<table><tbody>${body}</tbody></table>`);
+    if (!parts) throw new Error("not sliced");
+    expectSlices(parts, 1500, "");
+  });
+
+  test('rowspan="0" joins the rest of its row group, never the next one', () => {
+    // The first tbody's first cell spans all 10 of its rows; the second
+    // tbody's rows are free to slice.
+    const first = `<tr><td rowspan="0"><p>a0</p></td></tr>${rows(9, 1)}`;
+    const html = `<table><tbody>${first}</tbody><tbody class="b">${rows(1500, 10)}</tbody></table>`;
+    const parts = sliceTable(html);
+    if (!parts) throw new Error("not sliced");
+    expectSlices(parts, 1510, "", ["<table><tbody", "</tbody></table>"]);
+    expect(parts[0]).toContain(`${rows(9, 1)}</tbody><tbody class="b">`);
+    // One rowspan="0" over a whole long group can't be sliced.
+    expect(
+      sliceTable(
+        `<table><tbody><tr><td rowspan="0">x</td></tr>${rows(1500)}</tbody></table>`,
+      ),
+    ).toBe(null);
+  });
+
+  test("a rowspan stops at the end of its own tbody; each group keeps its tag", () => {
+    // The last row of the first tbody claims 50 rows: past its group, so
+    // the second group still slices from its first row.
+    const html = `<table><tbody>${rows(699)}<tr><td rowspan="50"><p>a699</p></td></tr></tbody><tbody class="b">${rows(800, 700)}</tbody><tfoot>${rows(5, 1500)}</tfoot></table>`;
+    const parts = sliceTable(html);
+    if (!parts) throw new Error("not sliced");
+    expectSlices(parts, 1505, "", ["<table><tbody", "</table>"]);
+    const joined = parts.join("");
+    expect(joined).toContain(
+      '<tr><td rowspan="50"><p>a699</p></td></tr></tbody>',
+    );
+    expect(joined.split('<tbody class="b">').length - 1).toBeGreaterThan(1);
+    expect(joined).toEndWith(`${rows(5, 1500)}</tfoot></table>`);
+    // Every row-group tag a slice opens, it closes.
+    for (const part of parts)
+      expect(part.split("<tbody").length).toBe(part.split("</tbody>").length);
+  });
+
+  test("text, elements and loose cells the parser moves are kept, never dropped", () => {
+    const html = `<table>stray text<tbody><p>loose paragraph</p>${rows(800)}<td><p>loose</p></td><td><p>cells</p></td></tbody>${rows(800, 800)}<div>after</div> tail <tfoot>${rows(1, 1600)}</tfoot> end</table>`;
+    const parts = sliceTable(html);
+    if (!parts) throw new Error("not sliced");
+    // What the parser fosters out of the table comes first, on its own.
+    expect(parts[0]).toBe(
+      "stray text<p>loose paragraph</p><div>after</div> tail  end",
+    );
+    const tables = parts.slice(1);
+    expectSlices(tables, 1601, "", ["<table><tbody>", "</table>"]);
+    const joined = tables.join("");
+    // Loose cells become one row, as the parser wraps them.
+    expect(joined).toContain(
+      "<tr><td><p>loose</p></td><td><p>cells</p></td></tr>",
+    );
+  });
+
+  test("slices after the first are filled against their own size, not the first's", () => {
+    // A 60 KB caption stays with the first table only.
+    const caption = `<caption>${"c".repeat(60_000)}</caption>`;
+    const long = (i: number) =>
+      `<tr><td><p>a${i}</p>${"x".repeat(1000)}</td></tr>`;
+    const body = Array.from({ length: 600 }, (_, i) => long(i)).join("");
+    const parts = sliceTable(`<table>${caption}<tbody>${body}</tbody></table>`);
+    if (!parts) throw new Error("not sliced");
+    expect(parts[0]).toContain(caption);
+    for (const part of parts.slice(1, -1)) {
+      expect(part).not.toContain("<caption>");
+      expect(part.length).toBeGreaterThan(MAX_HTML_FRAGMENT_CHARS - 1100);
+    }
+  });
+});
+
+describe("sliceTable and packFragments: a repeated header never multiplies the HTML", () => {
+  /** A header row of `chars` characters of text. */
+  const bigHead = (chars: number) =>
+    `<thead><tr><th><p>${"h".repeat(chars)}</p></th></tr></thead>`;
+  const tiny = (n: number) => "<tr><td>x</td></tr>".repeat(n);
+  const total = (parts: string[]) =>
+    parts.reduce((sum, part) => sum + part.length, 0);
+
+  test("a 130 KB header over 100,000 tiny rows: sliced without it, within the 2 MiB cap", () => {
+    const head = bigHead(130_900);
+    const html = `<table>${head}<tbody>${tiny(100_000)}</tbody></table>`;
+    expect(html.length).toBeLessThan(MAX_DRAFT_HTML_CHARS);
+    const start = performance.now();
+    const packed = packFragments(html);
+    const took = performance.now() - start;
+    if (!packed.ok) throw new Error(packed.reason);
+    // Once, in the first table: repeating it would be 59 × 130 KB.
+    expect(packed.fragments.join("").split(head).length - 1).toBe(1);
+    expect(total(packed.fragments)).toBeLessThanOrEqual(MAX_DRAFT_HTML_CHARS);
+    expect(total(packed.fragments)).toBeLessThan(html.length * 1.01);
+    for (const fragment of packed.fragments)
+      expect(fragmentTooLarge(fragment)).toBe(false);
+    expect(packed.fragments.join("").match(/<td>x<\/td>/g)).toHaveLength(
+      100_000,
+    );
+    expect(took).toBeLessThan(budget(1000));
+  });
+
+  test("a header of a quarter of the caps is repeated while the slices stay within the budget, else dropped", () => {
+    const head = bigHead(30_000);
+    expect(head.length).toBeLessThanOrEqual(MAX_HTML_FRAGMENT_CHARS / 4);
+    const small = `<table>${head}<tbody>${tiny(10_000)}</tbody></table>`;
+    const repeated = sliceTable(small);
+    if (!repeated) throw new Error("not sliced");
+    for (const part of repeated) expect(part).toStartWith(`<table>${head}`);
+    // 1.9 MB of rows: the header in every slice would pass 2 MiB.
+    const large = `<table>${head}<tbody>${tiny(100_000)}</tbody></table>`;
+    const once = sliceTable(large);
+    if (!once) throw new Error("not sliced");
+    expect(once.join("").split(head).length - 1).toBe(1);
+    expect(total(once)).toBeLessThanOrEqual(MAX_DRAFT_HTML_CHARS);
+  });
+
+  test("slicing stops as soon as the slices pass the budget", () => {
+    const html = table(5000);
+    const times = (budgetChars: number) => () => {
+      const start = performance.now();
+      expect(sliceTable(html, budgetChars)).toBe(null);
+      return performance.now() - start;
+    };
+    expect(sliceTable(html, html.length * 2)).not.toBe(null);
+    // A budget of one slice refuses after building one, not seven.
+    expect(fastestOf(times(MAX_HTML_FRAGMENT_CHARS), 0)).toBeLessThan(
+      budget(50),
+    );
+  });
+
+  test("handOffHtml: the same table as raw HTML in Markdown is handed over within the 2 MiB cap", () => {
+    const head = bigHead(130_900);
+    const markdown = `Intro\n\n<table>${head}<tbody>${tiny(90_000)}</tbody></table>\n\nAfter\n`;
+    const start = performance.now();
+    const handed = handOffHtml(markdown);
+    const took = performance.now() - start;
+    expect(handed.splitTables).toBe(1);
+    expect(handed.html.join("").split(head).length - 1).toBe(1);
+    expect(total(handed.html)).toBeLessThanOrEqual(MAX_DRAFT_HTML_CHARS);
+    expect(handed.html.length).toBeLessThanOrEqual(MAX_HTML_FRAGMENTS);
+    expect(took).toBeLessThan(budget(1500));
+    // With 400 KB of HTML before it, repeating a 30 KB header would pass
+    // what is left of the cap: it is sliced again without it.
+    const repeated = bigHead(30_000);
+    const near = `${"<p>pad</p>".repeat(40_000)}\n\n<table>${repeated}<tbody>${"<tr><td>xxxxxxxxxx</td></tr>".repeat(55_000)}</tbody></table>\n`;
+    const once = handOffHtml(near);
+    expect(once.html.join("").split(repeated).length - 1).toBe(1);
+    expect(total(once.html)).toBeLessThanOrEqual(MAX_DRAFT_HTML_CHARS);
+    // Past the cap in all: refused.
+    expect(() =>
+      handOffHtml(`${"<p>pad</p>".repeat(50_000)}\n\n${near}`),
+    ).toThrow(DraftTooLargeError);
+  });
+
+  test("packFragments refuses past its character or fragment limit", () => {
+    const html = `<p>before</p>${table(5000)}`;
+    expect(packFragments(html, { chars: 100_000, fragments: 100 })).toEqual({
+      ok: false,
+      reason: "too_large",
+    });
+    expect(
+      packFragments(html, { chars: html.length * 2, fragments: 2 }),
+    ).toEqual({ ok: false, reason: "too_many" });
+    expect(
+      packFragments(html, { chars: html.length * 2, fragments: 100 }).ok,
+    ).toBe(true);
+  });
+});
+
 describe("packFragments", () => {
   test("a long table between paragraphs: its slices in place, neighbours packed", () => {
     const html = `<p>before</p>${table(1500)}<p>after</p>`;
     const packed = packFragments(html);
-    if (!packed) throw new Error("too large");
+    if (!packed.ok) throw new Error(packed.reason);
     expect(packed.splitTables).toBe(1);
     for (const fragment of packed.fragments)
       expect(fragmentTooLarge(fragment)).toBe(false);
@@ -143,7 +358,10 @@ describe("packFragments", () => {
   });
 
   test("another element past the caps is still too large", () => {
-    expect(packFragments(`<ul>${"<li>x</li>".repeat(4000)}</ul>`)).toBe(null);
+    expect(packFragments(`<ul>${"<li>x</li>".repeat(4000)}</ul>`)).toEqual({
+      ok: false,
+      reason: "too_large",
+    });
   });
 });
 
@@ -180,4 +398,35 @@ describe("docxDraft: a Word table of thousands of rows", () => {
       expect(took).toBeLessThan(budget(n === 700 ? 1500 : 5000));
     });
   }
+});
+
+/** Letters that don't compress past the zip reader's 200× ratio check. */
+function noise(n: number): string {
+  let text = "";
+  let x = 7;
+  for (let i = 0; i < n; i += 1) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    text += String.fromCharCode(97 + (x % 26));
+  }
+  return text;
+}
+
+test("docxDraft: a 130 KB Word header row over 65,000 tiny rows imports without repeating it, within the caps", async () => {
+  // The review of #395's crafted file: repeating its header in every
+  // slice made 501 MB of HTML from a 2 MB conversion.
+  const header = noise(130_000);
+  const body = `<w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr>${cell(header)}</w:tr>${"<w:tr><w:tc><w:p/></w:tc></w:tr>".repeat(65_000)}</w:tbl>`;
+  const start = performance.now();
+  const result = await docxDraft("Header.docx", docxFixture({ body }));
+  const took = performance.now() - start;
+  if (!result.ok) throw new Error(result.failure);
+  const { html } = result.draft;
+  const joined = html.join("");
+  expect(joined.split(header).length - 1).toBe(1);
+  expect(joined.length).toBeLessThanOrEqual(MAX_DRAFT_HTML_CHARS);
+  expect(html.length).toBeLessThanOrEqual(MAX_HTML_FRAGMENTS);
+  for (const fragment of html) expect(fragmentTooLarge(fragment)).toBe(false);
+  expect(result.draft.notes.splitTables).toBe(1);
+  // mammoth's conversion is most of it (0.8 s here).
+  expect(took).toBeLessThan(budget(5000));
 });

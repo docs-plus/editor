@@ -19,14 +19,30 @@ since the previous tag.
   about 700 rows made the whole file "too large". A table past the caps
   is now sliced into consecutive tables that each fit them
   (`sliceTable` in `lib/import/html-handoff.ts`), its header row (the
-  `<thead>`, else a first row of `th` cells) repeated in each, with rows
-  a `rowspan` joins kept together. Every slice is checked against the
-  caps before it is handed over, so no fragment past them is ever built;
-  one row past them alone still makes the file too large. The same path
-  slices a long HTML table inside Markdown. The report says "1 long table
-  was split into smaller tables." Slicing is linear: 7 ms for 5,000 rows
-  and 25 ms for 20,000 in the worker. Every cap and the worker's 20 s
-  stop are unchanged.
+  `<thead>`, else a first row of `th` cells) repeated in each while it
+  is at most a quarter of each cap, with rows a `rowspan` joins kept
+  together. Every slice is checked against the caps before it is handed
+  over, so no fragment past them is ever built; one row past them alone
+  still makes the file too large. The same path slices a long HTML table
+  inside Markdown. The report says "1 long table was split into smaller
+  tables." Slicing is linear: 7 ms for 5,000 rows and 25 ms for 20,000
+  in the worker. The one-fragment caps and the worker's 20 s stop keep
+  their values.
+- **The 2 MiB HTML cap now counts the slices (review of #395):** both
+  the Word and the Markdown path check the fragments they hand over,
+  slices included, against `MAX_DRAFT_HTML_CHARS` and
+  `MAX_HTML_FRAGMENTS`, and slicing stops as soon as it passes them. A
+  header past a quarter of the caps is not repeated, and one that would
+  push the slices past the cap is dropped from all but the first slice,
+  so a 130 KB header over 65,000 tiny rows (501 MB of HTML from a 362 KB
+  `.docx` before) imports as 1.3 MB.
+- **Slicing follows the HTML table model:** `rowspan` is read as the
+  parser reads it (` 3`, `+3`, `0` to the end of its row group, never a
+  `rowspan=` inside another attribute's value); each `tbody` and `tfoot`
+  keeps its own rows and tag, and no rowspan crosses into the next one;
+  text and elements the parser moves out of a table and loose cells are
+  kept, never dropped. Slices after the first are filled against their
+  own size, not the first's.
 
 #### Tests
 
@@ -37,6 +53,13 @@ since the previous tag.
   as Word files through `docxDraft`. `import-sanitizer.spec.ts` parses a
   5,000-row table's slices in Chromium: one table each, header first,
   5,000 body rows in all, each within the one-task bound.
+- `table-slicing.test.ts` also: a 130 KB header over 100,000 tiny rows
+  (`packFragments`), the same as raw HTML in Markdown (`handOffHtml`)
+  and as a crafted Word file (`docxDraft`) import with the header once
+  and the HTML within 2 MiB; a header the budget can't repeat is
+  dropped; slicing stops at its budget; `rowspan` forms, row groups,
+  `tfoot`, fostered text and loose cells. `import-sanitizer.spec.ts`
+  parses such a table's slices in Chromium and finds every text.
 
 ### Tests: the schema guard's linear-time test uses the CI time budget
 

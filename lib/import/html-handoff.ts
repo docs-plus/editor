@@ -342,6 +342,17 @@ function childElements(html: string, from: number, to: number): Span[] {
   while (i !== -1 && i < to) {
     const next = html.charCodeAt(i + 1);
     let end: number;
+    if (
+      next === 33 ||
+      next === 63 ||
+      (next === 47 && !isLetter(html.charCodeAt(i + 2)))
+    ) {
+      // A comment or other markup the parser makes no element of.
+      const after = skipMarkup(html, i);
+      if (after === -1 || after > to) break;
+      i = html.indexOf("<", after);
+      continue;
+    }
     if (next === 47) {
       end = html.indexOf(">", i);
       if (end === -1 || end >= to) break;
@@ -379,7 +390,148 @@ function contentOf(html: string, span: Span): [number, number] {
   return [startTagEnd(html, span), html.lastIndexOf("<", span.end - 1)];
 }
 
-const ROWSPAN = /\srowspan\s*=\s*["']?(\d+)/i;
+/**
+ * The value of a start tag's first attribute named `name` (lowercase), as
+ * the HTML tokenizer reads it (the states {@link scanStartTag} follows; a
+ * later duplicate is ignored, as the tokenizer does), or null when it has
+ * none. `from` is just past `<x`. Numeric character references are
+ * decoded; named ones are not.
+ */
+function attributeValue(
+  html: string,
+  from: number,
+  name: string,
+): string | null {
+  let state = TAG_NAME;
+  let quote = 0;
+  let nameStart = 0;
+  let valueStart = 0;
+  let match = false;
+  const value = (end: number) =>
+    html
+      .slice(valueStart, end)
+      .replace(/&#(x[0-9a-f]+|[0-9]+);?/gi, (_, n: string) =>
+        String.fromCodePoint(
+          Math.min(
+            n[0] === "x" || n[0] === "X"
+              ? Number.parseInt(n.slice(1), 16)
+              : Number(n),
+            0x10ffff,
+          ),
+        ),
+      );
+  const named = (end: number) =>
+    end - nameStart === name.length &&
+    html
+      .slice(nameStart, end)
+      .replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) | 32)) ===
+      name;
+  let i = from;
+  for (; i < html.length; i += 1) {
+    const c = html.charCodeAt(i);
+    if (state === QUOTED) {
+      if (c === quote) {
+        if (match) return value(i);
+        state = AFTER_QUOTED;
+      }
+      continue;
+    }
+    if (c === 62) break; // >
+    switch (state) {
+      case TAG_NAME:
+        if (isSpace(c)) state = BEFORE_NAME;
+        else if (c === 47) state = SELF_CLOSING;
+        break;
+      case BEFORE_NAME:
+      case AFTER_NAME:
+        if (isSpace(c)) break;
+        if (c === 61 && state === AFTER_NAME) state = BEFORE_VALUE;
+        else if (match) return "";
+        else if (c === 47) state = SELF_CLOSING;
+        else {
+          nameStart = i;
+          state = NAME;
+        }
+        break;
+      case NAME:
+        if (c !== 47 && c !== 61 && !isSpace(c)) break;
+        match = named(i);
+        if (c === 61) state = BEFORE_VALUE;
+        else if (match) return "";
+        else state = c === 47 ? SELF_CLOSING : AFTER_NAME;
+        break;
+      case BEFORE_VALUE:
+        if (isSpace(c)) break;
+        if (c === 34 || c === 39) {
+          quote = c;
+          valueStart = i + 1;
+          state = QUOTED;
+        } else {
+          valueStart = i;
+          state = UNQUOTED;
+        }
+        break;
+      case UNQUOTED:
+        if (!isSpace(c)) break;
+        if (match) return value(i);
+        state = BEFORE_NAME;
+        break;
+      case AFTER_QUOTED:
+      case SELF_CLOSING:
+        if (isSpace(c)) state = BEFORE_NAME;
+        else if (c === 47) state = SELF_CLOSING;
+        else {
+          nameStart = i;
+          state = NAME;
+        }
+        break;
+    }
+  }
+  if (i >= html.length) return null; // the tokenizer drops an unclosed tag
+  if (state === NAME) return named(i) ? "" : null;
+  if (!match) return null;
+  return state === UNQUOTED ? value(i) : "";
+}
+
+/**
+ * The HTML rules for parsing non-negative integers: leading ASCII
+ * whitespace, an optional `+`, then digits (anything after them is
+ * ignored). Null when it fails.
+ */
+function nonNegativeInteger(text: string): number | null {
+  let i = 0;
+  while (i < text.length && isSpace(text.charCodeAt(i))) i += 1;
+  let negative = false;
+  if (text[i] === "-") {
+    negative = true;
+    i += 1;
+  } else if (text[i] === "+") i += 1;
+  const start = i;
+  while (
+    i < text.length &&
+    text.charCodeAt(i) >= 48 &&
+    text.charCodeAt(i) <= 57
+  )
+    i += 1;
+  if (i === start) return null;
+  const n = Number(text.slice(start, i));
+  return negative && n !== 0 ? null : n;
+}
+
+/** The HTML table model's largest `rowspan`. */
+const MAX_ROWSPAN = 65534;
+
+/**
+ * How many rows a cell's `rowspan` joins, as the HTML table model reads
+ * it: 1 when it is absent or isn't a number, every row to the end of its
+ * row group for 0 (Infinity), at most 65,534. `from` is just past `<td`.
+ */
+function rowSpan(html: string, from: number): number {
+  const value = attributeValue(html, from, "rowspan");
+  const n = value === null ? null : nonNegativeInteger(value);
+  if (n === null) return 1;
+  return n === 0 ? Number.POSITIVE_INFINITY : Math.min(n, MAX_ROWSPAN);
+}
 
 type TableRow = {
   html: string;
@@ -390,145 +542,350 @@ type TableRow = {
   span: number;
 };
 
-function tableRow(html: string, span: Span): TableRow {
-  const [from, to] = contentOf(html, span);
-  const cells = childElements(html, from, to);
-  let rowSpan = 1;
-  for (const cell of cells) {
-    const tag = html.slice(cell.start, startTagEnd(html, cell));
-    const n = Number(ROWSPAN.exec(tag)?.[1] ?? 1);
-    if (n > rowSpan) rowSpan = n;
-  }
-  const row = html.slice(span.start, span.end);
+const isCell = (name: string) => name === "td" || name === "th";
+
+/** One `<tr>…</tr>`: its cost, whether it is a header row, its span. */
+function tableRow(row: string): TableRow {
+  const [from, to] = contentOf(row, { name: "tr", start: 0, end: row.length });
+  const cells = childElements(row, from, to).filter((cell) =>
+    isCell(cell.name),
+  );
+  let span = 1;
+  for (const cell of cells) span = Math.max(span, rowSpan(row, cell.start + 2));
   return {
     html: row,
     items: fragmentCost(row).items,
     headerCells: cells.length > 0 && cells.every((cell) => cell.name === "th"),
-    span: rowSpan,
+    span,
   };
 }
 
+/** Whether `html[from, to)` holds only whitespace and comments. */
+function blank(html: string, from: number, to: number): boolean {
+  let i = from;
+  while (i < to) {
+    if (isSpace(html.charCodeAt(i))) i += 1;
+    else if (html.startsWith("<!--", i)) {
+      const end = skipMarkup(html, i);
+      if (end === -1 || end > to) return false;
+      i = end;
+    } else return false;
+  }
+  return true;
+}
+
+/**
+ * The rows of one row group's content, `html[from, to)`. Cells outside a
+ * row become one row, as the parser wraps them; anything else (text, a
+ * paragraph) is added to `foster`, which goes before the table, where the
+ * parser puts it: nothing is left out.
+ */
+function rowsIn(
+  html: string,
+  from: number,
+  to: number,
+  foster: string[],
+): TableRow[] {
+  const rows: TableRow[] = [];
+  let cells: Span | null = null;
+  const endCells = () => {
+    if (cells)
+      rows.push(tableRow(`<tr>${html.slice(cells.start, cells.end)}</tr>`));
+    cells = null;
+  };
+  let at = from;
+  for (const child of childElements(html, from, to)) {
+    if (!blank(html, at, child.start)) foster.push(html.slice(at, child.start));
+    at = child.end;
+    if (isCell(child.name)) {
+      if (cells) cells.end = child.end;
+      else cells = { ...child };
+      continue;
+    }
+    endCells();
+    if (child.name === "tr")
+      rows.push(tableRow(html.slice(child.start, child.end)));
+    else foster.push(html.slice(child.start, child.end));
+  }
+  endCells();
+  if (!blank(html, at, to)) foster.push(html.slice(at, to));
+  return rows;
+}
+
+/** A table's `thead`, `tbody` or `tfoot`, or rows directly in it. */
+type RowGroup = {
+  name: string;
+  /** Its start tag (`<tbody>` for rows directly in the table). */
+  open: string;
+  close: string;
+  openItems: number;
+  rows: TableRow[];
+};
+
+const ROW_GROUPS = new Set(["thead", "tbody", "tfoot"]);
+/** Elements that stay with the first slice (Tiptap ignores them). */
+const TABLE_EXTRAS = new Set(["caption", "colgroup", "col"]);
+
+/** A table's row groups in order, and what the parser keeps beside them. */
+function tableModel(piece: string, from: number, to: number) {
+  const groups: RowGroup[] = [];
+  const foster: string[] = [];
+  let extra = "";
+  const group = (name: string, open: string, rows: TableRow[]) => {
+    if (rows.length > 0)
+      groups.push({
+        name,
+        open,
+        close: `</${name}>`,
+        openItems: fragmentCost(open).items,
+        rows,
+      });
+  };
+  // Rows and cells directly in the table share one implied `tbody` until
+  // the next row group, caption or column group, as the parser does.
+  let run: Span | null = null;
+  const endRun = () => {
+    if (run)
+      group("tbody", "<tbody>", rowsIn(piece, run.start, run.end, foster));
+    run = null;
+  };
+  let at = from;
+  for (const child of childElements(piece, from, to)) {
+    // Text before this child is the open run's (`rowsIn` keeps it), else
+    // the table's.
+    if (run) run.end = child.start;
+    else if (!blank(piece, at, child.start))
+      foster.push(piece.slice(at, child.start));
+    at = child.end;
+    if (ROW_GROUPS.has(child.name)) {
+      endRun();
+      const [a, b] = contentOf(piece, child);
+      group(
+        child.name,
+        piece.slice(child.start, a),
+        rowsIn(piece, a, b, foster),
+      );
+    } else if (TABLE_EXTRAS.has(child.name)) {
+      endRun();
+      extra += piece.slice(child.start, child.end);
+    } else if (run) run.end = child.end;
+    else if (child.name === "tr" || isCell(child.name)) run = { ...child };
+    else foster.push(piece.slice(child.start, child.end));
+  }
+  if (run) {
+    run.end = to;
+    endRun();
+  } else if (!blank(piece, at, to)) foster.push(piece.slice(at, to));
+  return { groups, foster: foster.join(""), extra };
+}
+
+/** Rows a `rowspan` joins, which one table must hold together. */
+type RowUnit = { group: number; html: string; items: number };
+
+function rowUnits(groups: RowGroup[]): RowUnit[] {
+  const units: RowUnit[] = [];
+  groups.forEach(({ rows }, group) => {
+    for (let i = 0; i < rows.length; ) {
+      // A rowspan never reaches past its own row group.
+      let reach = i + rows[i].span - 1;
+      let html = "";
+      let items = 0;
+      let j = i;
+      for (; j < rows.length && j <= reach; j += 1) {
+        reach = Math.max(reach, j + rows[j].span - 1);
+        html += rows[j].html;
+        items += rows[j].items;
+      }
+      units.push({ group, html, items });
+      i = j;
+    }
+  });
+  return units;
+}
+
+/** Whether `html` is at most 1/`share` of each one-fragment cap. */
+function withinShare(html: string, share: number): boolean {
+  return (
+    html.length <= MAX_HTML_FRAGMENT_CHARS / share &&
+    fragmentCost(html).items <= MAX_HTML_FRAGMENT_ITEMS / share
+  );
+}
+
+const OVER_BUDGET = "over budget";
+
 /**
  * A table too large for one task, as tables of consecutive rows that each
- * fit the `MAX_HTML_FRAGMENT_*` caps, with its header rows (its `thead`,
- * else a first row of `th` cells) repeated at the top of each. Rows that
- * a `rowspan` joins stay in one table. `piece` is one top-level element
- * with the text before it (`topLevelPieces`). Null when it isn't a table,
- * or when its header and one group of joined rows are past the caps
- * alone: the file is too large. Every table it returns is checked
- * against the caps, so it never hands over a fragment past them.
+ * fit the `MAX_HTML_FRAGMENT_*` caps. `piece` is one top-level element
+ * with the text before it (`topLevelPieces`).
+ *
+ * - Its header rows (its first `thead`, else a first row of `th` cells)
+ *   head the first table, and are repeated at the top of each other one
+ *   only while they are at most a quarter of each cap; the table's start
+ *   tag is repeated only while it is at most a sixteenth (else a bare
+ *   `<table>`). If repeating the header would pass `budget`, it is sliced
+ *   again without it.
+ * - Each row group keeps its own `thead`, `tbody` or `tfoot` (rows
+ *   directly in the table get a `tbody`), and rows a `rowspan` joins stay
+ *   in one table; a rowspan never reaches past its row group (0: to its
+ *   end, as the HTML table model reads it).
+ * - Text and elements the parser moves out of a table come first, as
+ *   their own piece; a caption and column groups stay with the first
+ *   table. Nothing is left out.
+ *
+ * Null when it isn't a table, when one group of joined rows is past the
+ * caps with its table's tags, or when the slices pass `budget` characters
+ * in all (it stops there, before building more): the file is too large.
+ * Every piece it returns is checked against the caps.
  */
-export function sliceTable(piece: string): string[] | null {
+export function sliceTable(
+  piece: string,
+  budget: number = MAX_DRAFT_HTML_CHARS,
+): string[] | null {
   const top = childElements(piece, 0, piece.length);
   const table = top[0];
   if (top.length !== 1 || table.name !== "table" || table.end !== piece.length)
     return null;
   const [from, to] = contentOf(piece, table);
-  const lead = piece.slice(0, table.start);
   const open = piece.slice(table.start, from);
+  const { groups, foster, extra } = tableModel(piece, from, to);
 
-  let head: TableRow[] = [];
-  const body: TableRow[] = [];
-  // Anything else directly in the table (a caption, column groups) stays
-  // with the first part.
-  let extra = "";
-  for (const child of childElements(piece, from, to)) {
-    if (child.name === "tr") body.push(tableRow(piece, child));
-    else if (
-      child.name === "thead" ||
-      child.name === "tbody" ||
-      child.name === "tfoot"
-    ) {
-      const [a, b] = contentOf(piece, child);
-      const rows = childElements(piece, a, b)
-        .filter((row) => row.name === "tr")
-        .map((row) => tableRow(piece, row));
-      if (child.name === "thead") head.push(...rows);
-      else body.push(...rows);
-    } else extra += piece.slice(child.start, child.end);
+  let head = "";
+  const theadAt = groups.findIndex((group) => group.name === "thead");
+  if (theadAt >= 0) {
+    const [thead] = groups.splice(theadAt, 1);
+    head = `${thead.open}${thead.rows.map((row) => row.html).join("")}</thead>`;
+  } else if (groups[0]?.rows[0]?.headerCells && groups[0].rows[0].span === 1) {
+    head = `<thead>${groups[0].rows[0].html}</thead>`;
+    groups[0].rows.shift();
+    if (groups[0].rows.length === 0) groups.shift();
   }
-  if (head.length === 0 && body[0]?.headerCells) head = body.splice(0, 1);
-  if (body.length === 0) return null;
+  if (groups.length === 0) return null;
+  const units = rowUnits(groups);
+  const before = piece.slice(0, table.start) + foster;
+  const firstPrefix = `${open}${extra}${head}`;
+  const restOpen = withinShare(open, 16) ? open : "<table>";
 
-  const thead = head.length
-    ? `<thead>${head.map((row) => row.html).join("")}</thead>`
-    : "";
-  const shell = (rows: string, first: boolean) =>
-    `${first ? lead : ""}${open}${first ? extra : ""}${thead}<tbody>${rows}</tbody></table>`;
-  const base = shell("", true);
-  const baseItems = fragmentCost(base).items;
-
-  // Rows joined by a rowspan form one group; a table ends only between
-  // groups.
-  const parts: string[] = [];
-  let rows = "";
-  let chars = base.length;
-  let items = baseItems;
-  const flush = () => {
-    parts.push(shell(rows, parts.length === 0));
-    rows = "";
-    chars = base.length;
-    items = baseItems;
-  };
-  for (let i = 0; i < body.length; ) {
-    let reach = i + body[i].span - 1;
-    let group = "";
-    let groupItems = 0;
-    let j = i;
-    for (; j < body.length && j <= reach; j += 1) {
-      reach = Math.max(reach, j + body[j].span - 1);
-      group += body[j].html;
-      groupItems += body[j].items;
+  // Slices with `restPrefix` heading each table after the first; null
+  // when one unit is past the caps alone.
+  const cut = (restPrefix: string): string[] | null | typeof OVER_BUDGET => {
+    const parts: string[] = before ? [before] : [];
+    let total = before.length;
+    let prefix = firstPrefix;
+    let body = "";
+    let group = -1;
+    // The open table's size: its prefix, rows so far, `</table>` and the
+    // open row group's end tag.
+    let chars = 0;
+    let items = 0;
+    const start = (next: string) => {
+      prefix = next;
+      body = "";
+      group = -1;
+      chars = next.length + "</table>".length;
+      items = fragmentCost(next).items;
+    };
+    const flush = () => {
+      const part = `${prefix}${body}${groups[group].close}</table>`;
+      parts.push(part);
+      total += part.length;
+    };
+    start(firstPrefix);
+    for (const unit of units) {
+      const own = groups[unit.group];
+      const cost = () =>
+        unit.group === group
+          ? [unit.html.length, unit.items]
+          : [
+              unit.html.length + own.open.length + own.close.length,
+              unit.items + own.openItems,
+            ];
+      let [c, n] = cost();
+      if (
+        body &&
+        (chars + c > MAX_HTML_FRAGMENT_CHARS ||
+          items + n > MAX_HTML_FRAGMENT_ITEMS)
+      ) {
+        flush();
+        start(restPrefix);
+        [c, n] = cost();
+      }
+      if (
+        chars + c > MAX_HTML_FRAGMENT_CHARS ||
+        items + n > MAX_HTML_FRAGMENT_ITEMS
+      )
+        return null;
+      if (total + chars + c > budget) return OVER_BUDGET;
+      if (unit.group !== group) {
+        body += `${group >= 0 ? groups[group].close : ""}${own.open}`;
+        group = unit.group;
+      }
+      body += unit.html;
+      chars += c;
+      items += n;
     }
-    i = j;
-    if (
-      base.length + group.length > MAX_HTML_FRAGMENT_CHARS ||
-      baseItems + groupItems > MAX_HTML_FRAGMENT_ITEMS
-    )
-      return null;
-    if (
-      rows &&
-      (chars + group.length > MAX_HTML_FRAGMENT_CHARS ||
-        items + groupItems > MAX_HTML_FRAGMENT_ITEMS)
-    )
-      flush();
-    rows += group;
-    chars += group.length;
-    items += groupItems;
-  }
-  flush();
+    flush();
+    return parts;
+  };
+  let parts = cut(restOpen + (withinShare(head, 4) ? head : ""));
+  if (parts === OVER_BUDGET && head && withinShare(head, 4))
+    parts = cut(restOpen);
+  if (parts === null || parts === OVER_BUDGET) return null;
   // Depth and attributes per element are not counted above.
   return parts.some(fragmentTooLarge) ? null : parts;
 }
 
-export type PackedFragments = {
-  fragments: string[];
-  /** Tables too large for one task, sliced by rows ({@link sliceTable}). */
-  splitTables: number;
+/** Where {@link packFragments} stops: characters and fragments in all. */
+export type PackLimits = { chars: number; fragments: number };
+
+export type PackedFragments =
+  | {
+      ok: true;
+      fragments: string[];
+      /** Tables too large for one task, sliced by rows ({@link sliceTable}). */
+      splitTables: number;
+    }
+  /**
+   * `too_large`: one element other than a table is past the one-task
+   * caps, a table can't be sliced to fit them, or the fragments pass
+   * `limits.chars`. `too_many`: they pass `limits.fragments`.
+   */
+  | { ok: false; reason: "too_large" | "too_many" };
+
+const DRAFT_LIMITS: PackLimits = {
+  chars: MAX_DRAFT_HTML_CHARS,
+  fragments: MAX_HTML_FRAGMENTS,
 };
 
 /**
  * Well-formed HTML as fragments the window's thread may each parse in one
  * task: top-level elements in order, neighbours joined while they stay
  * within the `MAX_HTML_FRAGMENT_*` caps. A table past them is sliced by
- * rows ({@link sliceTable}). Null when another element alone is past
- * them, or a table whose rows can't be sliced to fit (the file is too
- * large).
+ * rows ({@link sliceTable}). It stops as soon as the fragments pass
+ * `limits` (2 MiB and {@link MAX_HTML_FRAGMENTS} unless given), before
+ * building more.
  */
-export function packFragments(html: string): PackedFragments | null {
+export function packFragments(
+  html: string,
+  limits: PackLimits = DRAFT_LIMITS,
+): PackedFragments {
+  const tooLarge = { ok: false, reason: "too_large" } as const;
+  const tooMany = { ok: false, reason: "too_many" } as const;
   const fragments: string[] = [];
   let splitTables = 0;
+  let total = 0;
   let current = "";
   let items = 0;
   for (const whole of topLevelPieces(html)) {
     let pieces = [whole];
     if (fragmentTooLarge(whole)) {
-      const sliced = sliceTable(whole);
-      if (!sliced) return null;
+      const sliced = sliceTable(whole, limits.chars - total);
+      if (!sliced) return tooLarge;
       pieces = sliced;
       splitTables += 1;
     }
     for (const piece of pieces) {
+      total += piece.length;
+      if (total > limits.chars) return tooLarge;
       const cost = fragmentCost(piece).items;
       if (
         current &&
@@ -536,6 +893,7 @@ export function packFragments(html: string): PackedFragments | null {
           items + cost > MAX_HTML_FRAGMENT_ITEMS)
       ) {
         fragments.push(current);
+        if (fragments.length > limits.fragments) return tooMany;
         current = "";
         items = 0;
       }
@@ -544,7 +902,8 @@ export function packFragments(html: string): PackedFragments | null {
     }
   }
   if (current.trim()) fragments.push(current);
-  return { fragments, splitTables };
+  if (fragments.length > limits.fragments) return tooMany;
+  return { ok: true, fragments, splitTables };
 }
 
 /** The placeholder paragraph for fragment `i`. */
@@ -564,9 +923,11 @@ export function placeholderIndex(text: string): number | null {
  * returns the blocks as HTML strings, in order. A body without raw HTML
  * comes back unchanged. A block `marked` can't render stays text. A
  * block past the one-fragment caps ({@link fragmentTooLarge}) is split
- * between its top-level elements, a table by rows ({@link packFragments});
- * past `MAX_DRAFT_HTML_CHARS` in all, or when one element alone is past
- * the caps and can't be sliced, it throws {@link DraftTooLargeError}.
+ * between its top-level elements, a table by rows ({@link packFragments}).
+ * When the fragments handed over (slices included) would pass
+ * `MAX_DRAFT_HTML_CHARS` in all, or one element alone is past the caps
+ * and can't be sliced, it throws {@link DraftTooLargeError}; a block
+ * that would pass {@link MAX_HTML_FRAGMENTS} stays text.
  */
 export function handOffHtml(body: string): HtmlHandoff {
   if (!/<[A-Za-z!/?]/.test(body))
@@ -594,18 +955,25 @@ export function handOffHtml(body: string): HtmlHandoff {
     } catch {
       continue;
     }
-    total += rendered.length;
-    if (total > MAX_DRAFT_HTML_CHARS) throw new DraftTooLargeError();
+    if (total + rendered.length > MAX_DRAFT_HTML_CHARS)
+      throw new DraftTooLargeError();
     // A block past the one-task caps is split between its top-level
-    // elements, a table by rows; one other element past them alone makes
-    // the file too large.
-    const packed = fragmentTooLarge(rendered)
-      ? packFragments(rendered)
-      : { fragments: [rendered], splitTables: 0 };
-    if (!packed) throw new DraftTooLargeError();
-    const parts = packed.fragments;
-    if (html.length + parts.length > MAX_HTML_FRAGMENTS) continue;
-    splitTables += packed.splitTables;
+    // elements, a table by rows, within what is left of both limits; one
+    // other element past the caps alone makes the file too large.
+    let parts = [rendered];
+    if (fragmentTooLarge(rendered)) {
+      const packed = packFragments(rendered, {
+        chars: MAX_DRAFT_HTML_CHARS - total,
+        fragments: MAX_HTML_FRAGMENTS - html.length,
+      });
+      if (!packed.ok) {
+        if (packed.reason === "too_many") continue;
+        throw new DraftTooLargeError();
+      }
+      parts = packed.fragments;
+      splitTables += packed.splitTables;
+    }
+    for (const part of parts) total += part.length;
     text = trimNewlines(text + body.slice(cursor, at));
     for (const part of parts) {
       text += `\n\n${htmlPlaceholder(html.length)}\n\n`;

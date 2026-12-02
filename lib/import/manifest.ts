@@ -116,9 +116,10 @@ export const MAX_DRAFT_JSON_CHARS = 8 * MiB;
  * holds a fragment to 128 KiB, 3,500 tags and attributes, 256 attributes
  * on one element and 64 levels; a larger block is split between its
  * top-level elements, and a table past these into tables of consecutive
- * rows, its header row repeated (`sliceTable`). One other element past
- * these, or one table row (or rows a `rowspan` joins), makes the file
- * too large.
+ * rows, its header row repeated while small (`sliceTable`). One other
+ * element past these, or one table row (or rows a `rowspan` joins),
+ * makes the file too large, as do fragments (slices included) past
+ * `MAX_DRAFT_HTML_CHARS`.
  *
  * The parsed fragment is measured again before the schema parse
  * (`sanitize-html.ts`): 64 levels and `MAX_HTML_PARSED_ITEMS` elements

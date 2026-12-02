@@ -13,7 +13,8 @@
  * 3. Its HTML is **never parsed here**: it goes to the renderer (at most
  *    {@link MAX_DOCX_HTML_CHARS} in all) as fragments split between its
  *    top-level elements, each within the one-task caps (`packFragments`;
- *    a table past them is sliced by rows, its header row repeated),
+ *    a table past them is sliced by rows, its header row repeated while
+ *    small; the slices count toward the cap),
  *    through the sanitiser and the schema parse like any HTML. Images
  *    travel beside it as bytes, for the image pipeline.
  *    Footnotes and endnotes become a superscript number and a **Notes**
@@ -33,7 +34,11 @@ import { cleanText } from "@/lib/clean-text";
 
 import type { DraftResult } from "./convert-document";
 import { OVER_BUDGET } from "./finish";
-import { htmlPlaceholder, packFragments } from "./html-handoff";
+import {
+  htmlPlaceholder,
+  MAX_HTML_FRAGMENTS,
+  packFragments,
+} from "./html-handoff";
 import {
   MAX_DRAFT_HTML_CHARS,
   MAX_INLINE_IMAGE_CHARS_PER_DOC,
@@ -280,11 +285,15 @@ export async function docxDraft(
   }
   html = rewriteNotes(html);
   // A table too large for one task is sliced by rows; any other element
-  // that large, or a row group that large, makes the file too large.
+  // that large, a row group that large, or fragments (slices included)
+  // past the HTML cap or the fragment limit make the file too large.
   const packed = html.trim()
-    ? packFragments(html)
-    : { fragments: [], splitTables: 0 };
-  if (!packed) return { ok: false, failure: "too_large" };
+    ? packFragments(html, {
+        chars: MAX_DOCX_HTML_CHARS,
+        fragments: MAX_HTML_FRAGMENTS,
+      })
+    : { ok: true as const, fragments: [], splitTables: 0 };
+  if (!packed.ok) return { ok: false, failure: "too_large" };
   const { fragments } = packed;
 
   const content: JSONContent[] = [
