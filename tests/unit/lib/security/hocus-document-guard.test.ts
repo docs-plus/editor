@@ -27,6 +27,7 @@ import realWorld from "@/tests/fixtures/real-world-complex.json";
 import titleOnly from "@/tests/fixtures/title-only.json";
 import wide from "@/tests/fixtures/wide-document.json";
 import { getEditorSchema } from "@/tests/helpers/editor-schema";
+import { budget, fastestOf } from "@/tests/helpers/time-budget";
 
 /** Hocuspocus frame: varString document name, varUint fields, payload. */
 function frame(name: string, ...varUints: number[]): Uint8Array {
@@ -288,9 +289,14 @@ describe("findDisallowedSchemaNames (B2)", () => {
       fragment.insert(0, blocks);
       fragment.insert(blocks.length, [new Y.XmlText("x")]);
       const update = Y.encodeStateAsUpdate(doc);
-      const started = performance.now();
       expect(findDisallowedSchemaNames(update)).toEqual(["#text"]);
-      expect(performance.now() - started).toBeLessThan(250);
+      const limit = budget(150);
+      const elapsed = fastestOf(() => {
+        const started = performance.now();
+        findDisallowedSchemaNames(update);
+        return performance.now() - started;
+      }, limit);
+      expect(elapsed).toBeLessThan(limit);
     });
 
     it("allows typing, blocks and other root types", () => {
