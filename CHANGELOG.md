@@ -22,12 +22,13 @@ since the previous tag.
   `<thead>`, else a first row of `th` cells) repeated in each while it
   is at most a quarter of each cap, with rows a `rowspan` joins kept
   together. Every slice is checked against the caps before it is handed
-  over, so no fragment past them is ever built; one row past them alone
+  over, so no fragment past them is ever built; one row past them alone,
+  or text and elements the parser moves out of the table past them,
   still makes the file too large. The same path slices a long HTML table
   inside Markdown. The report says "1 long table was split into smaller
-  tables." Slicing is linear: 7 ms for 5,000 rows and 25 ms for 20,000
-  in the worker. The one-fragment caps and the worker's 20 s stop keep
-  their values.
+  tables." Slicing is linear, comments included: 20 ms for 5,000 rows
+  and 70 ms for 20,000. The one-fragment caps and the worker's 20 s stop
+  keep their values.
 - **The 2 MiB HTML cap now counts the slices (review of #395):** both
   the Word and the Markdown path check the fragments they hand over,
   slices included, against `MAX_DRAFT_HTML_CHARS` and
@@ -43,6 +44,18 @@ since the previous tag.
   text and elements the parser moves out of a table and loose cells are
   kept, never dropped. Slices after the first are filled against their
   own size, not the first's.
+- **Re-check of #395:** text between loose cells is moved out of the
+  table once, no longer also kept in their row, and `<td/>` opens a cell
+  as HTML reads it (both had duplicated text); a cell, row or row group
+  without its end tag ends where the parser ends it. A comment ends at
+  the first `-->` or `--!>` in one forward scan, as the HTML tokenizer
+  ends it: each comment was a scan to the end of the input, so 60,000
+  comments between rows took 7.1 s to slice (92 ms now), a table and
+  100,000 `<!---->` took 31.4 s to pack, past the worker's 20 s stop
+  (16 ms now), and `fragmentCost` took 7.6 s on them (3 ms now). When
+  repeated headers would pass the 2 MiB cap, the whole file is packed
+  once more with none repeated, rather than dropping them table by table:
+  eight 227 KB tables with 30 KB headers (1.74 MB) were refused.
 
 #### Tests
 
@@ -60,6 +73,12 @@ since the previous tag.
   dropped; slicing stops at its budget; `rowspan` forms, row groups,
   `tfoot`, fostered text and loose cells. `import-sanitizer.spec.ts`
   parses such a table's slices in Chromium and finds every text.
+- Re-check: text between loose cells and after a `<td/>` appears once;
+  cells, rows and row groups without end tags; fostered content past the
+  caps is refused; comment endings as the tokenizer reads them; 100,000
+  comments through `fragmentCost`, `sliceTable` and `packFragments`
+  within a `budget()`; eight tables whose headers fit only unrepeated.
+  `import-sanitizer.spec.ts` now finds each text exactly once.
 
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
