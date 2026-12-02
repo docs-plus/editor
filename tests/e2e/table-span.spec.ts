@@ -5,7 +5,8 @@
  * `width × height` entries. Spans are bounded (at most 1,000 columns,
  * rowspans to the last row, and for every table of one paste or one
  * document together at most 10,000 cells of `fixTables` fill and 250,000
- * map entries added by spans; `lib/table-span.ts`) where cells are
+ * map entries added by spans, past each table's own allowance;
+ * `lib/table-span.ts`) where cells are
  * parsed (paste, Markdown and Word import) and, by `TableSpanGuard`, when
  * a document that already holds one opens or a collaborator writes one
  * through Yjs. Honest merged tables come back unchanged.
@@ -20,6 +21,12 @@ import * as Y from "yjs";
 import { jsonToYDoc } from "@/lib/headless/headless-schema";
 import { convertDocumentAsync } from "@/lib/import/convert-document";
 import { withClientVersion } from "@/lib/schema-version";
+import {
+  FILL_ALLOWANCE_PER_ROW,
+  TABLE_FILL_BUDGET as FILL_BUDGET,
+  MAP_ALLOWANCE_PER_CELL,
+  TABLE_SPAN_MAP_BUDGET as SPAN_MAP_BUDGET,
+} from "@/lib/table-span";
 import { docxFixture } from "@/tests/helpers/docx-fixture";
 import { budget } from "@/tests/helpers/time-budget";
 
@@ -119,39 +126,40 @@ test("a pasted huge colspan and rowspan land clamped, at once", async ({
   expect(cols).toBe(1000);
 });
 
-/** The bound's budgets (`lib/table-span.ts`). */
-const FILL_BUDGET = 10_000;
-const SPAN_MAP_BUDGET = 250_000;
-
 /** A colspan-1,000 cell above 9 one-cell rows: 8,991 cells of fill. */
 const fillTable = (inner = "x") =>
   `<table><tr><td colspan="1000">${inner}</td></tr>${"<tr><td>y</td></tr>".repeat(9)}</table>`;
 
 /**
  * The reviews' probes (#407): spans a per-cell clamp, then a per-table
- * bound, let through, and the cells each pastes.
+ * bound, let through, the cells each pastes and its rows (each row may
+ * fill one cell on its own: `FILL_ALLOWANCE_PER_ROW`).
  */
-const SHAPES: [string, string, number][] = [
+const SHAPES: [string, string, number, number][] = [
   [
     "a row of 100 cells with colspan 1,000",
     `<table><tr>${'<td colspan="1000">x</td>'.repeat(100)}</tr></table>`,
     100,
+    1,
   ],
   [
     "a colspan-1,000 cell above 100 one-cell rows",
     `<table><tr><td colspan="1000">x</td></tr>${"<tr><td>y</td></tr>".repeat(100)}</table>`,
+    101,
     101,
   ],
   [
     "colspan 1,000 × rowspan 5,000 over empty rows",
     `<table><tr><td colspan="1000" rowspan="5000">x</td></tr>${"<tr></tr>".repeat(5000)}</table>`,
     1,
+    5001,
   ],
-  ["100 fill tables", fillTable().repeat(100), 1000],
+  ["100 fill tables", fillTable().repeat(100), 1000, 1000],
   [
     "15 fill tables in one table's cells",
     `<table><tr>${`<td>${fillTable()}</td>`.repeat(15)}</tr></table>`,
     15 + 150,
+    1 + 150,
   ],
   [
     "15 fill tables nested in each other",
@@ -160,10 +168,11 @@ const SHAPES: [string, string, number][] = [
       fillTable(),
     ),
     150,
+    150,
   ],
 ];
 
-for (const [name, html, sourceCells] of SHAPES) {
+for (const [name, html, sourceCells, rows] of SHAPES) {
   test(`pasting ${name} lands as a bounded table, at once`, async ({
     page,
   }) => {
@@ -178,8 +187,11 @@ for (const [name, html, sourceCells] of SHAPES) {
     expect(ms).toBeLessThan(LANDS_WITHIN_MS);
     const { cells, cols } = await readTable(page);
     expect(cols).toBeLessThanOrEqual(1000);
-    // `fixTables` filled the short rows with at most the fill budget.
-    expect(cells.length).toBeLessThanOrEqual(sourceCells + FILL_BUDGET);
+    // `fixTables` filled the short rows with at most the fill budget,
+    // plus each table's own allowance.
+    expect(cells.length).toBeLessThanOrEqual(
+      sourceCells + FILL_BUDGET + FILL_ALLOWANCE_PER_ROW * rows,
+    );
   });
 }
 
@@ -198,8 +210,11 @@ test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`
   );
   expect(ms).toBeLessThan(LANDS_WITHIN_MS);
   const { totalCols } = await readTable(page);
-  // Unbounded: 300,000. Each table's one cell counts once.
-  expect(totalCols).toBeLessThanOrEqual(300 + SPAN_MAP_BUDGET);
+  // Unbounded: 300,000. Each table's one cell counts once, and may add
+  // its own allowance.
+  expect(totalCols).toBeLessThanOrEqual(
+    300 + SPAN_MAP_BUDGET + MAP_ALLOWANCE_PER_CELL * 300,
+  );
 });
 
 /**
@@ -411,8 +426,11 @@ test.describe("collaboration", () => {
     const ms = await timeUntilTable(page, () => openEditor(page, docId));
     expect(ms).toBeLessThan(budget(5000));
     const { cells, cols } = await readTable(page);
-    expect(cols).toBeLessThanOrEqual(100);
-    expect(cells.length).toBeLessThanOrEqual(101 + FILL_BUDGET);
+    // The fill budget and the table's own allowance (one cell per row).
+    expect(cols).toBeLessThanOrEqual(101);
+    expect(cells.length).toBeLessThanOrEqual(
+      101 + FILL_BUDGET + FILL_ALLOWANCE_PER_ROW * 101,
+    );
   });
 
   /** A table of rows of cells, each `[colspan, text]`. */
@@ -458,7 +476,115 @@ test.describe("collaboration", () => {
     expect(ms).toBeLessThan(budget(5000));
     const { cells, cols } = await readTable(page);
     expect(cols).toBeLessThanOrEqual(1000);
-    expect(cells.length).toBeLessThanOrEqual(500 + FILL_BUDGET);
+    expect(cells.length).toBeLessThanOrEqual(
+      500 + FILL_BUDGET + FILL_ALLOWANCE_PER_ROW * 500,
+    );
+  });
+
+  test("a stored table of 5,000 colspan-1,000 rows opens and takes remote changes at once", async ({
+    page,
+  }) => {
+    // Every cell narrows. One step per cell took 3.1 s to open and 2.4 s
+    // per remote keystroke: each change hands the table back raw.
+    const { docId, ms } = await openStored(
+      page,
+      tableJSON(
+        Array.from({ length: 5000 }, (): [number, string][] => [[1000, ""]]),
+      ),
+    );
+    // Page load included: 1.3 to 2 s here, 3.6 s before.
+    expect(ms).toBeLessThan(budget(3000));
+    const { cols } = await readTable(page);
+    expect(cols).toBeLessThan(1000);
+
+    const writer = await connect(docId);
+    const title = (writer.doc.getXmlFragment("default").get(0) as Y.XmlElement)
+      .firstChild as Y.XmlText;
+    const times: number[] = [];
+    for (let i = 1; i <= 3; i += 1) {
+      const start = Date.now();
+      title.insert(0, "a");
+      await page.waitForFunction(
+        (n) =>
+          window.__tiptap_editor?.state.doc
+            .child(0)
+            .textContent.startsWith("a".repeat(n)),
+        i,
+        { polling: "raf", timeout: 30_000 },
+      );
+      times.push(Date.now() - start);
+    }
+    writer.provider.destroy();
+    times.sort((a, b) => a - b);
+    console.info(
+      `5,000 narrowed rows: open ${ms} ms, remote changes ${times.join(", ")} ms`,
+    );
+    expect(times[1]).toBeLessThan(budget(500));
+    expect((await readTable(page)).cols).toBe(cols);
+  });
+
+  test("an honest sheet below 300 hostile tables opens the same as when it was there first", async ({
+    page,
+  }) => {
+    // 150 × 80, one merged pair per row: within its own allowance, so the
+    // 300 tables above, which spend the span map budget, can't narrow it.
+    const sheet = tableJSON(
+      Array.from({ length: 150 }, (_, r) => {
+        const at = r % 79;
+        return [
+          ...Array.from({ length: at }, (): [number, string] => [1, ""]),
+          [2, "m"],
+          ...Array.from({ length: 78 - at }, (): [number, string] => [1, ""]),
+        ] as [number, string][];
+      }),
+    );
+    const hostile = Array.from({ length: 300 }, () =>
+      tableJSON([[[1000, "x"]]]),
+    );
+    const { docId } = await openStored(page, ...hostile, sheet);
+    const expected = (sheet.content ?? []).flatMap((row) =>
+      (row.content ?? []).map((cell) => [cell.attrs?.colspan ?? 1, 1]),
+    );
+    const lastTable = () =>
+      page.evaluate(() => {
+        const out: number[][] = [];
+        const doc = window.__tiptap_editor?.state.doc;
+        let last: typeof doc;
+        doc?.forEach((node) => {
+          if (node.type.name === "table") last = node;
+        });
+        last?.descendants((node) => {
+          if (node.type.spec.tableRole?.endsWith("cell"))
+            out.push([node.attrs.colspan, node.attrs.rowspan]);
+        });
+        return out;
+      });
+    expect(await lastTable()).toEqual(expected);
+
+    // Its next keystroke writes the keystroke, not a narrowed sheet.
+    await expect
+      .poll(() => page.evaluate(() => window.__tiptap_editor?.isEditable))
+      .toBe(true);
+    await page.evaluate(() =>
+      window.__tiptap_editor?.commands.insertContentAt(1, "My "),
+    );
+    const reader = await connect(docId);
+    await expect
+      .poll(
+        () => reader.doc.getXmlFragment("default").toString().includes("My "),
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+    const sheetXml = (doc: Y.Doc) =>
+      doc
+        .getXmlFragment("default")
+        .toArray()
+        .filter((el) => (el as Y.XmlElement).nodeName === "table")
+        .at(-1)
+        ?.toString();
+    const stored = sheetXml(reader.doc);
+    reader.provider.destroy();
+    expect(stored).toBe(sheetXml(jsonToYDoc(docWith(...hostile, sheet))));
   });
 
   test("a stored honest Gantt chart opens unchanged, and an edit leaves it in Yjs", async ({
