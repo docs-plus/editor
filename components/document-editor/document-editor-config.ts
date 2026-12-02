@@ -57,7 +57,6 @@ import {
 import { HeadingFold, headingFoldPluginKey } from "@/extensions/heading-fold";
 import { HeadingScale } from "@/extensions/heading-scale";
 import { HyperMultimediaKit } from "@/extensions/hyper-multimedia/hyper-multimedia-kit";
-import { KeydownSelectionSync } from "@/extensions/keydown-selection/keydown-selection";
 import {
   createLinearMarked,
   LinearTable,
@@ -347,8 +346,6 @@ export function buildDocumentEditorExtensions({
     }),
     NodeViewsRenderOnce,
     CaretBlockVisible,
-    // Keys act on the selection the browser just moved (#387).
-    KeydownSelectionSync,
     RepeatFormatting,
     SlashTrigger,
     // Runs every paste rule with a per-paste match budget (quadratic paste).

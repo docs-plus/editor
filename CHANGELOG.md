@@ -9,36 +9,6 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Tests: two quarantined flaky tests, and the app races behind them
-
-#### Fixed
-
-- **A shortcut right after Shift+Home acted on the old caret (#387):**
-  ProseMirror reads a selection the browser moved by itself (Home, End,
-  Shift+arrows) on `selectionchange`, which Chromium queues behind input.
-  On a busy page the next key ran first: Shift+Home then ⌘B stored bold at
-  the caret instead of bolding the line, and Shift+Home then Backspace
-  deleted one character instead of the selection. A key handler ahead of
-  every keymap (`extensions/keydown-selection/`) now reads that selection
-  first. Editor chunk +56 B gz (ledger line in
-  `scripts/check-editor-chunk-size.ts`).
-- **Phones: "Save selection as format…" stayed disabled after a format
-  applied (#380):** the Aa sheet's Your formats controls re-rendered from
-  the context store's cached action view, and a view cached before the
-  formatting engine landed (every E action reads as available then)
-  compared equal to the next one, so Save never caught up once the engine
-  said "nothing to save" and Note then applied italic. The controls now
-  re-render when their reason itself changes.
-
-#### Tests
-
-- Both tests leave the quarantine (`tests/quarantine.ts` is empty again):
-  share-view's schema-floor test and mobile-bar's "Your formats apply …
-  Save opens the save view". A new mobile-bar test holds the engine chunk
-  until the sheet is open and checks Save enables after Note; the Save
-  test waits for the palette's first open with `paletteFocus`, like the
-  other first-open tests.
-
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
 #### Tests
