@@ -153,6 +153,25 @@ const withSpans = (cell: PMNode, { colspan, rowspan }: CellSpans) =>
 const isSpannedTable = (node: PMNode) =>
   node.type.spec.tableRole === "table" && hasSpans(node);
 
+/** A table's last bound: the budget it met, what it left and the result. */
+type LastBound = { met: SpanBudget; left: SpanBudget; table: PMNode };
+
+/**
+ * Each raw table's last bound. y-tiptap hands back a table the guard
+ * narrowed, as Yjs holds it, on every remote change (it isn't written to
+ * Yjs from a remote change or a read-only window). Building it bounded
+ * again made a new node each time, whose map prosemirror-tables rebuilt:
+ * quadratic in rows once a rowspan is open (`findWidth`), 2 s per remote
+ * keystroke for one cell of colspan 999 and rowspan 19,500. The same raw
+ * table meeting the same budget is bounded the same way (`boundTableSpans`
+ * is a pure function of both), so it gets the same node back, whose map
+ * prosemirror-tables has cached, and leaves the budget as it did.
+ */
+const lastBounds = new WeakMap<PMNode, LastBound>();
+
+const sameBudget = (a: SpanBudget, b: SpanBudget) =>
+  a.fill === b.fill && a.map === b.map;
+
 /**
  * `node` with every changed table in it bounded (`boundTableSpans`,
  * spending `budget`) in document order, a table before the ones nested in
@@ -169,12 +188,20 @@ function boundChanged(
   if (!changed.has(node)) return node;
   if (!isSpannedTable(node))
     return mapChildren(node, (child) => boundChanged(child, changed, budget));
+  const last = lastBounds.get(node);
+  if (last && sameBudget(last.met, budget)) {
+    Object.assign(budget, last.left);
+    return last.table;
+  }
+  const met = { ...budget };
   const bounded = boundTableSpans(cellSpans(node), budget);
-  return mapChildren(node, (row, r) =>
+  const table = mapChildren(node, (row, r) =>
     mapChildren(row, (cell, i) =>
       withSpans(boundChanged(cell, changed, budget), bounded[r][i]),
     ),
   );
+  lastBounds.set(node, { met, left: { ...budget }, table });
+  return table;
 }
 
 /**

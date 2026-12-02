@@ -1270,4 +1270,105 @@ describe("TableSpanGuard, third review (#407)", () => {
     expect(body()).toEqual(fromA);
     expectBounded(editor?.state.doc as PMNode);
   });
+
+  /**
+   * The fourth review's probe, smaller: one cell of colspan 999 and a
+   * rowspan over every row. It narrows, and y-tiptap hands it back raw on
+   * each remote change; a new bounded node each time made
+   * prosemirror-tables map it again, quadratic in rows under a rowspan
+   * (2.6 s per remote change at 19,500 rows).
+   */
+  it("a narrowed table under a rowspan is the same node after each remote change", async () => {
+    const rows = 8000;
+    const ydoc = seeded(
+      docWith(
+        table(
+          [
+            cell("tableCell", { colspan: 999, rowspan: rows }),
+            cell("tableCell", {}),
+          ],
+          ...filled(rows - 1, () => [cell("tableCell", {}, "y")]),
+        ),
+      ),
+    );
+    const updates = await open(ydoc, () => false);
+    const bounded = firstTable(editor?.state.doc as PMNode);
+    expect(tableStats(bounded).width).toBeLessThan(1000);
+
+    const remote = collaborator(ydoc);
+    const title = (remote.fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+    const times: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      title.insert(0, "a");
+      const t = performance.now();
+      remote.sync();
+      times.push(performance.now() - t);
+      expect(firstTable(editor?.state.doc as PMNode)).toBe(bounded);
+    }
+    times.sort((a, b) => a - b);
+    console.info(
+      `${rows} rows under a narrowed rowspan, read-only: remote change median ${times[2].toFixed(1)} ms`,
+    );
+    expect(times[2]).toBeLessThan(budget(100));
+    expect(editor?.state.doc.child(0).textContent).toBe("aaaaaTitle");
+    expect(updates).toHaveLength(5);
+  });
+
+  /**
+   * A table's last bound is reused only for the budget it met. 300
+   * one-row colspan-1,000 tables spend the span map budget between them:
+   * about 250 keep 1,000 columns and the rest narrow, so y-tiptap hands
+   * those back raw on each remote change.
+   */
+  it("a reused bound still shares the budget with tables that arrive above and below it", async () => {
+    const hostile = (n: number) =>
+      filled(n, () => table([cell("tableCell", { colspan: WIDE })]));
+    const tables = () => {
+      const out: PMNode[] = [];
+      editor?.state.doc.forEach((node) => {
+        if (node.type.name === "table") out.push(node);
+      });
+      return out;
+    };
+    const body = () => editor?.getJSON().content?.slice(1);
+
+    for (const at of ["above", "below"] as const) {
+      const a = seeded(docWith(...hostile(300)));
+      await open(a, () => false);
+      const narrowed = tables().findIndex(
+        (node) => TableMap.get(node).width < WIDE,
+      );
+      expect(narrowed).toBeGreaterThan(200);
+      const first = tables()[narrowed];
+      const toA = collaborator(a);
+      toA.fragment.insert(
+        at === "above" ? 1 : toA.fragment.length,
+        yBlocks(...hostile(1)),
+      );
+      toA.sync();
+      // Another remote change: the bounds are reused as they stand.
+      const title = (toA.fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
+      title.insert(0, "a");
+      toA.sync();
+      expectBounded(editor?.state.doc as PMNode);
+      if (at === "above") {
+        // The new table met what was left first: the first narrowed one
+        // meets less than it did, so it is bounded again, narrower.
+        const now = tables()[narrowed + 1];
+        expect(TableMap.get(now).width).toBeLessThan(TableMap.get(first).width);
+      } else {
+        // It met the same budget: the same node, and the same document a
+        // client loading it all at once shows.
+        expect(tables()[narrowed]).toBe(first);
+        const fromA = body();
+        editor?.destroy();
+        const fresh = new Y.Doc();
+        Y.applyUpdate(fresh, Y.encodeStateAsUpdate(a));
+        await open(fresh, () => false);
+        expect(body()).toEqual(fromA);
+      }
+      editor?.destroy();
+      editor = undefined;
+    }
+  });
 });
