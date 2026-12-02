@@ -37,7 +37,11 @@ afterEach(() => {
   out.cleanUp();
 });
 
-const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+// A timer, as the engine's in-process copy yields (library.ts). Under
+// `bun test`, a setImmediate sometimes waits for the next pending timer
+// instead of the next turn: in a serial run, with timers other files left
+// behind, every yield of one copy took up to a second and it timed out.
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function write(docId: string, text: string) {
   if (!library.isOpen(docId)) library.load(docId, "w1");
