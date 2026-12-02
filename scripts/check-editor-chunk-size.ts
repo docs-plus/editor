@@ -372,8 +372,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (each side measured twice; the first half alone was +49 B). Review:
  *   replaying only into the menu it found, not any open menu, +12 B
  *   (403,342 → 403,354 B gz). 11,417 + 87 = 11,504.
+ * - A collaborator's caret dropping a click (#382,
+ *   `fix/remote-caret-click-382`): +174 B. `AdoptPendingSelection`
+ *   (eager: it wraps every dispatch) lets ProseMirror read a pending DOM
+ *   selection before a decoration-only transaction redraws over it.
+ *   Clean builds, no flags, on `main` at ed9f1b6: +25,466 → +25,640 B
+ *   (403,354 → 403,528 B gz). 11,504 + 174 = 11,678.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_504;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_678;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
