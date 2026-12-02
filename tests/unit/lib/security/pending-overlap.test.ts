@@ -14,67 +14,27 @@
  * or pending, with another placement (or, pending, other content). Re-sends
  * of honest clients repeat the same item chain and pass.
  */
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it } from "bun:test";
 
 import * as Y from "yjs";
 
 import { yDocToProseMirror } from "@/lib/headless/headless-schema";
-import { DocumentGuard } from "@/lib/security/hocus-document-guard";
 import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import {
+  captured,
+  clientOf,
   compareFreshClient,
   emptyFuzzStats,
-  FUZZ_DOCUMENT,
   fuzzBase,
+  guardedServer,
+  paragraphText,
+  quiet,
   runOverlapEpisode,
-  syncFrame,
 } from "@/tests/helpers/pending-overlap-fuzz";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
 
 const ATTACKER = 7101;
 const NOBODY = 7102;
-
-async function guardedServer(state: Uint8Array = fuzzBase()) {
-  const server = new Y.Doc();
-  server.clientID = 99;
-  Y.applyUpdate(server, state);
-  const guard = new DocumentGuard({
-    maxDocumentBytes: () => 1e9,
-    maxAwarenessStateBytes: 4096,
-  });
-  await guard.afterLoadDocument({
-    document: server,
-    documentName: FUZZ_DOCUMENT,
-  } as never);
-  /** Sends `update` as one connection would: "ok" or the close reason. */
-  const send = async (update: Uint8Array, origin?: unknown) => {
-    try {
-      await guard.beforeHandleMessage({
-        documentName: FUZZ_DOCUMENT,
-        update: syncFrame(FUZZ_DOCUMENT, update),
-        requestHeaders: new Headers(),
-        document: server,
-        connection: {},
-      } as never);
-    } catch (error) {
-      return (error as { reason?: string }).reason ?? String(error);
-    }
-    Y.applyUpdate(server, update, origin);
-    return "ok";
-  };
-  return { server, send };
-}
-
-const quiet = () => {
-  const spies = [
-    spyOn(console, "warn").mockImplementation(() => {}),
-    spyOn(console, "error").mockImplementation(() => {}),
-    spyOn(console, "info").mockImplementation(() => {}),
-  ];
-  return () => {
-    for (const spy of spies) spy.mockRestore();
-  };
-};
 
 /** A: clocks 0-1 under a parent nobody sends (pending forever). */
 const pendingForever = (
@@ -216,27 +176,6 @@ describe("updates overlapping pending structs", () => {
   });
 });
 
-/** A client `id` holding `state`. */
-function clientOf(id: number, state: Uint8Array): Y.Doc {
-  const doc = new Y.Doc();
-  doc.clientID = id;
-  Y.applyUpdate(doc, state);
-  return doc;
-}
-
-/** The updates `change` makes in `doc`, merged. */
-function captured(doc: Y.Doc, change: () => void): Uint8Array {
-  const updates: Uint8Array[] = [];
-  const listen = (update: Uint8Array) => updates.push(update);
-  doc.on("update", listen);
-  change();
-  doc.off("update", listen);
-  return Y.mergeUpdates(updates);
-}
-
-const paragraphText = (doc: Y.Doc) =>
-  (doc.getXmlFragment("default").get(1) as Y.XmlElement).get(0) as Y.XmlText;
-
 /**
  * Re-sends of clocks the server collected since. A refusal is retryable
  * (`update_overlap`), but a full repeat must pass outright.
@@ -332,32 +271,9 @@ describe("an overlap that also writes a disallowed root", () => {
     it(`closes with ${reason} when the allowlist is ${mode}`, async () => {
       const restore = quiet();
       try {
-        const server = new Y.Doc();
-        Y.applyUpdate(server, fuzzBase());
-        const guard = new DocumentGuard({
-          maxDocumentBytes: () => 1e9,
-          maxAwarenessStateBytes: 4096,
+        const { send } = await guardedServer(fuzzBase(), {
           rootAllowlist: mode,
         });
-        await guard.afterLoadDocument({
-          document: server,
-          documentName: FUZZ_DOCUMENT,
-        } as never);
-        const send = async (update: Uint8Array) => {
-          try {
-            await guard.beforeHandleMessage({
-              documentName: FUZZ_DOCUMENT,
-              update: syncFrame(FUZZ_DOCUMENT, update),
-              requestHeaders: new Headers(),
-              document: server,
-              connection: {},
-            } as never);
-          } catch (error) {
-            return (error as { reason?: string }).reason;
-          }
-          Y.applyUpdate(server, update);
-          return "ok";
-        };
         // A pending struct, then the same clock at a root nobody allows.
         expect(
           await send(

@@ -13,6 +13,8 @@
  * live document. That is Yjs's conflict resolution on impossible
  * histories, not content landing elsewhere, and outside this rule.
  */
+import { spyOn } from "bun:test";
+
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
@@ -304,3 +306,73 @@ export async function runOverlapEpisode(
     }
   }
 }
+
+/** A server document behind a `DocumentGuard`, as Hocus loads it. */
+export async function guardedServer(
+  state: Uint8Array = fuzzBase(),
+  options: Partial<ConstructorParameters<typeof DocumentGuard>[0]> = {},
+) {
+  const server = new Y.Doc();
+  server.clientID = 99;
+  Y.applyUpdate(server, state);
+  const guard = new DocumentGuard({
+    maxDocumentBytes: () => 1e9,
+    maxAwarenessStateBytes: 4096,
+    ...options,
+  });
+  await guard.afterLoadDocument({
+    document: server,
+    documentName: FUZZ_DOCUMENT,
+  } as never);
+  /** Sends `update` as one connection would: "ok" or the close reason. */
+  const send = async (update: Uint8Array, origin?: unknown) => {
+    try {
+      await guard.beforeHandleMessage({
+        documentName: FUZZ_DOCUMENT,
+        update: syncFrame(FUZZ_DOCUMENT, update),
+        requestHeaders: new Headers(),
+        document: server,
+        connection: {},
+      } as never);
+    } catch (error) {
+      return (error as { reason?: string }).reason ?? String(error);
+    }
+    Y.applyUpdate(server, update, origin);
+    return "ok";
+  };
+  return { server, send };
+}
+
+/** Silences the guard's logs; returns the restore. */
+export const quiet = () => {
+  const spies = [
+    spyOn(console, "warn").mockImplementation(() => {}),
+    spyOn(console, "error").mockImplementation(() => {}),
+    spyOn(console, "info").mockImplementation(() => {}),
+  ];
+  return () => {
+    for (const spy of spies) spy.mockRestore();
+  };
+};
+
+/** A client `id` holding `state`. */
+export function clientOf(id: number, state: Uint8Array): Y.Doc {
+  const doc = new Y.Doc();
+  doc.clientID = id;
+  Y.applyUpdate(doc, state);
+  return doc;
+}
+
+/** The updates `change` makes in `doc`, merged. */
+export function captured(doc: Y.Doc, change: () => void): Uint8Array {
+  const updates: Uint8Array[] = [];
+  const listen = (update: Uint8Array) => updates.push(update);
+  doc.on("update", listen);
+  change();
+  doc.off("update", listen);
+  return Y.mergeUpdates(updates);
+}
+
+/** The paragraph's text in {@link fuzzBase}. */
+export const paragraphText = (doc: Y.Doc) =>
+  (doc.getXmlFragment("default").get(1) as Y.XmlElement).get(0) as Y.XmlText;
