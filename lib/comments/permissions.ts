@@ -31,6 +31,9 @@ export function commentsAllowedIn(kind: CommentDocumentKind): boolean {
 
 export type CommentRole = "edit" | "view" | "owner";
 
+/** Comments on, read-only on the server, or off. */
+export type CommentsFeature = "on" | "readonly" | "off";
+
 export interface CommentGateInput {
   role: CommentRole;
   kind: CommentDocumentKind;
@@ -40,8 +43,11 @@ export interface CommentGateInput {
    * schema) does not.
    */
   readOnlyReason: string | null;
-  /** The feature switch; defaults to `COMMENTS_FEATURE`. */
-  feature?: "on" | "off";
+  /**
+   * The feature switch; defaults to `COMMENTS_FEATURE`. A share host passes
+   * the server's (`/api/info.features.comments`): `readonly` reads only.
+   */
+  feature?: CommentsFeature;
 }
 
 /** `canComment()` of §6.2 for one moment's state. */

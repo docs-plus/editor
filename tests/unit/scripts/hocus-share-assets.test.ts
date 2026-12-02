@@ -187,7 +187,7 @@ describe("hocus-server share assets", () => {
       ).json()) as {
         features: Record<string, string>;
       };
-      expect(info.features).toEqual({ shares: "on" });
+      expect(info.features).toEqual({ shares: "on", comments: "off" });
       const { shareId, secrets } = await createShare(server);
       const hex = hexOf(pngBytes(1, 1));
       const put = await fetch(httpUrl(server, shareAssetPath(shareId, hex)), {

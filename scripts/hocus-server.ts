@@ -23,6 +23,10 @@ import {
   shouldDropOutdatedFrame,
 } from "../lib/security/client-schema-gate";
 import {
+  HOCUS_COMMENT_RATES,
+  HOCUS_COMMENTS,
+} from "../lib/security/comments-config";
+import {
   isSystemDocumentId,
   isValidWsDocumentName,
 } from "../lib/security/doc-id-validator";
@@ -44,12 +48,17 @@ import {
   WS_UPGRADE_RATE_LIMIT_PER_MINUTE,
 } from "../lib/security/guardrail-config";
 import { guardrailRefusal } from "../lib/security/guardrail-refusal";
+import { startAdminListener } from "../lib/security/hocus-admin";
 import { createHocusDeleteRoute } from "../lib/security/hocus-delete-route";
 import { DocumentGuard } from "../lib/security/hocus-document-guard";
 import { createHocusHttpRoutes } from "../lib/security/hocus-http-routes";
 import { buildHocusServerExtensions } from "../lib/security/hocus-server-extensions";
 import { createWsGuardrails } from "../lib/security/ws-guardrails";
 import { createSocketGate } from "../lib/security/ws-socket-gate";
+import {
+  deleteShareComment,
+  isOperatorContext,
+} from "../lib/sharing/share-comment-takedown";
 import {
   HOCUS_ASSETS,
   HOCUS_DELETE_ROUTE,
@@ -142,6 +151,7 @@ const shares =
         serverVersion: packageJson.version,
         maxDocBytes: MAX_DOC_SIZE_BYTES,
         maxFrameBytes: HOCUS_MAX_PAYLOAD_BYTES,
+        commentsMode: HOCUS_COMMENTS,
         mutationsPerMinute: HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
         // `hocuspocus` is assigned below, before any request can arrive.
         closeDocument: (name) => hocuspocus.closeConnections(name),
@@ -167,6 +177,8 @@ const documentGuard = new DocumentGuard({
   maxDocumentBytes: guardrails.maxDocumentBytes,
   maxAwarenessStateBytes: MAX_AWARENESS_STATE_BYTES,
   rootAllowlist: HOCUS_ROOT_ALLOWLIST,
+  comments: HOCUS_COMMENTS,
+  commentRates: HOCUS_COMMENT_RATES,
   isDeletedDocument: (name) => isTombstoned(db, name),
 });
 
@@ -248,7 +260,9 @@ const hocuspocus: Hocuspocus = new Hocuspocus({
     if (isShareDocument(payload.documentName)) shares?.onConnected(payload);
     else guardrails.onConnected(getPinnedClientIp(payload.requestHeaders));
   },
-  async onDisconnect({ requestHeaders, documentName }) {
+  async onDisconnect({ requestHeaders, documentName, context }) {
+    // The operator's direct connections were never counted (`connected`).
+    if (isOperatorContext(context)) return;
     const ip = getPinnedClientIp(requestHeaders);
     if (isShareDocument(documentName)) shares?.onDisconnect(ip);
     else guardrails.onDisconnect(ip);
@@ -391,6 +405,24 @@ console.log(
 );
 console.log(`Hocuspocus listening on ws://${server.hostname}:${server.port}`);
 
+/**
+ * The operator socket (`share-admin delete-comment`, `ping`): a Unix socket
+ * only, owner-only, token-checked, and only while shares are on. Any setup
+ * problem is logged and Hocus keeps serving without it.
+ */
+const adminConfig = {
+  socketPath: process.env.HOCUS_ADMIN_SOCKET,
+  tokenFile: process.env.HOCUS_ADMIN_TOKEN_FILE,
+};
+const adminListener = shares
+  ? await startAdminListener(adminConfig, {
+      deleteComment: (shareId, threadId) =>
+        deleteShareComment(hocuspocus, db, shareId, threadId),
+    })
+  : null;
+if (!shares && adminConfig.socketPath?.trim())
+  console.log("[hocus] admin socket off: sharing is off (HOCUS_SHARES)");
+
 let shuttingDown = false;
 
 /** Mirrors `Server.destroy()`: close sockets, flush debounced stores, wait for unload. */
@@ -399,6 +431,7 @@ async function shutdown(): Promise<void> {
   shuttingDown = true;
 
   server.stop();
+  adminListener?.stop();
   hocuspocus.closeConnections();
   hocuspocus.flushPendingStores();
 

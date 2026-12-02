@@ -72,6 +72,12 @@ On the host, `scripts/deploy.sh`:
 5. Registers `editor-purge` with PM2, or updates it, without purging (see
    [Scheduled jobs](#scheduled-jobs)). If that fails, the run fails, but the
    new build stays live.
+6. When the operator token file (`secrets/hocus-admin-token`) exists, runs
+   `bun scripts/share-admin.ts ping` against Hocus's operator socket and
+   prints the result (share takedown runbook §3a). It never fails the
+   deploy. A failed ping is expected while `HOCUS_SHARES` is off, because
+   Hocus opens no socket then. With shares on, a failure means the socket
+   didn't start: look for `admin socket refused` in Hocus's log.
 
 PM2 restarts use `ecosystem.config.cjs --only <app> --update-env`, so the env
 in that file applies on every deploy. Keep production env changes in the file

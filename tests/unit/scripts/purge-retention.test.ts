@@ -294,6 +294,7 @@ describe("backupDatabase", () => {
     expect(backupsIn()).not.toContainEqual(expect.stringMatching(/partial/));
   });
 
+  // 401 backups: CI runners under load took 5.3 s, over the 5 s default.
   it(`deletes dated backups after ${PURGE_BACKUP_RETENTION_DAYS} days, however many there are`, () => {
     const dbPath = setupFile();
     const start = Date.UTC(2026, 10, 1);
@@ -318,7 +319,7 @@ describe("backupDatabase", () => {
       dated[0] >=
         `db-${new Date(cutoff).toISOString().replace(/[:.]/g, "-")}.sqlite`,
     ).toBe(true);
-  });
+  }, 30_000);
 
   it("removes copies a killed run left half-written", () => {
     const dbPath = setupFile();

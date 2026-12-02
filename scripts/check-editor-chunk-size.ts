@@ -355,6 +355,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   measures the same as `main` at a38a606 (clean builds, no flags: both
  *   403,219 B gz, +25,331 B); mammoth and the import engine stay in the
  *   import worker and lazy chunks. The ledger stays 11,417 B.
+ * - integrate/wave4-f2 reconciliation: +0 B. Batch F part 2 (#349,
+ *   #354, #376, #381's click fix) records no line and measures the same
+ *   as its base `integrate/wave4-f1` at 056e507 (clean builds, no flags:
+ *   both 403,267 B gz, +25,379 B); the comments validator is server-only
+ *   and the share view's comments mount from the lazy comments chunk.
+ *   The ledger stays 11,417 B.
  */
 export const EDITOR_CHUNK_LEDGER_BYTES = 11_417;
 

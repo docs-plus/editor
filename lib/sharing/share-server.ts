@@ -9,6 +9,7 @@ import type {
   onAuthenticatePayload,
 } from "@hocuspocus/server";
 
+import type { CommentsMode } from "@/lib/comments/validate";
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp, toIpv6Prefix64 } from "@/lib/security/client-ip";
 import {
@@ -100,6 +101,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type ShareConnectionContext = { shareReadOnly?: boolean };
 
 export type ShareServerOptions = {
+  /** `HOCUS_COMMENTS`, reported in `/api/info.features.comments`. */
+  commentsMode?: CommentsMode;
   db: Database;
   mode: Exclude<SharesMode, "off">;
   /** The sandbox gate's minimum; shares use `max(this, SHARE_SCHEMA_FLOOR)`. */
@@ -238,7 +241,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
     maxDocBytes: options.maxDocBytes,
     maxFrameBytes: options.maxFrameBytes,
     yjsFormat: 1,
-    features: { shares: mode },
+    features: { shares: mode, comments: options.commentsMode ?? "off" },
   };
   const assetsMode = options.assets?.mode ?? "off";
   if (assetsMode !== "off") {

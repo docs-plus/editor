@@ -11,6 +11,7 @@ import {
 } from "@/components/share/share-report";
 import {
   SHARE_ENDED_COPY,
+  SHARE_PAUSED_COPY,
   SHARE_REFUSED_COPY,
   shareStatusCopy,
 } from "@/components/share/share-view";
@@ -93,5 +94,14 @@ describe("share status copy", () => {
     expect(shareStatusCopy({ kind: "refused", reason: "new" }, "edit")).toBe(
       SHARE_REFUSED_COPY.other,
     );
+  });
+
+  it("says syncing is paused after a comment refusal's retries", () => {
+    expect(
+      shareStatusCopy(
+        { kind: "paused", reason: "comments_unresolved" },
+        "edit",
+      ),
+    ).toBe(SHARE_PAUSED_COPY);
   });
 });

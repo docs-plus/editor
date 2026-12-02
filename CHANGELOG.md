@@ -9,6 +9,225 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: steadier load-sensitive tests
+
+- `fixtures.test.ts` (library-s and library-1k sizes, 6.9 s on CI) and
+  `purge-retention.test.ts` (dated backups after 14 days, 5.3 s) took
+  over the 5 s default on loaded CI runners; each gets 30 s.
+- `comments.spec.ts` "Esc on a draft with text asks first" waits for the
+  draft's field to take focus before typing (it lost the first key in
+  about one run in five under `next dev`).
+
+### Comments: a click survives a highlight redraw (P4.10)
+
+#### Fixed
+
+- **A click could be lost on a page with comments (dark):** the browser
+  moves the selection at mouseup, but ProseMirror reads it only on the
+  next `selectionchange`, which can come tens of milliseconds later on
+  a busy page. A highlight redraw in between (the click had scrolled
+  new threads into the drawn window) wrote the editor's old selection
+  back, so the caret stayed where it was. The comments controller now
+  lets ProseMirror read a pending selection before each redraw.
+- **The comments typing gate's regression was this race, not per-key
+  cost:** in the threads arm the test's click was sometimes lost and the
+  keys were typed at the end of a 750,000-position document, where
+  y-tiptap's per-keystroke selection walks cross every top-level block
+  (2.9 against 1.4 ms of dispatch per key). With the fix the caret lands
+  where clicked in every run, and the gate measures 0.946, 1.007,
+  0.928, 1.038 and 1.000 locally (median 1.000; batch E without it:
+  1.326, 1.149, 1.148; #330's head: 1.091 to 1.303, the same race).
+
+#### Changed
+
+- **The comments typing gate stays opt-in** (`PERF_COMMENTS=1` runs
+  `tests/e2e/comments-perf.spec.ts`; it doesn't run by default in the
+  `perf` project or CI's "features" perf leg). Turned on in CI in batch F
+  part 1, it failed the perf runner at 1.052 and 1.109 (limit 1.05) from
+  runner variance, while the same case's local median is 1.000.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset).
+
+### Comments on the web share view (P4.11)
+
+#### Added
+
+- **Comments on `/s/` (dark):** in a build with `NEXT_PUBLIC_COMMENTS=on`,
+  where the server has them (`/api/info.features.comments`, P4.2f-2's
+  `HOCUS_COMMENTS`), the share view mounts comments once the share has
+  gone live: an edit link comments, a view link (or an edit link on a
+  share made view-only for everyone) reads them with "You can read this
+  document and its comments. Ask for an edit link to comment.", and with
+  `HOCUS_COMMENTS=readonly` everyone reads them with "Comments are
+  read-only on the server right now." Reading mode still allows comments.
+  The author id is keyed by the share id. The web keeps no New dot.
+- **Refusals:** the new `comment_rate` and `comments_unresolved` closes
+  use the share session's bounded retry and pause from P4.2f-2 (no
+  second retry path).
+
+#### Fixed
+
+- **A draft opened by the first Comment could be dropped:** the comments
+  layer cleared the draft whenever its teardown ran, including React's
+  development double mount right after the first Comment mounted it, so
+  posting said "Select text to comment on." It now clears only when the
+  layer is really gone, and a destroyed controller draws nothing.
+
+**Deploy:** none (comments stay off: `NEXT_PUBLIC_COMMENTS` is unset; the
+server needs `HOCUS_COMMENTS=on` for them anyway).
+
+### Sharing: `share-admin delete-comment` through an operator socket (dark)
+
+#### Added
+
+- **`share-admin delete-comment <share-id> <thread-id>`** removes one
+  comment thread (head, anchors, status, messages) and keeps the share.
+  The running Hocus deletes it as a server write on the share's document,
+  so every open client receives the deletion and the stored state loses
+  it at once. The takedown runbook uses it instead of ending the share.
+- **Operator socket** (`HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN_FILE`): a
+  Unix socket created owner-only (0600) in an owner-only directory, never
+  a TCP port, opened only when shares are on and the token file exists.
+  - **The token file** is the only source of the token: a 0600 regular file
+    in a private directory, at least 32 characters, opened without
+    following symlinks and checked through the open descriptor.
+  - **A missing token file means off**: delete it and restart to turn the
+    socket off.
+  - **The token** is compared in constant time. Every request is logged as
+    `hocus_admin_request`, never with the token.
+  - **Any other setup problem** (a missing directory, a loose one, a file,
+    symlink or live socket at the path, a long or relative path) is logged
+    and refused; Hocus keeps serving.
+- **`share-admin ping`**: the post-deploy check that Hocus answers on the
+  socket. The CLI checks the socket is its own, in a private directory,
+  before sending the token.
+- `ecosystem.config.cjs` turns the socket on when
+  `/opt/projects/editor.docs.plus/secrets/hocus-admin-token` exists,
+  passing the file's path (never the token), so every deploy keeps it. It
+  stays Node 14 compatible (PM2's CLI runs it there).
+- **`scripts/deploy.sh` pings the socket** after restarting Hocus when the
+  token file exists; the result shows in the deploy log and never fails
+  the deploy.
+
+#### Deploy
+
+- Nothing changes on deploy: without the token file Hocus opens no
+  socket. Before shares launch, follow the share takedown runbook §3a
+  once, as the PM2 user: `install -d -m 700 secrets run`, write the token
+  with `( umask 077; openssl rand -base64 32 > secrets/hocus-admin-token )`,
+  restart `editor-hocus` with `--update-env`, then
+  `bun scripts/share-admin.ts ping`.
+
+### Comments P4.2f-2: server comments validator (dark)
+
+**Deploy:** none (`HOCUS_COMMENTS` defaults to `off`).
+
+#### Added
+
+- **Comments validator** (comments design §7.3, `lib/comments/validate.ts`,
+  shared with the agreement tests): every struct a share's update adds to
+  the `comments` root must be one plain value under a model key (read
+  from the origin chain for an overwrite) that passes the per-entry
+  check, as a plain record with its own fields only (a `__proto__`
+  value is refused); heads are immutable and a message overwrite keeps its
+  author and time. Refusals close with `schema_rejected` (4422), never
+  repair, and log `ws_comment_rejected` without content.
+- **Pending values fail closed:** in a share, an update is refused with
+  `comments_unresolved` (4425), in every mode, when it holds an overwrite
+  (it encodes only an origin) whose origin is in neither the update nor
+  the server's document, unless its content is the editor's own (text,
+  marks, elements, deletions). Yjs would hold such an item pending and
+  integrate it over the origin's key unchecked once the origin arrived.
+  Anything inside a type passes: element attributes, set on a new element
+  or on one the server lacks. Hops follow only what Yjs integrates:
+  - An id the server already has resolves from the server: a forged
+    duplicate changes nothing and is never a write.
+  - A struct whose start the server has is placed by its own parent and
+    key, as Yjs integrates the rest. It is refused (`#overlap`,
+    `forged_overlap`) when that differs from the server's struct it
+    continues; an honest re-send is identical.
+  - An origin hop through a struct Yjs won't integrate yet counts as
+    unknown: one after a clock gap or Skip, or after the first struct of
+    its client (a duplicate included) that needs another client's id
+    neither the server nor the update provides. This mirrors
+    `integrateStructs` and `getMissing`.
+  - A struct pointing at its own client's future clock is refused
+    (`#forward-reference`, from the production hotfix), and so is one
+    rewriting clocks the server holds, integrated or pending, elsewhere
+    (`#overlap`, from the second hotfix); the validator counts it as
+    forged.
+  - Writing back the same value is no overwrite and no change in any mode,
+    so an offline delete followed by Undo goes through.
+  - An update with more than one struct block for a client (Yjs keeps
+    only the last, while a decoder sees them all) is refused as
+    undecodable before anything is checked; real encoders write one block
+    per client.
+  - **When an honest client hits it:** only when it overwrites a value the
+    server hasn't received yet, before the update carrying that value
+    lands. That means editing a comment made offline, or changing an
+    attribute (heading level, alignment, `dir`, a task's check) of an
+    element the server doesn't have yet, typically just after a resume or
+    a dropped update. A real-Hocus test measures one refusal per such
+    edit, and one more for an edit made while it waits; the next sync
+    step 2 carries both, so it recovers.
+  - **Post-apply backstop**, independent of the resolver's predictions:
+    - **What it checks:** after every transaction that changes the
+      comments map, each changed value is checked as stored. It must pass
+      the full entry check and the overwrite rules: heads are immutable,
+      and a message keeps its author and time.
+    - **It also enforces:**
+      - `HOCUS_COMMENTS` as stored;
+      - the caps, as the validator counts them: when a transaction's net
+        change grows a count that is now past its cap, the heads and
+        messages it added or grew there are reverted (never anchors or
+        status, so a resolve at the bytes cap stays, and a head swap past
+        the cap is no growth). Writes count as live whatever the update's own
+        delete set says, since a throwing apply never reaches it.
+    - **What it does:** a failing value goes back to the last value the
+      server accepted for that key, else it is deleted. The same check
+      runs at load. An unchanged value (a losing concurrent write) is left
+      alone.
+    - **Counts:** kept per changed key from the value counted before, never
+      from Yjs's event (a forged struct can misreport an overwrite as an
+      add), so they can't drift and a repair costs no recount.
+    - **Logging:** `comments_post_apply_repair`, once per document per minute.
+    - **Cost:** it runs only when the comments map changes, so a keystroke
+      still costs about 6 µs through the guard.
+- **Clients treat `comments_unresolved` and `comment_rate` as transient,**
+  like the overlap hotfix's `update_overlap` (`lib/sync/retryable-refusals.ts`):
+  desktop pauses as `transient` and the web `/s/` view as `retrying`,
+  retrying 2 s doubling to 30 s at most five times (counted across syncs,
+  cleared after a stable stretch: desktop's sync driver now sends
+  `SYNC_STABLE` after 30 s synced), then wait for Retry. Desktop's redial
+  floor after socket drops still applies, so a retry right after drops
+  can wait longer than 30 s. A sandbox document whose offline budget runs
+  out during the wait still rejoins, instead of staying read-only. An update that
+  overlaps held clocks and also writes a disallowed root closes with
+  `schema_rejected` under `HOCUS_ROOT_ALLOWLIST=on` (roots are checked
+  first).
+- **Cost** (unit benchmark, each frame checked then applied, as Hocus
+  does): in a share with 300 threads, about 4–5 µs per keystroke and
+  7–9 µs per reply through the whole guard.
+- **Caps** on net live keys after the update (320 threads, 120 messages
+  per thread, 3,200 messages, 384 KiB), from per-document counters kept
+  by the map's own change events; over a cap closes with
+  `comments_full` (4409). Deletes, re-anchors and resolves never hit a cap.
+- **Rates** per connection on live updates: `HOCUS_COMMENT_THREADS_PER_MINUTE`
+  (10) and `HOCUS_COMMENT_MESSAGES_PER_MINUTE` (40), closing with
+  `comment_rate` (4429) and logging `ws_comment_rate`. A connection's first
+  sync step 2 (its offline work) is exempt. A message counts once any write
+  of the update gives its key a new value that isn't a delete marker, so a
+  bigger marker written first can't hide it.
+- **Load-time orphan cleanup:** anchors, status and messages whose head
+  is gone are deleted when Hocus loads a share (`comments_orphans_removed`).
+- **`HOCUS_COMMENTS`** (`on`, `readonly`, `off`; default `off`), reported
+  in `/api/info.features.comments`.
+- **`share-admin comments <share-id> [--json]`**: threads with authors,
+  times and the first 80 characters of each message, terminal-safe and
+  one line per field (a newline in an author's name can't fake the
+  output); stored values are read as unchecked, so malformed entries never
+  crash it.
+
 ### Tests: visual baselines committed; the visual spec now runs (Q9, part 2)
 
 #### Added

@@ -17,6 +17,7 @@ import { mountComments } from "@/extensions/comments/comments-loader";
 import {
   type CommentDocumentKind,
   type CommentRole,
+  type CommentsFeature,
   canComment,
 } from "@/lib/comments/permissions";
 import type { SeenStorage } from "@/lib/comments/seen";
@@ -38,8 +39,11 @@ export interface DocumentComments {
   lineage: string;
   kind: CommentDocumentKind;
   role: CommentRole;
-  /** Test hook only: stands in for `NEXT_PUBLIC_COMMENTS`. */
-  feature?: "on" | "off";
+  /**
+   * The server's comments switch for a share (`/api/info`), or the test
+   * hook's stand-in for `NEXT_PUBLIC_COMMENTS`; defaults to the build's.
+   */
+  feature?: CommentsFeature;
   /**
    * Where the New dot's record lives (§11.9): the desktop passes one per
    * document; the web `/s/` view has none and shows no dot. Keep one
@@ -192,6 +196,7 @@ export function CommentsMount({
         shared: comments.kind === "share",
         role: comments.role,
         readOnlyReason,
+        serverReadOnly: comments.feature === "readonly",
         identity: IDENTITY,
         mac: isMac(),
         seen: comments.seen,

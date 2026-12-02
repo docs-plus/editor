@@ -24,6 +24,29 @@
  * updates the app finds scripts/deploy.sh's marker and exits.
  */
 
+// Plain "fs", not "node:fs", and nothing newer than ES2019: PM2's CLI runs
+// this file on the host's Node 14, which only knows "node:" from 14.18.
+const { existsSync } = require("fs");
+
+/**
+ * The Hocus operator socket (`share-admin delete-comment`, `ping`): on only
+ * when the token file exists. Both live outside the repo, so every deploy
+ * keeps them, and the token itself never enters PM2's environment: Hocus
+ * reads the file (it must be owned by the PM2 user, mode 0600). Setup:
+ * docs/operations/share-takedown-runbook.md §3a.
+ */
+const ADMIN_TOKEN_FILE =
+  process.env.HOCUS_ADMIN_TOKEN_FILE ||
+  "/opt/projects/editor.docs.plus/secrets/hocus-admin-token";
+const adminEnv = existsSync(ADMIN_TOKEN_FILE)
+  ? {
+      HOCUS_ADMIN_SOCKET:
+        process.env.HOCUS_ADMIN_SOCKET ||
+        "/opt/projects/editor.docs.plus/run/hocus-admin.sock",
+      HOCUS_ADMIN_TOKEN_FILE: ADMIN_TOKEN_FILE,
+    }
+  : {};
+
 // The SQLite file and the retention windows. Next.js, Hocus and the purge
 // must all see the same values.
 const storageEnv = {
@@ -89,6 +112,7 @@ module.exports = {
         // Rewrites stored legacy highlight colours to tokens on load. Safe
         // since release N tabs are gone (on in production from 2026-11-15).
         HOCUS_REWRITE_LEGACY_HIGHLIGHTS: "1",
+        ...adminEnv,
       },
       instances: 1,
       exec_mode: "fork",

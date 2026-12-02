@@ -161,6 +161,10 @@ test.describe("comments UI: the rail (wide window)", () => {
     await openWithComments(page);
     await selectText(page, "some words");
     await commentCommand(page);
+    // Keys sent before the draft takes focus never reach it.
+    await expect(
+      page.getByRole("textbox", { name: "Add a comment…" }),
+    ).toBeFocused();
     await page.keyboard.type("Half a thought");
     await page.keyboard.press("Escape");
     const dialog = page.getByRole("dialog", { name: "Discard this comment?" });
@@ -348,6 +352,53 @@ test.describe("comments in shares: the New dot (P4.11)", () => {
     await reply.press("ControlOrMeta+Enter");
     await expect(theirs).toHaveAttribute("data-new", "true");
     await other.close();
+  });
+});
+
+test.describe("comments: a click before a highlight redraw (gate 2)", () => {
+  test.use({ viewport: { width: 1680, height: 900 } });
+
+  test("a click the editor hasn't read yet survives a highlight redraw", async ({
+    page,
+  }) => {
+    await openWithComments(page);
+    await page.evaluate(() => window.__comments?.seed(3));
+    // The caret at the document's end, as after loading it.
+    await page.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      editor
+        ?.chain()
+        .focus()
+        .setTextSelection(editor.state.doc.content.size)
+        .run();
+    });
+    const at = await page.evaluate(() => {
+      // What a click does at mouseup: the DOM selection moves, and the
+      // editor reads it only on the next selectionchange (a later task).
+      // The redraw runs first, in this task, as on a busy page.
+      const paragraph = document.querySelector(".tiptap p");
+      // Its first text node (a highlight may wrap the first characters).
+      const text = paragraph
+        ? document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT).nextNode()
+        : null;
+      if (!text || (text.textContent?.length ?? 0) < 3)
+        throw new Error("no paragraph text");
+      document.getSelection()?.collapse(text, 3);
+      window.__comments?.redraw();
+      return window.__tiptap_editor?.state.selection.from ?? -1;
+    });
+    const firstParagraph = await page.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      let start = -1;
+      editor?.state.doc.forEach((node, offset) => {
+        if (start < 0 && node.type.name === "paragraph") start = offset + 1;
+      });
+      return start;
+    });
+    // Adopted before the redraw, never written over by it.
+    expect(at).toBe(firstParagraph + 3);
+    await page.keyboard.type("Z");
+    await expect(page.locator(".tiptap p").first()).toContainText("TheZ");
   });
 });
 

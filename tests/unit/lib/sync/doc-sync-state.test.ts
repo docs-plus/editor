@@ -604,7 +604,7 @@ describe("update_overlap is transient (the guard's overlap rule)", () => {
     events.reduce(reduceSync, state);
   const refused = (reason: string): SyncEvent => ({ type: "REFUSED", reason });
 
-  test.each(["update_overlap"])(
+  test.each(["update_overlap", "comments_unresolved", "comment_rate"])(
     "%s pauses as transient and retries on its own",
     (reason) => {
       const paused = run(online, refused(reason));
@@ -716,8 +716,7 @@ describe("transient retry count across other refusals and SYNC_STABLE", () => {
     expect(retriesOnItsOwn(state)).toBe(false);
   });
 
-  test("without SYNC_STABLE the count only clears on Retry (P4.4b sends it)", () => {
-    // TODO(P4.4b): the driver sends SYNC_STABLE after SYNC_STABLE_MS synced.
+  test("syncs alone never clear the count; SYNC_STABLE does (the driver sends it)", () => {
     expect(SYNC_STABLE_MS).toBe(30_000);
     const after = run(online, refused("update_overlap"), ...resync);
     // Many quiet syncs later, the count is still there…
