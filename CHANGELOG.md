@@ -25,10 +25,12 @@ since the previous tag.
   Shift+End through the browser's own visual-line move
   (`Selection.modify(…, "lineboundary")`, soft wraps and right-to-left
   included) on every platform and hands the result to ProseMirror inside
-  the keydown. A node or table-cell selection, an IME composition and a
-  browser without `Selection.modify` keep the browser's key. ⌘↑ and ⌘↓
-  (Ctrl+Home and Ctrl+End elsewhere) still go to the document's start
-  and end. Editor chunk: +160 B gz.
+  the keydown. Shift+Home then Shift+End keeps the selection's anchor
+  (macOS extends from the selection's edge), and the moved caret scrolls
+  into view as the native key does. A node or table-cell selection, an
+  IME composition and a browser without `Selection.modify` keep the
+  browser's key. ⌘↑ and ⌘↓ (Ctrl+Home and Ctrl+End elsewhere) still go
+  to the document's start and end. Editor chunk: +276 B gz.
 
 #### Tests
 
