@@ -70,6 +70,10 @@ since the previous tag.
   what the parser moves out of the table, is now a fragment of its own,
   so markup before a slice never changes how it parses. A pack past the
   fragment limit with headers repeated is tried again without them.
+- **Import refuses markup that parses without a body:** a fragment that
+  opens with `<frameset>` (a Markdown block, or what the parser moves out
+  of a table) made DOMPurify return null in Chromium, and the import
+  failed with a script error. It is now refused as a damaged file.
 
 #### Tests
 

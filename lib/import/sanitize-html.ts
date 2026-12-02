@@ -177,10 +177,15 @@ export function sanitizeImportHtml(html: string): string {
  * no image loads.
  */
 function sanitizeToFragment(html: string): DocumentFragment {
-  return getPurifier().sanitize(framesToLinks(html), {
-    ...PROFILE,
-    RETURN_DOM_FRAGMENT: true,
-  });
+  const fragment: DocumentFragment | null = getPurifier().sanitize(
+    framesToLinks(html),
+    { ...PROFILE, RETURN_DOM_FRAGMENT: true },
+  );
+  // Chromium parses markup that opens with `<frameset>` into a document
+  // without a body, and DOMPurify then returns null: refuse it as a bad
+  // file instead of failing on the null (#395 re-check).
+  if (!fragment) throw new FinishError("corrupt");
+  return fragment;
 }
 
 /**

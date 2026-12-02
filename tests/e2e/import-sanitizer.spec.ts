@@ -524,6 +524,22 @@ test("a long Markdown table with markup that never ends is refused, never parsed
   });
 });
 
+test("markup that parses without a body (a leading frameset) is refused, never a crash", async ({
+  page,
+}) => {
+  await load(page);
+  const result = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    try {
+      api.blocks("<frameset></frameset>text");
+      return "parsed";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  });
+  expect(result).toBe("corrupt");
+});
+
 test("markup the worker's scan could miscount is refused before the schema parse, quickly", async ({
   page,
 }) => {
