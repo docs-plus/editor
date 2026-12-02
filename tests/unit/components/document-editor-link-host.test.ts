@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import type { Extension, Mark } from "@tiptap/core";
 import { Awareness } from "y-protocols/awareness";
@@ -12,8 +12,15 @@ import type { LinkHost } from "@/lib/links/link-host-types";
  * line): the host's options reach the Hyperlink mark as they are, and
  * without a host the mark is configured exactly as before.
  */
+/** Destroying a Y.Doc destroys its Awareness and that one's interval. */
+const docs: Y.Doc[] = [];
+afterEach(() => {
+  for (const doc of docs.splice(0)) doc.destroy();
+});
+
 function hyperlinkOptions(linkHost?: LinkHost) {
   const ydoc = new Y.Doc();
+  docs.push(ydoc);
   const extensions = buildDocumentEditorExtensions({
     documentId: "link-host",
     ydoc,

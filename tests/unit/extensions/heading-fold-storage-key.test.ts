@@ -93,8 +93,18 @@ describe("HeadingFold storageKeyPrefix", () => {
 });
 
 describe("TinyDocy's fold storage key", () => {
+  // Destroying the Y.Doc destroys its Awareness too. A live Awareness keeps
+  // its outdated-state interval running after this file, and in a serial
+  // `bun test` run that delayed setImmediate in later files by up to a
+  // second (copy-library.test.ts timed out).
+  const docs: Y.Doc[] = [];
+  afterEach(() => {
+    for (const doc of docs.splice(0)) doc.destroy();
+  });
+
   const foldOptions = (documentId: string) => {
     const ydoc = new Y.Doc();
+    docs.push(ydoc);
     const extensions = buildDocumentEditorExtensions({
       documentId,
       ydoc,
@@ -115,19 +125,7 @@ describe("TinyDocy's fold storage key", () => {
   });
 
   it("stays `tinydocy-folds-<documentId>`, so stored folds keep loading", () => {
-    const ydoc = new Y.Doc();
-    const extensions = buildDocumentEditorExtensions({
-      documentId: "doc",
-      ydoc,
-      awareness: new Awareness(ydoc),
-      getProvider: () => null,
-      canWrite: () => true,
-      onFoldChange() {},
-      onFilterChange() {},
-      onTocUpdate() {},
-    }) as Extension[];
-    const headingFold = extensions.find((ext) => ext.name === "headingFold");
-    expect(headingFold?.options).toMatchObject({
+    expect(foldOptions("doc")).toMatchObject({
       documentId: "doc",
       storageKeyPrefix: "tinydocy-folds-",
     });
