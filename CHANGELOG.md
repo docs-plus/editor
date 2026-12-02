@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Import: a table whose rows fit only without the repeated header imports (#405)
+
+#### Fixed
+
+- **One more pack without header repeats when a slice can't hold its
+  rows:** `packFragments` and `sliceTable` already packed once more with
+  no repeated headers when the slices passed the 2 MiB cap or the
+  fragment limit, but not when a slice after the first couldn't hold one
+  group of joined rows with the header repeated (a 30 KiB header over a
+  110 KiB rowspan group), so the file was refused as too large. That
+  case now takes the same single retry (`HEADER_MISFIT` in
+  `lib/import/html-handoff.ts`); still at most one retry per file, and
+  every cap keeps its value. A group too large with the header in the
+  first slice is still refused.
+
 ### Import: long Word tables are sliced by rows instead of refused
 
 #### Changed
