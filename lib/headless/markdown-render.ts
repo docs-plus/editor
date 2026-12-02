@@ -24,11 +24,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 
 import { isOurScheme } from "@/lib/links/scheme";
 import { headingSlugs } from "@/lib/links/slugs";
-import {
-  MAX_TABLE_COLSPAN,
-  MAX_TABLE_ROWSPAN,
-  normalizeSpan,
-} from "@/lib/table-span";
+import { boundTableSpans } from "@/lib/table-span";
 
 import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
@@ -92,10 +88,14 @@ const emptyCell = (type: string | undefined): JSONContent => ({
  * The table on a full grid: every cell spans one row and one column, and
  * the places a merged cell covered hold empty cells. The stock renderer
  * pads short rows at their end, so a cell spanning rows would shift the
- * cells below it left.
+ * cells below it left. Spans are read bounded (`boundTableSpans`), so a
+ * huge one can't unmerge into millions of cells.
  */
 export function unmergeTable(table: JSONContent): JSONContent {
   const rows = table.content ?? [];
+  const spans = boundTableSpans(
+    rows.map((row) => (row.content ?? []).map((cell) => cell.attrs ?? {})),
+  );
   const covered = rows.map(() => new Map<number, string | undefined>());
   const content = rows.map((row, r) => {
     const cells: JSONContent[] = [];
@@ -106,10 +106,9 @@ export function unmergeTable(table: JSONContent): JSONContent {
         col += 1;
       }
     };
-    for (const cell of row.content ?? []) {
+    for (const [i, cell] of (row.content ?? []).entries()) {
       fillCovered();
-      const colspan = normalizeSpan(cell.attrs?.colspan, MAX_TABLE_COLSPAN);
-      const rowspan = normalizeSpan(cell.attrs?.rowspan, MAX_TABLE_ROWSPAN);
+      const { colspan, rowspan } = spans[r][i];
       cells.push({ ...cell, attrs: { ...cell.attrs, colspan: 1, rowspan: 1 } });
       for (let c = 1; c < colspan; c += 1) cells.push(emptyCell(cell.type));
       for (

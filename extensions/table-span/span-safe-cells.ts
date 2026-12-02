@@ -1,38 +1,84 @@
 /**
- * Tiptap's table cells with `colspan` and `rowspan` clamped where cell HTML
- * is parsed (#397; `lib/table-span.ts`): paste, and the import's schema
- * parse, which uses the headless schema. Without collaboration imports, so
- * the import worker's schema stays small.
+ * Tiptap's table cells with `colspan` and `rowspan` bounded where cell
+ * HTML is parsed (#397; `lib/table-span.ts`): paste, and the import's
+ * schema parse, which uses the headless schema. A cell's spans depend on
+ * its whole table (its width and height), so the first cell parsed
+ * bounds every cell of its `<table>` at once. Without collaboration
+ * imports, so the import worker's schema stays small.
  */
 import { TableCell, TableHeader } from "@tiptap/extension-table";
 
 import {
-  MAX_TABLE_COLSPAN,
+  boundTableSpans,
+  type CellSpans,
+  MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWSPAN,
   normalizeSpan,
 } from "@/lib/table-span";
 
+/** Each parsed cell's bounded spans, filled a table at a time. */
+const bounded = new WeakMap<Element, CellSpans>();
+
+const isCell = (element: Element) =>
+  element.localName === "td" || element.localName === "th";
+
+/** The table's rows as the parser reads them: its own, not a nested table's. */
+function rowsOf(table: Element): Element[][] {
+  const rows: Element[][] = [];
+  const addRow = (tr: Element) => rows.push([...tr.children].filter(isCell));
+  for (const child of table.children) {
+    if (child.localName === "tr") addRow(child);
+    else if (/^t(?:head|body|foot)$/.test(child.localName))
+      for (const tr of child.children) if (tr.localName === "tr") addRow(tr);
+  }
+  return rows;
+}
+
+function spansOf(cell: HTMLElement): CellSpans {
+  let spans = bounded.get(cell);
+  if (spans) return spans;
+  const table = cell.closest("table");
+  if (table) {
+    const rows = rowsOf(table);
+    const raw = rows.map((row) =>
+      row.map((td) => ({
+        colspan: td.getAttribute("colspan"),
+        rowspan: td.getAttribute("rowspan"),
+      })),
+    );
+    for (const [r, row] of boundTableSpans(raw).entries())
+      for (const [i, cellSpans] of row.entries())
+        bounded.set(rows[r][i], cellSpans);
+    spans = bounded.get(cell);
+  }
+  // A cell outside any table (a stray fragment) knows no rows.
+  return (
+    spans ?? {
+      colspan: normalizeSpan(cell.getAttribute("colspan"), MAX_TABLE_COLUMNS),
+      rowspan: normalizeSpan(cell.getAttribute("rowspan"), MAX_TABLE_ROWSPAN),
+    }
+  );
+}
+
 const spanAttributes = () => ({
   colspan: {
     default: 1,
-    parseHTML: (element: HTMLElement) =>
-      normalizeSpan(element.getAttribute("colspan"), MAX_TABLE_COLSPAN),
+    parseHTML: (element: HTMLElement) => spansOf(element).colspan,
   },
   rowspan: {
     default: 1,
-    parseHTML: (element: HTMLElement) =>
-      normalizeSpan(element.getAttribute("rowspan"), MAX_TABLE_ROWSPAN),
+    parseHTML: (element: HTMLElement) => spansOf(element).rowspan,
   },
 });
 
-/** Tiptap's table cell with spans clamped on parse. */
+/** Tiptap's table cell with spans bounded on parse. */
 export const SpanSafeTableCell = TableCell.extend({
   addAttributes() {
     return { ...this.parent?.(), ...spanAttributes() };
   },
 });
 
-/** Tiptap's table header cell with spans clamped on parse. */
+/** Tiptap's table header cell with spans bounded on parse. */
 export const SpanSafeTableHeader = TableHeader.extend({
   addAttributes() {
     return { ...this.parent?.(), ...spanAttributes() };
