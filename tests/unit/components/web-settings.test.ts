@@ -18,6 +18,9 @@ afterEach(() => {
       html.removeAttribute(name);
   html.removeAttribute("style");
   html.classList.remove("dark");
+  // Painting dark adds the theme-color meta; a later file expects none.
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
+    meta.remove();
   resetModules();
 });
 
