@@ -84,6 +84,8 @@ export interface InsertSheetProps {
   open: boolean;
   /** The bar makes the page inert while it is open, as for the Aa sheet. */
   onOpenChange: (open: boolean) => void;
+  /** The close has completed and the sheet has handed focus on. */
+  onClosed?: () => void;
   /** Render the bar's Insert cell (not while the selection cells show). */
   cell: boolean;
   /**
@@ -108,6 +110,7 @@ export function InsertSheet({
   editor,
   open,
   onOpenChange,
+  onClosed,
   cell,
   keyboardInset,
 }: InsertSheetProps) {
@@ -215,7 +218,9 @@ export function InsertSheet({
         onOpenChange(next);
       }}
       onOpenChangeComplete={(next) => {
-        if (!next) setStep(null);
+        if (next) return;
+        setStep(null);
+        onClosed?.();
       }}
     >
       {cell ? (

@@ -695,6 +695,46 @@ test("List is a radio menu like the row's", async ({ page }) => {
   ).toHaveAttribute("aria-checked", "true");
 });
 
+test("a menu opened from the bar while text is selected stays open (#389 review)", async ({
+  page,
+}) => {
+  await openDoc(page);
+  // A caret, then focus in the bar, then a text selection made without
+  // focusing the editor (as Undo restores one): the focus guard keeps
+  // the normal cells.
+  await page.evaluate(() => {
+    const editor = window.__tiptap_editor;
+    if (!editor) throw new Error("editor missing");
+    const end = editor.state.doc.content.size;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(end, {
+        type: "paragraph",
+        content: [{ type: "text", text: "alpha" }],
+      })
+      .run();
+  });
+  const list = bar(page).getByRole("button", { name: "List" });
+  await list.focus();
+  await page.evaluate(() => {
+    const editor = window.__tiptap_editor;
+    if (!editor) throw new Error("editor missing");
+    const to = editor.state.doc.content.size - 1;
+    editor.commands.setTextSelection({ from: to - 5, to });
+  });
+  await expect(bar(page)).toBeVisible();
+  // The menu is portalled out of the bar; focus in it is still the bar's.
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "List" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitemradio").first()).toBeFocused();
+  await expect(bar(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(list).toBeFocused();
+});
+
 test.describe("selection cells (PR E, spec §4.7)", () => {
   test("a text selection swaps the bar to 44×44 selection cells; Back brings all tools back", async ({
     page,
