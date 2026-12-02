@@ -22,8 +22,12 @@ const MENU = "[data-slash-menu]";
  * of 2026-11-22 for the quick-insert phase (P2), which added, in gz: the
  * `+`'s undo handling 336 B, the footer 269 B, the "Type to search" hint
  * 258 B, Suggested 154 B and the RTL anchor 66 B (measured 7,041 B).
+ * Raised to 10 KB on 2026-12-02 (byte budgets never block features, owner
+ * decision of 2026-11-22): 6,999 B at `f3f33b1` grew to 9,786 B with the
+ * ICU formatter its plural announcement needs (`lib/i18n/format.ts`,
+ * 1,862 B), the keyboard-inset store it follows (911 B) and its i18n keys.
  */
-const SLASH_BUDGET_BYTES = 7 * 1024;
+const SLASH_BUDGET_BYTES = 10 * 1024;
 const SCREENS = process.env.SLASH_SCREENS_DIR;
 
 type EditorWindow = Window & {
@@ -1630,7 +1634,7 @@ test.describe("RTL rows", () => {
 test.describe("slash budget", () => {
   test.skip(process.env.SLASH_BUDGET !== "1", "production build only");
 
-  test("the slash chunk is at most 7 KB gz", async ({ page }) => {
+  test("the slash chunk is at most 10 KB gz", async ({ page }) => {
     const bodies = new Map<string, Buffer>();
     const pending: Promise<void>[] = [];
     page.on("response", (response) => {
