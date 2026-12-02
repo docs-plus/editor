@@ -9,6 +9,46 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: Home and End act on the current line on a Mac too (#401)
+
+#### Fixed
+
+- **Shift+Home on the last line selected back into an empty title
+  (#401):** macOS browsers apply the system's text bindings, where
+  Shift+Home and Shift+End select to the start or end of the whole
+  document and Home and End only scroll. With an empty title the
+  document starts inside the title, so the selection reached into it.
+  Neither the title-first schema nor the placeholder nor
+  `AdoptPendingSelection` caused it; Windows and Linux already moved by
+  line. The eager `LineBoundaryKeys` extension
+  (`extensions/line-boundary-keys/`) now runs Home, End, Shift+Home and
+  Shift+End through the browser's own visual-line move
+  (`Selection.modify(…, "lineboundary")`, soft wraps and right-to-left
+  included) on macOS and hands the result to ProseMirror inside the
+  keydown; Windows and Linux keep the browser's own keys, which already
+  act on the line. Shift+Home then Shift+End keeps the selection's anchor
+  (macOS extends from the selection's edge), and the moved caret scrolls
+  into view as the native key does. A node or table-cell selection, an
+  IME composition and a browser without `Selection.modify` keep the
+  browser's key. ⌘↑ and ⌘↓ still go to the document's start and end. A
+  head put at a soft wrap some other way (Shift+→, Shift+click) is not
+  known to be on the earlier line, so Shift+Home from it stays on the
+  next one. Editor chunk: +431 B gz.
+
+#### Tests
+
+- `line-boundary-keys.spec.ts` (Chromium and WebKit): the #401 document,
+  Home and End, soft wraps, Shift-key sequences at a soft wrap, the
+  anchor kept over Shift+Home then Shift+End, a scrolled-away caret
+  brought back into view, a collaborator typing above the selection and
+  earlier in the same line between Shift+End and Shift+Home, Shift+Home
+  after End then ⌘← and Shift+↓ (macOS only), and the title; unit twin
+  `tests/unit/extensions/line-boundary-keys.test.ts` (adds the anchor,
+  scroll, collaborator, moved-selection and local-edit cases).
+- slash-menu's closed-menu Home and End test now expects the editor to
+  take both keys on macOS (it pinned them as unprevented, which still
+  holds elsewhere).
+
 ### Tables: a huge colspan or rowspan no longer freezes the tab (#397)
 
 #### Fixed
@@ -58,8 +98,9 @@ since the previous tag.
   and a cell outside its table's rows (a DOM the HTML parser didn't fix
   up) spans nothing.
 - **Editor chunk:** +1,984 B gz (403,597 → 405,581 B, clean builds).
-  Measured together with #404's 27 B in the batch that merged both, the
-  group grows 2,014 B (→ 405,611 B), and the ledger rises to 13,762 B.
+  Measured together with #404's 27 B and #401's 431 B in the batch that
+  merged them, the group grows 2,451 B (→ 406,048 B), and the ledger
+  rises to 14,199 B.
 
 ### Forged map entries no longer split the live document from its stored state (#399)
 

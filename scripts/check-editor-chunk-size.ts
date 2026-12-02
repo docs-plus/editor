@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 13,762 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 14,199 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -51,10 +51,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * to 490 B; see the `integrate/wave4-e` reconciliation line), and the
  * menu key replay's 87 B (wave 4 flaky cleanup), and the click and key
  * selection fix's 244 B (#382, #387), and `integrate/batch-c`'s measured
- * 2,014 B (the table span bound's 1,984 B (#397) and the shared ICU
- * formatter's 27 B (#404) below sum to 2,011 B; see the
- * `integrate/batch-c` reconciliation line), for 13,762 B; if spike M18
- * confirms it, this becomes 13,842 B
+ * 2,451 B (the table span bound's 1,984 B (#397), the shared ICU
+ * formatter's 27 B (#404) and the line keys' 431 B (#401) below sum to
+ * 2,442 B; see the `integrate/batch-c` reconciliation line), for
+ * 14,199 B; if spike M18 confirms it, this becomes 14,279 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -408,12 +408,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   string in it lands only in lazy chunks). Clean
  *   builds, no flags, on `main` at 37e9b8d: +25,709 → +27,693 B
  *   (403,597 → 405,581 B gz). 11,748 + 1,984 = 13,732.
- * - `integrate/batch-c` (#407, #409, #410, #411, #412): the #404 and
- *   #397 lines above sum to 2,011 B; together they measure 2,014 B. Clean
- *   builds, no flags, on `main` at 37e9b8d: +25,709 → +27,723 B
- *   (403,597 → 405,611 B gz). 11,748 + 2,014 = 13,762.
+ * - Home and End on the visual line (#401, `fix/shift-home-title-401`):
+ *   +431 B. `LineBoundaryKeys` (eager: a keymap) runs Home, End and their
+ *   Shift forms through `Selection.modify(…, "lineboundary")`, since macOS
+ *   selects to the document's start or end; keeps the anchor on Shift and
+ *   scrolls the caret into view. Clean builds, no flags, on `main` at
+ *   37e9b8d: +25,709 → +26,140 B. 11,748 + 431 = 12,179.
+ * - `integrate/batch-c` (#407, #408, #409, #410, #411, #412): the #404,
+ *   #397 and #401 lines above sum to 2,442 B; together they measure
+ *   2,451 B. Clean builds, no flags, on `main` at 37e9b8d: +25,709 →
+ *   +28,160 B (403,597 → 406,048 B gz). 11,748 + 2,451 = 14,199.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 13_762;
+export const EDITOR_CHUNK_LEDGER_BYTES = 14_199;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

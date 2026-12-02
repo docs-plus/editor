@@ -19,7 +19,7 @@ interface ViewInternals {
  * about to replace with the editor's own, and reading it would jump the
  * caret to the start. Never mid-composition: the IME owns the DOM then.
  */
-function adoptPendingSelection(view: EditorView): void {
+export function adoptPendingSelection(view: EditorView): void {
   const internals = view as unknown as ViewInternals;
   if (!internals.focused || view.composing || !view.hasFocus()) return;
   internals.domObserver?.flush?.();
