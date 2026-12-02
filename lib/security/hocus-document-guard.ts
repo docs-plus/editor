@@ -51,6 +51,7 @@ import {
 import {
   checkMapEntries,
   collectPendingEntries,
+  dropPendingClients,
 } from "@/lib/security/map-entry-shape";
 import { watchMapEntrySplits } from "@/lib/security/map-entry-split";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
@@ -159,7 +160,7 @@ const ROOT_REJECTED_EVENT = "ws_root_rejected";
 /** A split map entry repaired after apply (see `map-entry-split.ts`). */
 const MAP_ENTRY_SPLIT_EVENT = "map_entry_split_repaired";
 
-/** A forged map entry released from pending, collected (#399). */
+/** A forged map entry released from pending, collected or dropped (#399). */
 const MAP_ENTRY_COLLECT_EVENT = "map_entry_collected";
 
 /** Sweeps of one document since its last logged line, not logged one by one. */
@@ -287,6 +288,8 @@ export type UpdateInspection = {
    * `document`.
    */
   collect: ReadonlyMap<number, number>;
+  /** Clients whose pending structs to drop instead, likewise. */
+  drop: ReadonlySet<number>;
 };
 
 export type InspectOptions = {
@@ -347,6 +350,7 @@ export function inspectUpdate(
   let rootsFailed = false;
   let overlap = false;
   let collect: ReadonlyMap<number, number> = new Map();
+  let drop: ReadonlySet<number> = new Set();
   /** The root half, apart from names and comments: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
     if (!allowedRoots || rootsFailed) return;
@@ -371,7 +375,7 @@ export function inspectUpdate(
     // Never honest either: a map entry Yjs doesn't write (#399).
     const entries = checkMapEntries(update, decoded, document, lookup);
     if (entries.forged) note(names, FORGED_MAP_ENTRY_NAME);
-    collect = entries.collect;
+    ({ collect, drop } = entries);
     const rootOfType = createTypeRootLookup();
     const placeOf = createRootResolver(
       decoded.structs,
@@ -440,6 +444,7 @@ export function inspectUpdate(
     roots: rootsFailed ? null : roots,
     overlap,
     collect,
+    drop,
     comments: changes,
     ds,
   };
@@ -771,10 +776,12 @@ export class DocumentGuard implements Extension {
         rated: !catchUp,
       });
     // Last: the update is accepted, and what it releases must not land.
-    if (found.collect.size > 0) {
+    if (found.collect.size > 0 || found.drop.size > 0) {
+      const dropped = dropPendingClients(document, found.drop);
       const collected = collectPendingEntries(document, found.collect);
       this.collectLogs.record(documentName, {
         collected,
+        dropped,
         ip: getPinnedClientIp(requestHeaders),
       });
     }

@@ -7,16 +7,22 @@
  * client.
  *
  * The guard refuses an update writing such an entry, and collects one that
- * an update releases from pending (`map-entry-shape.ts`). Honest traffic
- * (sets, undo and redo, re-sends, text typed before a sync step 2) passes
- * untouched.
+ * an update releases from pending (`map-entry-shape.ts`), or drops it when
+ * it was planted on the sender's own next clocks. Honest traffic (sets,
+ * undo and redo, re-sends, text typed before a sync step 2, a reconnect
+ * that re-sends a planted struct) passes untouched, and the check stays
+ * linear (#399 review).
+ *
+ * Timed, so it runs serially (`SERIAL_FILES` in `scripts/unit-tests.ts`).
  */
 import { describe, expect, it, spyOn } from "bun:test";
 
 import * as Y from "yjs";
 
-import { isForgedMapEntry } from "@/lib/security/map-entry-shape";
+import { inspectUpdate } from "@/lib/security/hocus-document-guard";
+import { deletedRuns, isForgedMapEntry } from "@/lib/security/map-entry-shape";
 import { watchMapEntrySplits } from "@/lib/security/map-entry-split";
+import { encodeStateWithoutPending } from "@/lib/security/sync-step2-pending";
 import {
   createMapKeyResolver,
   createUpdateLookup,
@@ -28,10 +34,12 @@ import {
   emptyFuzzStats,
   fuzzBase,
   guardedServer,
+  paragraphText,
   quiet,
   runOverlapEpisode,
 } from "@/tests/helpers/pending-overlap-fuzz";
-import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { encodeUpdate, type Struct } from "@/tests/helpers/raw-yjs-update";
+import { budget, fastestOf } from "@/tests/helpers/time-budget";
 
 /** The heading's `level` value in `fuzzBase` (client 11). */
 const LEVEL = { client: 11, clock: 7 };
@@ -368,12 +376,16 @@ describe("a forged entry released from pending", () => {
       // An honest client can't tell it from text typed before a sync step 2.
       expect(await send(planted)).toBe("ok");
       expect(server.store.pendingStructs).not.toBeNull();
-      // A client that syncs now holds the entry pending too.
-      const viewer = clientOf(45, Y.encodeStateAsUpdate(server));
-      expect(viewer.store.pendingStructs).not.toBeNull();
-      server.on("update", (update: Uint8Array) =>
-        Y.applyUpdate(viewer, update),
-      );
+      // A client that syncs now isn't sent the entry; one that synced
+      // before sync step 2 left pending structs out holds it pending.
+      const viewer = clientOf(45, encodeStateWithoutPending(server));
+      expect(viewer.store.pendingStructs).toBeNull();
+      const legacy = clientOf(46, Y.encodeStateAsUpdate(server));
+      expect(legacy.store.pendingStructs).not.toBeNull();
+      server.on("update", (update: Uint8Array) => {
+        Y.applyUpdate(viewer, update);
+        Y.applyUpdate(legacy, update);
+      });
       for (const update of sets) {
         expect(await send(update)).toBe("ok");
         expect(compareFreshClient(server)).toBe("same");
@@ -383,15 +395,17 @@ describe("a forged entry released from pending", () => {
           String(line).includes("map_entry_collected"),
         ),
       ).toBe(true);
-      // The entry became a GC on the server and on the viewer.
-      for (const doc of [server, viewer]) {
+      // The entry became a GC on the server and on both clients.
+      for (const doc of [server, viewer, legacy]) {
         const structs = doc.store.clients.get(ATTACKER) ?? [];
         expect(structs.at(-1)).toBeInstanceOf(Y.GC);
         expect(doc.store.pendingStructs).toBeNull();
       }
       expect(level(server)).toBe(level(fresh(server)));
-      expect(fragment(viewer)).toBe(fragment(server));
-      expect(Y.encodeStateVector(viewer)).toEqual(Y.encodeStateVector(server));
+      for (const doc of [viewer, legacy]) {
+        expect(fragment(doc)).toBe(fragment(server));
+        expect(Y.encodeStateVector(doc)).toEqual(Y.encodeStateVector(server));
+      }
     } finally {
       warn.mockRestore();
     }
@@ -430,37 +444,80 @@ describe("a forged entry released from pending", () => {
   });
 });
 
-describe("a forged entry waiting on its own client's clocks", () => {
-  it("refuses the update that releases it rather than drop that update", async () => {
-    // Collecting starts at the client's state, so it would drop the value
-    // the releasing update writes there: that update is refused instead.
+describe("a forged entry planted on the sender's own next clocks", () => {
+  /**
+   * Someone who reads client 703's id from awareness plants an entry at
+   * its next clock, anchored on the clock before: it waits for 703.
+   */
+  const planted = encodeUpdate([
+    {
+      client: 703,
+      clock: 1,
+      structs: [
+        {
+          kind: "item",
+          rightOrigin: { client: 703, clock: 0 },
+          content: { k: "string", s: "z" },
+        },
+      ],
+    },
+  ]);
+  /** 703 sets the heading's level: its own next clock releases the entry. */
+  const own = (clock: number, value: number, origin = LEVEL): Struct => ({
+    kind: "item",
+    origin: clock === 0 ? origin : { client: 703, clock: clock - 1 },
+    content: { k: "any", vals: [value] },
+  });
+
+  it("drops it, so the sender's own clocks land", async () => {
+    // Collecting starts at the client's state and would drop the value
+    // the releasing update writes there: the planted structs are dropped
+    // instead, and the sender's next clocks stay free.
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { server, send } = await guardedServer();
+      expect(await send(planted)).toBe("ok");
+      expect(
+        await send(
+          encodeUpdate([{ client: 703, clock: 0, structs: [own(0, 2)] }]),
+        ),
+      ).toBe("ok");
+      expect(level(server)).toBe(2);
+      expect(server.store.pendingStructs).toBeNull();
+      expect(compareFreshClient(server)).toBe("same");
+      // Its next value, at the clock the planted entry took, lands too.
+      expect(
+        await send(
+          encodeUpdate([{ client: 703, clock: 1, structs: [own(1, 3)] }]),
+        ),
+      ).toBe("ok");
+      expect(level(server)).toBe(3);
+      expect(level(fresh(server))).toBe(3);
+      expect(
+        warn.mock.calls.some(([line]) =>
+          String(line).includes("map_entry_collected"),
+        ),
+      ).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("refuses a release that also carries a copy of it", async () => {
+    // Only a client that synced the server's pending structs could re-send
+    // one at its own next clocks; sync step 2 no longer sends them. A GC
+    // would drop its own clock and dropping would let the copy land.
     const restore = quiet();
     try {
       const { server, send } = await guardedServer();
-      const waiting = encodeUpdate([
-        {
-          client: 703,
-          clock: 1,
-          structs: [
-            {
-              kind: "item",
-              rightOrigin: { client: 703, clock: 0 },
-              content: { k: "string", s: "z" },
-            },
-          ],
-        },
-      ]);
-      const release = encodeUpdate([
-        {
-          client: 703,
-          clock: 0,
-          structs: [
-            { kind: "item", origin: LEVEL, content: { k: "any", vals: [2] } },
-          ],
-        },
-      ]);
-      expect(await send(waiting)).toBe("ok");
-      expect(await send(release)).toBe("schema_rejected");
+      expect(await send(planted)).toBe("ok");
+      const legacy = clientOf(703, Y.encodeStateAsUpdate(server));
+      (legacy.getXmlFragment("default").get(0) as Y.XmlElement).setAttribute(
+        "level",
+        2 as never,
+      );
+      const step2 = Y.encodeStateAsUpdate(legacy, Y.encodeStateVector(server));
+      expect(await send(step2)).toBe("schema_rejected");
       expect(level(server)).toBe(1);
       expect(compareFreshClient(server)).toBe("same");
     } finally {
@@ -477,7 +534,7 @@ describe("isForgedMapEntry", () => {
     const keys = createMapKeyResolver(doc, createUpdateLookup(structs, doc));
     const items = structs.filter((s): s is Y.Item => s instanceof Y.Item);
     return (index = 0, state = 0) =>
-      isForgedMapEntry(items[index], keys, state, ds);
+      isForgedMapEntry(items[index], keys, state, deletedRuns(ds));
   }
   const run = (vals: unknown[], deleted: [number, number][] = []) =>
     encodeUpdate(
@@ -673,6 +730,250 @@ describe("honest traffic", () => {
       expect(server.store.pendingStructs).toBeNull();
       expect(fragment(server)).toBe(fragment(bob));
       expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+});
+
+/** Client 55, whose next clock (0) an attacker anchors on. */
+const VICTIM = 55;
+
+/**
+ * Structs an attacker plants on the victim's next clock, read from
+ * awareness: an entry of two values on it, or an item with it as right
+ * origin.
+ */
+const plantedOnVictim = {
+  "two values": encodeUpdate([
+    {
+      client: 900,
+      clock: 0,
+      structs: [
+        {
+          kind: "item",
+          origin: { client: VICTIM, clock: 0 },
+          content: { k: "any", vals: ["forged1", "forged2"] },
+        },
+      ],
+    },
+  ]),
+  "a right origin": encodeUpdate([
+    {
+      client: 900,
+      clock: 0,
+      structs: [
+        {
+          kind: "item",
+          origin: { client: 11, clock: 9 },
+          rightOrigin: { client: VICTIM, clock: 0 },
+          content: { k: "string", s: "x" },
+        },
+      ],
+    },
+  ]),
+};
+
+const heading = (doc: Y.Doc) =>
+  doc.getXmlFragment("default").get(0) as Y.XmlElement;
+
+describe("honest traffic: a reconnect over a struct planted on its next clock", () => {
+  for (const [shape, planted] of Object.entries(plantedOnVictim))
+    for (const synced of ["now", "before sync step 2 left pending out"])
+      it(`passes, planted with ${shape}, synced ${synced}`, async () => {
+        // The victim syncs, sets the level offline, and reconnects. A copy
+        // synced before holds the planted struct pending, and its sync
+        // step 2 re-sends it: a release, not a write.
+        const restore = quiet();
+        try {
+          const { server, send } = await guardedServer();
+          expect(await send(planted)).toBe("ok");
+          const victim = clientOf(
+            VICTIM,
+            synced === "now"
+              ? encodeStateWithoutPending(server)
+              : Y.encodeStateAsUpdate(server),
+          );
+          expect(victim.store.pendingStructs === null).toBe(synced === "now");
+          heading(victim).setAttribute("level", 2 as never);
+          const step2 = Y.encodeStateAsUpdate(
+            victim,
+            Y.encodeStateVector(server),
+          );
+          expect(await send(step2)).toBe("ok");
+          expect(level(server)).toBe(2);
+          expect(server.store.pendingStructs).toBeNull();
+          expect(compareFreshClient(server)).toBe("same");
+          // Every reload re-sends the same device copy: still accepted.
+          expect(await send(step2)).toBe("ok");
+          expect(level(fresh(server))).toBe(2);
+        } finally {
+          restore();
+        }
+      });
+});
+
+describe("the client whose update releases a planted struct", () => {
+  /**
+   * The reviewer's race: the victim sets the level online, and another
+   * client's typing reaches the victim before the collected struct does.
+   */
+  async function race(sync: (server: Y.Doc) => Uint8Array) {
+    const { server, send } = await guardedServer();
+    expect(await send(plantedOnVictim["two values"])).toBe("ok");
+    const victim = clientOf(VICTIM, sync(server));
+    const writer = clientOf(77, sync(server));
+    const broadcasts: Uint8Array[] = [];
+    server.on("update", (update: Uint8Array) => broadcasts.push(update));
+    const set = captured(victim, () =>
+      heading(victim).setAttribute("level", 2 as never),
+    );
+    const typed = captured(writer, () => paragraphText(writer).insert(0, "w"));
+    expect(await send(typed)).toBe("ok");
+    expect(await send(set)).toBe("ok");
+    for (const update of broadcasts) Y.applyUpdate(victim, update);
+    // The victim's next value is anchored on whatever it shows now.
+    const again = captured(victim, () =>
+      heading(victim).setAttribute("level", 3 as never),
+    );
+    expect(await send(again)).toBe("ok");
+    for (const update of broadcasts.splice(0)) Y.applyUpdate(victim, update);
+    return { server, victim };
+  }
+
+  it("converges: sync step 2 never hands it the planted struct", async () => {
+    const restore = quiet();
+    try {
+      const { server, victim } = await race(encodeStateWithoutPending);
+      expect(level(server)).toBe(3);
+      expect(level(victim)).toBe(3);
+      expect(level(fresh(server))).toBe(3);
+      expect(fragment(victim)).toBe(fragment(server));
+    } finally {
+      restore();
+    }
+  });
+
+  it("still diverges with a copy synced before that (a known gap)", async () => {
+    // A device copy synced while sync step 2 still carried pending structs
+    // integrates the planted entry as soon as it has its own next clock,
+    // before the server's GC arrives. The server and fresh loads agree;
+    // that one copy shows the forged value until it reloads from the
+    // server, and its next set, anchored on it, never reaches the server.
+    const restore = quiet();
+    try {
+      const { server, victim } = await race(Y.encodeStateAsUpdate);
+      expect(level(server)).toBe(2);
+      expect(level(fresh(server))).toBe(2);
+      expect(level(victim)).toBe(3);
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("the guard's cost", () => {
+  /**
+   * N entries of two values, each wholly deleted by a range of its own
+   * listed in reverse: copying and sorting the client's ranges per entry
+   * made it N × R (a 533 KB frame took 6.3 s against 20 ms in Yjs).
+   * Anchored on a client nobody sent yet, the run waits, and a one-value
+   * update releases it.
+   */
+  function deletedEntries(
+    n: number,
+    anchor: { client: number; clock: number },
+  ) {
+    const structs: Struct[] = [];
+    for (let i = 0; i < n; i++) {
+      structs.push({
+        kind: "item",
+        origin: i === 0 ? anchor : { client: 777, clock: 3 * (i - 1) + 1 },
+        content: { k: "any", vals: [0, 0] },
+      });
+      structs.push({ kind: "gc", len: 1 });
+    }
+    const ranges: [number, number][] = [];
+    for (let i = n - 1; i >= 0; i--) ranges.push([3 * i, 2]);
+    return encodeUpdate(
+      [{ client: 777, clock: 0, structs }],
+      [{ client: 777, ranges }],
+    );
+  }
+  const n = 20_000;
+
+  it("stays linear for an update writing thousands of deleted runs", async () => {
+    const restore = quiet();
+    try {
+      const { server, send } = await guardedServer();
+      const update = deletedEntries(n, KEY_K);
+      const elapsed = fastestOf(() => {
+        const started = performance.now();
+        expect(inspectUpdate(update, { document: server })?.names).toEqual([]);
+        return performance.now() - started;
+      }, budget(300));
+      expect(elapsed).toBeLessThan(budget(300));
+      expect(await send(update)).toBe("ok");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+
+  it("stays linear for an update releasing them from pending", async () => {
+    const restore = quiet();
+    try {
+      const { server, send } = await guardedServer();
+      expect(await send(deletedEntries(n, { client: 601, clock: 0 }))).toBe(
+        "ok",
+      );
+      expect(server.store.pendingStructs).not.toBeNull();
+      const release = encodeUpdate([
+        {
+          client: 601,
+          clock: 0,
+          structs: [
+            { kind: "item", origin: KEY_K, content: { k: "any", vals: [1] } },
+          ],
+        },
+      ]);
+      const elapsed = fastestOf(() => {
+        const started = performance.now();
+        expect(inspectUpdate(release, { document: server })?.names).toEqual([]);
+        return performance.now() - started;
+      }, budget(300));
+      expect(elapsed).toBeLessThan(budget(300));
+      expect(await send(release)).toBe("ok");
+      expect(server.store.pendingStructs).toBeNull();
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+
+  it("stays linear for structs overlapping as many pending ones", async () => {
+    // The overlap check (`update-overlap.ts`) compared each struct with
+    // every pending struct of its client: 20,000 re-sent pending structs
+    // took 0.7 s against 5 ms in Yjs.
+    const restore = quiet();
+    try {
+      const { server, send } = await guardedServer();
+      const structs: Struct[] = Array.from({ length: n }, (_, i) => ({
+        kind: "item",
+        origin: { client: 600, clock: i },
+        content: { k: "string", s: "z" },
+      }));
+      const waiting = encodeUpdate([{ client: 777, clock: 0, structs }]);
+      expect(await send(waiting)).toBe("ok");
+      const elapsed = fastestOf(() => {
+        const started = performance.now();
+        expect(inspectUpdate(waiting, { document: server })?.overlap).toBe(
+          false,
+        );
+        return performance.now() - started;
+      }, budget(300));
+      expect(elapsed).toBeLessThan(budget(300));
     } finally {
       restore();
     }

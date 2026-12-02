@@ -31,11 +31,11 @@ import * as Y from "yjs";
  * review), and each client's delete set is re-sorted once.
  *
  * Since #399 the guard refuses an update writing an entry of more than one
- * live value and collects one released from pending (`map-entry-shape.ts`),
- * so no new splittable entry gets in. The repair stays for documents stored
- * before that: the guard checks only incoming updates, and a delete-only
- * update or a value set after a stored entry's first value still splits
- * one.
+ * live value and collects or drops one released from pending
+ * (`map-entry-shape.ts`), so no new splittable entry gets in. The repair
+ * stays for documents stored before that: the guard checks only incoming
+ * updates, and a delete-only update or a value set after a stored entry's
+ * first value still splits one.
  */
 
 /**

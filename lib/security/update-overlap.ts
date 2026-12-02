@@ -111,10 +111,16 @@ function sameContent(a: Y.Item, b: Y.Item, from: number, to: number) {
   );
 }
 
-/** The pending structs per client, decoded once per pending update. */
+/** Decoded pending structs, per pending update. */
 const pendingCache = new WeakMap<Uint8Array, Map<number, Raw[]>>();
 
-function pendingByClient(document: Y.Doc): Map<number, Raw[]> | null {
+/**
+ * The server's pending structs per client, in clock order (no Skips), or
+ * null without any. Decoded once per pending update.
+ */
+export function pendingByClient(
+  document: Y.Doc,
+): ReadonlyMap<number, readonly Raw[]> | null {
   const pending = document.store.pendingStructs;
   if (!pending) return null;
   let byClient = pendingCache.get(pending.update);
@@ -185,14 +191,35 @@ function agreesWithIntegrated(
   return true;
 }
 
-/** Whether `incoming` agrees with the structs Yjs holds pending. */
+/** Index of the first of `pending` (in clock order) that ends after `clock`. */
+function firstEndingAfter(pending: readonly Raw[], clock: number): number {
+  let low = 0;
+  let high = pending.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const held = pending[middle];
+    if (held.id.clock + held.length <= clock) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * Whether `incoming` agrees with the structs Yjs holds pending for its
+ * client (in clock order): only those it overlaps are visited, so a
+ * frame of many structs over many pending ones stays linear.
+ */
 function agreesWithPending(incoming: Raw, pending: readonly Raw[]): boolean {
   const { clock } = incoming.id;
   const end = clock + incoming.length;
-  for (const held of pending) {
+  for (
+    let index = firstEndingAfter(pending, clock);
+    index < pending.length && pending[index].id.clock < end;
+    index++
+  ) {
+    const held = pending[index];
     const from = Math.max(clock, held.id.clock);
     const to = Math.min(end, held.id.clock + held.length);
-    if (from >= to) continue;
     // Collected against pending: refused, even from an honest client (a
     // restart that lost updates, then one client re-sends a run another
     // collected), since letting it through breaks what fresh clients see.
