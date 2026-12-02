@@ -20,30 +20,32 @@ import {
   spanBudget,
 } from "@/lib/table-span";
 
-/** Each parsed cell's bounded spans, filled a table at a time. */
-const bounded = new WeakMap<Element, CellSpans>();
-
 /**
- * The tables already bounded, so a cell outside its table's rows, which
- * finds no spans in `bounded`, doesn't read the whole table again: that
- * was quadratic (4,000 such cells took 8 s).
+ * One parse's state: a budget per root node (a paste's or an import's
+ * detached container) and each parsed cell's bounded spans, filled a
+ * table at a time. Dropped when the task's synchronous parse is over, so
+ * a later parse (of a live document, whose cells may have been redrawn or
+ * whose table may have changed since) bounds every table afresh.
  */
-const boundedTables = new WeakSet<Element>();
+type Parse = {
+  budgets: Map<Node, SpanBudget>;
+  bounded: WeakMap<Element, CellSpans>;
+};
 
-/**
- * One budget per parse: per root node (a paste's or an import's detached
- * container), dropped when the task's synchronous parse is over, so a
- * later parse of a live document starts afresh.
- */
-let budgets: Map<Node, SpanBudget> | null = null;
+let parse: Parse | null = null;
 
-function budgetFor(table: Element): SpanBudget {
-  if (!budgets) {
-    budgets = new Map();
+function currentParse(): Parse {
+  if (!parse) {
+    parse = { budgets: new Map(), bounded: new WeakMap() };
     queueMicrotask(() => {
-      budgets = null;
+      parse = null;
     });
   }
+  return parse;
+}
+
+function budgetFor(table: Element): SpanBudget {
+  const { budgets } = currentParse();
   const root = table.getRootNode();
   let budget = budgets.get(root);
   if (!budget) {
@@ -68,9 +70,20 @@ function rowsOf(table: Element): Element[][] {
   return rows;
 }
 
-/** Bounds every cell in `table`'s own rows, once (`bounded`). */
-function boundTable(table: Element) {
-  boundedTables.add(table);
+/** Whether `cell` is in one of `table`'s own rows, as `rowsOf` reads them. */
+function inRowsOf(table: Element, cell: Element): boolean {
+  const row = cell.parentElement;
+  if (row?.localName !== "tr") return false;
+  const group = row.parentElement;
+  return (
+    group === table ||
+    (group?.parentElement === table &&
+      /^t(?:head|body|foot)$/.test(group.localName))
+  );
+}
+
+/** Bounds every cell in `table`'s own rows (`Parse.bounded`). */
+function boundTable(table: Element, bounded: WeakMap<Element, CellSpans>) {
   const rows = rowsOf(table);
   const raw = rows.map((row) =>
     row.map((td) => ({
@@ -93,9 +106,13 @@ function spansOf(cell: HTMLElement): CellSpans {
       colspan: normalizeSpan(cell.getAttribute("colspan"), MAX_TABLE_COLUMNS),
       rowspan: normalizeSpan(cell.getAttribute("rowspan"), MAX_TABLE_ROWSPAN),
     };
-  if (!boundedTables.has(table)) boundTable(table);
+  const { bounded } = currentParse();
+  // The first cell of a table this parse reads bounds the whole table; a
+  // cell drawn since (not yet in `bounded`) bounds it again.
+  if (!bounded.has(cell) && inRowsOf(table, cell)) boundTable(table, bounded);
   // A cell outside its table's rows (a DOM the HTML parser didn't fix up)
-  // is outside the table's bound, so it spans nothing.
+  // is outside the table's bound, so it spans nothing, and never reads the
+  // whole table: that was quadratic (4,000 such cells took 8 s).
   return bounded.get(cell) ?? NO_SPANS;
 }
 

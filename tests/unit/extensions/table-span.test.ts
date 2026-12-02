@@ -397,6 +397,52 @@ describe("parse (paste and import)", () => {
     expect(performance.now() - start).toBeLessThan(limit);
     expect(spans(parsed as never).filter(([c]) => c === WIDE)).toEqual([]);
   });
+
+  /** The colspans of every cell `container` parses to. */
+  const parsedColspans = (container: Element) =>
+    spans(
+      PMDOMParser.fromSchema(getHeadlessSchema()).parse(container) as never,
+    ).map(([colspan]) => colspan);
+
+  it("a cell drawn again since the last parse keeps its spans", async () => {
+    // A live document: ProseMirror redraws a cell whose attributes change,
+    // inside the same <table>. The fourth review's probe read it as 1.
+    const container = document.createElement("div");
+    container.innerHTML =
+      '<h1>Spans</h1><table><tr><td colspan="2">m</td><td>c</td></tr><tr><td>a</td><td>b</td><td>d</td></tr></table>';
+    expect(parsedColspans(container)).toEqual([2, 1, 1, 1, 1]);
+    const redraw = () => {
+      const old = container.querySelector("td") as Element;
+      const td = document.createElement("td");
+      td.setAttribute("colspan", "2");
+      td.textContent = "m";
+      old.replaceWith(td);
+    };
+    // In the same task, and in a later one.
+    redraw();
+    expect(parsedColspans(container)).toEqual([2, 1, 1, 1, 1]);
+    await Promise.resolve();
+    redraw();
+    expect(parsedColspans(container)).toEqual([2, 1, 1, 1, 1]);
+  });
+
+  it("a later parse bounds a table that changed shape afresh", async () => {
+    const container = document.createElement("div");
+    container.innerHTML = `<h1>Spans</h1><table>${'<tr><td rowspan="3">r</td><td>x</td></tr>'}${"<tr><td>y</td></tr>".repeat(2)}</table>`;
+    const parseSpans = () =>
+      spans(
+        PMDOMParser.fromSchema(getHeadlessSchema()).parse(container) as never,
+      );
+    expect(parseSpans()[0]).toEqual([1, 3]);
+    await Promise.resolve();
+    // Two rows go; the same <td> is now in a one-row table.
+    for (const tr of [...container.querySelectorAll("tr")].slice(1))
+      tr.remove();
+    expect(parseSpans()).toEqual([
+      [1, 1],
+      [1, 1],
+    ]);
+  });
 });
 
 describe("exports and previews read stored spans bounded", () => {
