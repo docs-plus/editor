@@ -108,6 +108,17 @@ describe("openWordCount", () => {
       characters: "21",
       charactersWithoutSpaces: "18",
     });
+    // Close it: a sheet left open keeps updating after this file, and a
+    // later file that clears <body> made that React commit throw inside
+    // another file's test (link-picker.test.ts, serial runs).
+    await act(async () => {
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    await waitFor(() =>
+      document.querySelector('[role="dialog"]') ? null : true,
+    );
   });
 });
 
