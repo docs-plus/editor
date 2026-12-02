@@ -24,20 +24,24 @@ since the previous tag.
   (`extensions/line-boundary-keys/`) now runs Home, End, Shift+Home and
   Shift+End through the browser's own visual-line move
   (`Selection.modify(…, "lineboundary")`, soft wraps and right-to-left
-  included) on every platform and hands the result to ProseMirror inside
-  the keydown. Shift+Home then Shift+End keeps the selection's anchor
+  included) on macOS and hands the result to ProseMirror inside the
+  keydown; Windows and Linux keep the browser's own keys, which already
+  act on the line. Shift+Home then Shift+End keeps the selection's anchor
   (macOS extends from the selection's edge), and the moved caret scrolls
   into view as the native key does. A node or table-cell selection, an
   IME composition and a browser without `Selection.modify` keep the
-  browser's key. ⌘↑ and ⌘↓ (Ctrl+Home and Ctrl+End elsewhere) still go
-  to the document's start and end. Editor chunk: +360 B gz.
+  browser's key. ⌘↑ and ⌘↓ still go to the document's start and end. A
+  head put at a soft wrap some other way (Shift+→, Shift+click) is not
+  known to be on the earlier line, so Shift+Home from it stays on the
+  next one. Editor chunk: +396 B gz.
 
 #### Tests
 
 - `line-boundary-keys.spec.ts` (Chromium and WebKit): the #401 document,
   Home and End, soft wraps, Shift-key sequences at a soft wrap, the
   anchor kept over Shift+Home then Shift+End, a scrolled-away caret
-  brought back into view, and the title; unit twin
+  brought back into view, an edit elsewhere between Shift+End and
+  Shift+Home, and the title; unit twin
   `tests/unit/extensions/line-boundary-keys.test.ts` (adds the anchor and
   scroll cases).
 - slash-menu's closed-menu Home and End test now expects the editor to
