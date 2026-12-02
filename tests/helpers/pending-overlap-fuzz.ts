@@ -4,8 +4,11 @@
  * and pending clocks, collected structs, re-sends, a late client releasing
  * pending structs) go through `DocumentGuard` and, when accepted, into the
  * server's document. After every step a fresh client loads
- * `encodeStateAsUpdate(live)`, which is what sync step 2 and the store
- * send, and must hold what the live document holds.
+ * `encodeStateAsUpdate(live)`, which is what the store keeps, and must
+ * hold what the live document holds. Clients synced as Hocus syncs them
+ * and then fed every broadcast (one from the start, one synced before
+ * each step) must hold it too and never hold a pending struct (#399
+ * review).
  *
  * Order is compared apart: an item whose origin and right origin could
  * never have been neighbours (no honest client writes one) is ordered by
@@ -21,6 +24,7 @@ import * as Y from "yjs";
 import { yDocToProseMirror } from "@/lib/headless/headless-schema";
 import { stateLoads } from "@/lib/hocus-persistence";
 import { DocumentGuard } from "@/lib/security/hocus-document-guard";
+import { encodeStateWithoutPending } from "@/lib/security/sync-step2-pending";
 import {
   type Content,
   contentLength,
@@ -80,7 +84,9 @@ export type FreshCheck =
   | "unloadable"
   | "fragment"
   | "comments"
-  | "prosemirror";
+  | "prosemirror"
+  /** The connected client holds other content, or a pending struct. */
+  | "viewer";
 
 const sortedComments = (doc: Y.Doc) =>
   JSON.stringify(
@@ -106,11 +112,27 @@ export function compareFreshClient(live: Y.Doc): FreshCheck {
   if (sortedComments(fresh) !== sortedComments(live)) return "comments";
   if (proseMirrorOutcome(fresh) !== proseMirrorOutcome(live))
     return "prosemirror";
+  return compareFragments(fresh, live);
+}
+
+function compareFragments(client: Y.Doc, live: Y.Doc): FreshCheck {
   const liveXml = live.getXmlFragment("default").toString();
-  const freshXml = fresh.getXmlFragment("default").toString();
-  if (liveXml === freshXml) return "same";
+  const clientXml = client.getXmlFragment("default").toString();
+  if (liveXml === clientXml) return "same";
   const letters = (xml: string) => [...xml].sort().join("");
-  return letters(liveXml) === letters(freshXml) ? "order-only" : "fragment";
+  return letters(liveXml) === letters(clientXml) ? "order-only" : "fragment";
+}
+
+/**
+ * Whether a connected `client` holds what `live` holds (order apart, as
+ * for a fresh load) and holds nothing pending.
+ */
+function clientMatches(client: Y.Doc, live: Y.Doc): boolean {
+  return (
+    client.store.pendingStructs === null &&
+    sortedComments(client) === sortedComments(live) &&
+    compareFragments(client, live) !== "fragment"
+  );
 }
 
 export type FuzzStats = {
@@ -140,6 +162,7 @@ export function emptyFuzzStats(): FuzzStats {
       fragment: 0,
       comments: 0,
       prosemirror: 0,
+      viewer: 0,
     },
     first: null,
   };
@@ -157,13 +180,18 @@ export type EpisodeOptions = {
    * collects structs (children of deleted types) and splits items.
    */
   deletes?: boolean;
+  /**
+   * Aim most ids at map entries (element attributes and `comments` keys),
+   * so items land in, split and reorder keys' chains (#399).
+   */
+  maps?: boolean;
 };
 
 /** One episode; returns when a check fails or the steps run out. */
 export async function runOverlapEpisode(
   seed: number,
   stats: FuzzStats,
-  { deletes = false }: EpisodeOptions = {},
+  { deletes = false, maps = false }: EpisodeOptions = {},
 ): Promise<void> {
   const random = mulberry32(seed);
   const chance = (p: number) => random() < p;
@@ -185,8 +213,36 @@ export async function runOverlapEpisode(
   } as never);
   const accepted: Uint8Array[] = [];
   let lateClock = 0;
+  const synced = () => {
+    const client = new Y.Doc();
+    Y.applyUpdate(client, encodeStateWithoutPending(server));
+    return client;
+  };
+  const viewer = synced();
+  let joiner = viewer;
+  server.on("update", (update: Uint8Array) => {
+    Y.applyUpdate(viewer, update);
+    if (joiner !== viewer) Y.applyUpdate(joiner, update);
+  });
 
+  const mapEntryId = (): ID | null => {
+    const entries: Y.Item[] = [];
+    for (const structs of server.store.clients.values())
+      for (const struct of structs)
+        if (struct instanceof Y.Item && struct.parentSub !== null)
+          entries.push(struct);
+    if (entries.length === 0) return null;
+    const entry = pick(entries);
+    return {
+      client: entry.id.client,
+      clock: entry.id.clock + between(0, entry.length - 1),
+    };
+  };
   const existingId = (): ID | null => {
+    if (maps && chance(0.7)) {
+      const id = mapEntryId();
+      if (id) return id;
+    }
     const clients = [...server.store.clients.entries()].filter(
       ([, structs]) => structs.length > 0,
     );
@@ -206,6 +262,23 @@ export async function runOverlapEpisode(
   };
   const anchor = (client: number, clock: number) => {
     const roll = random();
+    if (maps && roll < 0.6) {
+      // Pending on the late client's next clocks, which may be map entries.
+      if (roll < 0.1)
+        return {
+          rightOrigin: { client: LATE, clock: lateClock + between(0, 1) },
+        };
+      const id = mapEntryId();
+      // Both origins, as text typed between two characters has.
+      if (id && roll < 0.2)
+        return {
+          origin: chance(0.5)
+            ? { client: LATE, clock: lateClock + between(0, 1) }
+            : (mapEntryId() ?? id),
+          rightOrigin: id,
+        };
+      if (id) return roll < 0.35 ? { origin: id } : { rightOrigin: id };
+    }
     if (roll < 0.15) return { parent: "default" };
     if (roll < 0.3)
       return { parent: "comments", parentSub: pick(["t:T", "k", "x"]) };
@@ -255,7 +328,15 @@ export async function runOverlapEpisode(
       // The late client's paragraphs: a chain at the top level.
       const count = between(1, 3);
       const structs: Struct[] = [];
-      for (let i = 0; i < count; i++) {
+      const entry = maps && chance(0.5) ? mapEntryId() : null;
+      if (entry)
+        // Or one value set on a key, releasing what waits on it.
+        structs.push({
+          kind: "item",
+          origin: entry,
+          content: { k: "any", vals: ["late"] },
+        });
+      for (let i = 0; i < (entry ? 0 : count); i++) {
         const clock = lateClock + i;
         const paragraph: Content = { k: "type", ref: 3, name: "paragraph" };
         structs.push(
@@ -271,7 +352,7 @@ export async function runOverlapEpisode(
       if (
         await send(encodeUpdate([{ client: LATE, clock: lateClock, structs }]))
       )
-        lateClock += count;
+        lateClock += structs.length;
     } else if (deletes && roll < 0.3) {
       // A delete of one or two clocks anywhere: types, map entries, halves.
       const id = existingId();
@@ -318,7 +399,11 @@ export async function runOverlapEpisode(
       await send(encodeUpdate([{ client, clock, structs }]));
     }
     if (server.store.pendingStructs) stats.pendingSteps++;
-    const check = compareFreshClient(server);
+    const check =
+      clientMatches(viewer, server) && clientMatches(joiner, server)
+        ? compareFreshClient(server)
+        : "viewer";
+    joiner = synced();
     stats.checks[check]++;
     if (check !== "same" && check !== "order-only") {
       stats.first ??= `seed ${seed} step ${step}: ${check}`;

@@ -150,9 +150,11 @@ describe("hocus-server editor root sweep", () => {
       attacker.sendUpdate(u2);
       await Bun.sleep(300);
 
-      // A client joining now receives U2 too and holds it pending.
+      // A client joining now isn't sent U2: Hocus leaves pending structs
+      // out of sync step 2 (#399 review), so U2 reaches it only as the
+      // server integrates it.
       const victim = await connect(server, name);
-      expect(victim.document.store.pendingStructs).not.toBeNull();
+      expect(victim.document.store.pendingStructs).toBeNull();
       const blocks = victim.document.getXmlFragment("default").length;
       let sawStray = false;
       victim.document.getXmlFragment("default").observe(() => {

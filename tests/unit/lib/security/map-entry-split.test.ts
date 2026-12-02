@@ -13,6 +13,11 @@
  * `watchMapEntrySplits` (attached by the guard on load) deletes the live
  * half in the transaction that split it, so the broadcast carries the
  * delete and every copy converges.
+ *
+ * Since #399 the guard refuses such an entry (`map-entry-shape.ts`), so
+ * these tests start from a document stored before that, which can still
+ * hold one: a delete set, or an item anchored after its first value,
+ * splits it.
  */
 import { describe, expect, it, spyOn } from "bun:test";
 
@@ -55,7 +60,7 @@ const splitByDelete = encodeUpdate(
   [{ client: ATTACKER, ranges: [[1, 1]] }],
 );
 
-/** Splits it with an item anchored inside it instead. */
+/** Splits it with a value set after its first value instead. */
 const splitByAnchor = encodeUpdate([
   {
     client: OTHER,
@@ -63,12 +68,15 @@ const splitByAnchor = encodeUpdate([
     structs: [
       {
         kind: "item",
-        rightOrigin: { client: ATTACKER, clock: 1 },
+        origin: { client: ATTACKER, clock: 0 },
         content: { k: "any", vals: [3] },
       },
     ],
   },
 ]);
+
+/** A document stored before #399, holding the forged entry. */
+const storedForged = () => Y.mergeUpdates([fuzzBase(), forged]);
 
 /** Deletes the heading (`11:0`) and its text (`11:1`). */
 const deleteHeading = encodeUpdate([], [{ client: 11, ranges: [[0, 2]] }]);
@@ -119,11 +127,10 @@ describe("a split map entry under a deleted type", () => {
     it(`is repaired on the server when split by ${how}`, async () => {
       const warn = spyOn(console, "warn").mockImplementation(() => {});
       try {
-        const { server, send } = await guardedServer();
+        const { server, send } = await guardedServer(storedForged());
         const editor = connectedClient(server, 44);
         const viewer = connectedClient(server, 45, true);
         const updates = updatesOf(server);
-        expect(await send(forged)).toBe("ok");
         expect(await send(split)).toBe("ok");
         expect(
           warn.mock.calls.some(([line]) =>
@@ -155,14 +162,13 @@ describe("a split map entry under a deleted type", () => {
   it("keeps the transaction's delete set sorted for the encoders", async () => {
     const restore = quiet();
     try {
-      const { server, send } = await guardedServer();
+      const { server, send } = await guardedServer(storedForged());
       let ranges: [number, number][] = [];
       server.on("afterTransaction", (transaction: Y.Transaction) => {
         ranges = (transaction.deleteSet.clients.get(ATTACKER) ?? []).map(
           ({ clock, len }) => [clock, len],
         );
       });
-      expect(await send(forged)).toBe("ok");
       // The update deletes clock 1; the repair adds clock 0 after cleanup
       // sorted the set, and sorts it again.
       expect(await send(splitByDelete)).toBe("ok");
@@ -172,13 +178,26 @@ describe("a split map entry under a deleted type", () => {
     }
   });
 
-  it("is repaired when one update forges, splits and deletes", async () => {
+  it("is refused when one update forges, splits and deletes", async () => {
     const restore = quiet();
     try {
       const { server, send } = await guardedServer();
+      const before = Y.encodeStateAsUpdate(server);
+      const all = Y.mergeUpdates([forged, splitByDelete, deleteHeading]);
+      expect(await send(all)).toBe("schema_rejected");
+      expect(Y.encodeStateAsUpdate(server)).toEqual(before);
+    } finally {
+      restore();
+    }
+  });
+
+  it("is repaired when one update splits a stored entry and deletes", async () => {
+    const restore = quiet();
+    try {
+      const { server, send } = await guardedServer(storedForged());
       const editor = connectedClient(server, 44);
       const updates = updatesOf(server);
-      const all = Y.mergeUpdates([forged, splitByDelete, deleteHeading]);
+      const all = Y.mergeUpdates([splitByDelete, deleteHeading]);
       expect(await send(all)).toBe("ok");
       const before = updates.count;
       server.getMap("comments").set("after", 1);
@@ -193,28 +212,30 @@ describe("a split map entry under a deleted type", () => {
 
 describe("the repair's cost", () => {
   it("stays linear when one update stacks thousands of splits on one key", async () => {
-    // One forged entry of N values, every clock after the first deleted as
-    // its own range: N - 1 split halves on one key. A walk that revisits the
-    // halves left of each one is quadratic (2.7 s at 40,000 on a laptop,
-    // against 0.33 s for Yjs alone) and blocks Hocus for every document.
+    // A stored forged entry of N values, and one delete-only update with
+    // every clock after the first as its own range: N - 1 split halves on
+    // one key. A walk that revisits the halves left of each one is
+    // quadratic (2.7 s at 40,000 on a laptop, against 0.33 s for Yjs
+    // alone) and blocks Hocus for every document.
     const n = 40_000;
-    const stacked = encodeUpdate(
-      [
-        {
-          client: ATTACKER,
-          clock: 0,
-          structs: [
-            {
-              kind: "item",
-              origin: { client: 11, clock: 7 },
-              content: {
-                k: "any",
-                vals: Array.from({ length: n }, (_, i) => i),
-              },
+    const entry = encodeUpdate([
+      {
+        client: ATTACKER,
+        clock: 0,
+        structs: [
+          {
+            kind: "item",
+            origin: { client: 11, clock: 7 },
+            content: {
+              k: "any",
+              vals: Array.from({ length: n }, (_, i) => i),
             },
-          ],
-        },
-      ],
+          },
+        ],
+      },
+    ]);
+    const stacked = encodeUpdate(
+      [],
       [
         {
           client: ATTACKER,
@@ -224,7 +245,9 @@ describe("the repair's cost", () => {
     );
     const restore = quiet();
     try {
-      const { server, send } = await guardedServer();
+      const { server, send } = await guardedServer(
+        Y.mergeUpdates([fuzzBase(), entry]),
+      );
       const started = performance.now();
       expect(await send(stacked)).toBe("ok");
       const elapsed = performance.now() - started;

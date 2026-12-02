@@ -854,7 +854,9 @@ describe("the value sweep backstop (§7.3)", () => {
       null,
       null,
       null,
-      new Y.ContentString("not a record"),
+      // One character: a longer run is collected before it lands (#399,
+      // `map-entry-shape.ts`), so the sweep never sees it.
+      new Y.ContentString("!"),
     );
     const encoder = new Y.UpdateEncoderV1();
     encoding.writeVarUint(encoder.restEncoder, 1);
@@ -2272,8 +2274,8 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
                 structs: [
                   {
                     kind: "item",
+                    // A list run: a run under a key is refused on its own (#399).
                     parent: { client: NOBODY, clock: 3 },
-                    parentSub: "x",
                     content: { k: "any", vals: [{ v: 1 }, forged] },
                   },
                 ],

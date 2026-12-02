@@ -9,6 +9,72 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Forged map entries no longer split the live document from its stored state (#399)
+
+#### Security
+
+- **A forged attribute could read differently live and after a reload:** an
+  update could write a heading's `level` (or any element attribute or map
+  value) in a shape Yjs never writes: an item holding two values, or one
+  carrying a right origin. Yjs orders a key's items by arrival, so with
+  such an item in the chain the live document on Hocus and a fresh load of
+  its stored state disagreed on the value until the document unloaded:
+  seed 29703 of the overlap fuzz kept `level="forged"` live, while every
+  client joining later saw no `level`. The guard now refuses an update
+  writing one (`schema_rejected`, `#forged-map-entry`), including any item
+  whose right origin is a map entry. An item whose key isn't known yet (its
+  origin is pending) is held as before, because honest text typed before a
+  sync step 2 looks the same. When an update would release it into a map
+  key, Hocus takes it out before applying the update
+  (`map_entry_collected`): when the update writes for the same client id
+  (its sender most likely owns the id the forger took), it cuts that
+  client's pending structs from the entry on, so their next clocks stay
+  free; otherwise it turns the entry's own clocks into a GC. Honest pending structs below it, even
+  under the same client id, still land. The releasing update is refused
+  only when it re-sends a copy of the planted struct above clocks the
+  server hasn't integrated yet, which only a device copy synced before
+  this change can hold (below). The split repair from #398 stays, for
+  documents stored before this.
+- **Sync step 2 no longer hands clients the server's pending structs:**
+  Yjs's `encodeStateAsUpdate` includes them, so a client used to hold a
+  struct an attacker anchored on its next clock and integrate it before the
+  server decided anything, then show a value nobody else saw. Hocus now
+  answers sync step 1 with only what it has integrated (and its pending
+  deletes); clients get pending structs in the broadcast once they
+  integrate. The stored state still keeps them. A sync step 2 Hocus
+  encoded just before the guard took a pending struct out is encoded
+  again before it is sent. One gap remains: a device copy synced before
+  this change can still hold such a struct, show the forged value until it
+  reloads, and, if the struct sits above clocks of that person's that the
+  server hasn't integrated (their own next clocks, or edits of theirs the
+  server still holds pending), have its reconnect refused with
+  `#forged-map-entry` logged under the victim's IP (see the abuse
+  runbook).
+- **The guard's checks stay linear:** the map entry check copied and sorted
+  the update's delete set for every entry (a 533 KB frame took 6.3 s
+  against 20 ms in Yjs; about a minute at the 2 MiB cap), and the overlap
+  check compared every struct with every pending struct of its client
+  (0.7 s for 20,000). Both now sort once and binary-search.
+
+#### Tests
+
+- `map-entry-shape.test.ts` replays seed 29703, a right-origin entry and
+  one released from pending in plain Yjs (where live and fresh disagree)
+  and through the guard, and runs honest sets, undo and redo, re-sends,
+  text typed before a sync step 2 and a reconnect over a struct planted on
+  the sender's next clock (both shapes) through it. It also covers the
+  releasing client's race, the remaining gap for old device copies, and
+  the cost of both checks (`SERIAL_FILES`).
+- `sync-step2-pending.test.ts` checks the sync step 2 Hocuspocus sends
+  through a real `Hocuspocus` instance.
+- The overlap fuzz has a `maps` mode aimed at map keys' chains, 1,500 seeds
+  in the unit suite, and now also checks two clients fed every broadcast
+  (one synced at the start, one before each step) against the server.
+  Outside the suite, 100,000 seeds with deletes, 50,000 with maps and
+  30,000 plain ran with no failure, and after the review fixes, with the
+  client checks, 35,000 with deletes, 36,500 with maps and 33,000 plain.
+  The schema soaks also fail on `map_entry_collected`.
+
 ### Import: a table whose rows fit only without the repeated header imports (#405)
 
 #### Fixed

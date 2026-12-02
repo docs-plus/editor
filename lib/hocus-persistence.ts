@@ -5,6 +5,7 @@ import { Database } from "@hocuspocus/extension-database";
 import * as Y from "yjs";
 
 import { logAbuseEvent } from "@/lib/security/abuse-log";
+import { markPendingRewritten } from "@/lib/security/sync-step2-pending";
 import type { GuardrailDecision } from "@/lib/security/ws-guardrails";
 
 /**
@@ -137,6 +138,7 @@ export function createSqlitePersistence(
         // so fresh clients sync cleanly from the live document.
         document.store.pendingStructs = null;
         document.store.pendingDs = null;
+        markPendingRewritten(document);
         logOncePerHour(
           "document_store_dropped_pending",
           documentName,
