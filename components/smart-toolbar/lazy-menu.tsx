@@ -110,11 +110,36 @@ const keyInit = (event: KeyboardEvent): KeyboardEventInit => ({
   cancelable: true,
 });
 
+/** How long the replay waits for the menu to take focus, at most. */
+const MENU_FOCUS_WAIT_MS = 1_000;
+
+/**
+ * Resolves once focus is in an open menu, or after
+ * {@link MENU_FOCUS_WAIT_MS}. On a busy page the popup's render and Base
+ * UI's focus on its first item can take several frames.
+ */
+function menuFocused(): Promise<void> {
+  const started = performance.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      const inMenu = document.activeElement?.closest(
+        '[role="menu"]:not([data-closed])',
+      );
+      if (inMenu || performance.now() - started > MENU_FOCUS_WAIT_MS) {
+        resolve();
+      } else requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
+}
+
 /**
  * Keys pressed while the chunk loaded, sent to whatever has focus once the
  * menu has put it on its first item, one at a time, as if typed there.
+ * Sent sooner, a key would land on the trigger and be lost.
  */
 async function replay(keys: KeyboardEventInit[]) {
+  await menuFocused();
   for (const init of keys) {
     await afterFocusMoves();
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", init));
