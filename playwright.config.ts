@@ -231,6 +231,8 @@ export default defineConfig({
         "**/library-lists*.spec.ts",
         ...(browserName === "firefox" ? ["**/library-lease*.spec.ts"] : []),
       ],
+      // The phone sheet's long-press is CDP touch input: Chromium only.
+      testIgnore: ["**/library-links-sheet.spec.ts"],
       use: {
         browserName,
         viewport: { width: 1280, height: 800 },
