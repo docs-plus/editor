@@ -258,9 +258,11 @@ export function createLocalSession(options: LocalSessionOptions): DocSession {
 
     // (Live) A joined document with no content yet syncs before it may be
     // seeded: an empty title of our own would land beside the server's.
-    // Asked before this session stores anything: main tells a join by its
-    // empty storage, and a schema stamp stored first (a slow answer, past
-    // the batch delay) made it seed beside the shared title.
+    // Asked before the schema stamp is queued: main tells a join by its
+    // empty storage, and a stamp stored first (a slow answer, past the
+    // batch delay) made it seed beside the shared title. Only edits made
+    // before load (`entry.early`) can be stored sooner, and they are
+    // content.
     let awaiting = false;
     try {
       awaiting = (await options.awaitsFirstSync?.(entry.docId)) === true;
