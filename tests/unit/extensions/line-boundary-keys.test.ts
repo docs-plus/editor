@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { Editor, type Extension } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { StarterKit } from "@tiptap/starter-kit";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
 import { LineBoundaryKeys } from "@/extensions/line-boundary-keys/line-boundary-keys";
 import { AdoptPendingSelection } from "@/extensions/pending-selection/adopt-pending-selection";
@@ -135,26 +136,38 @@ describe("LineBoundaryKeys (#401)", () => {
     expect(e.state.selection.head).toBe(8);
   });
 
-  it("still steps back after a collaborator's edit replaced the selection", () => {
+  it("still steps back after a collaborator's edit moved the selection", () => {
     const e = create();
     const calls = stubLineBoundary(e);
     press(e, "End", true);
     const { anchor, head } = e.state.selection;
-    // y-tiptap restores an equal selection as a new object.
-    e.view.dispatch(
-      e.state.tr.setSelection(TextSelection.create(e.state.doc, anchor, head)),
-    );
+    // B types two characters earlier in the line; y-tiptap restores the
+    // shifted selection in the same transaction.
+    const tr = e.state.tr.insertText("QQ", 9);
+    tr.setSelection(TextSelection.create(tr.doc, anchor + 2, head + 2));
+    e.view.dispatch(tr.setMeta(ySyncPluginKey, { isChangeOrigin: true }));
+    expect(e.state.selection.head).toBe(head + 2);
     press(e, "Home", true);
     expect(calls).toContainEqual(["move", "backward", "character"]);
   });
 
-  it("forgets the line end on a click", () => {
+  it("forgets the line end once the selection moves (a click, an arrow key)", () => {
+    const e = create();
+    const calls = stubLineBoundary(e);
+    press(e, "End");
+    // ⌘← or a click puts the caret at the line's start, then Shift+↓
+    // extends the selection; neither goes through this extension.
+    e.commands.setTextSelection(8);
+    e.commands.setTextSelection({ from: 8, to: 19 });
+    press(e, "Home", true);
+    expect(calls).not.toContainEqual(["move", "backward", "character"]);
+  });
+
+  it("forgets the line end on a local edit", () => {
     const e = create();
     const calls = stubLineBoundary(e);
     press(e, "End", true);
-    e.view.dom.dispatchEvent(
-      new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
-    );
+    e.commands.insertContentAt(8, "x");
     press(e, "Home", true);
     expect(calls).not.toContainEqual(["move", "backward", "character"]);
   });

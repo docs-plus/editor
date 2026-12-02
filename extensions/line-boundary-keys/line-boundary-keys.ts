@@ -1,6 +1,8 @@
 import { Extension, isMacOS, type KeyboardShortcutCommand } from "@tiptap/core";
+import { isChangeOrigin } from "@tiptap/extension-collaboration";
 import {
   Plugin,
+  PluginKey,
   type Selection as PmSelection,
   TextSelection,
 } from "@tiptap/pm/state";
@@ -12,45 +14,22 @@ type Alter = "move" | "extend";
 type Direction = "backward" | "forward";
 
 /**
- * Where a forward line move left the head, per view: at the end of a
- * line, which at a soft wrap is the same position as the next line's
+ * Whether the last line move went forward, leaving the head at the end of
+ * a line, which at a soft wrap is the same position as the next line's
  * start. The DOM keeps that caret's affinity, but a collapse loses it, so
  * a backward move toward the anchor from there steps back a character
- * first. The DOM focus (as an offset and as a distance from its text
- * node's end) and the selection are kept: a collaborator's edit above
- * shifts the positions but not the DOM focus, one earlier in the same
- * text node shifts the offset but not the distance from the end, and one
- * after it restores an equal selection. A click forgets it. A head put at
+ * first. Plugin state rather than a DOM or position match: a
+ * collaborator's edit (a y-sync transaction) keeps it wherever their caret
+ * splits the text, and any other selection or document change (a click,
+ * an arrow key, a selection-handle drag, typing) clears it. A head put at
  * a wrap some other way (Shift+→, Shift+click) is not known here, and
  * Shift+Home from it stays on the next line: a limit of the macOS path,
  * where the native key selected to the document's start.
  */
-interface LineEnd {
-  node: Node | null;
-  offset: number;
-  fromEnd: number;
-  selection: PmSelection;
-}
+const lineEndKey = new PluginKey<boolean>("lineBoundaryEnd");
 
-const fromEnd = (node: Node | null, offset: number): number =>
-  (node?.nodeValue?.length ?? 0) - offset;
-
-const atLineEnd = new WeakMap<EditorView, LineEnd>();
-
-function isAtLineEnd(
-  view: EditorView,
-  dom: globalThis.Selection,
-  current: PmSelection,
-): boolean {
-  const end = atLineEnd.get(view);
-  if (!end || !current.$head.nodeBefore?.isText) return false;
-  return (
-    (end.node === dom.focusNode &&
-      (end.offset === dom.focusOffset ||
-        end.fromEnd === fromEnd(dom.focusNode, dom.focusOffset))) ||
-    end.selection.eq(current)
-  );
-}
+const isAtLineEnd = (view: EditorView, current: PmSelection): boolean =>
+  !!lineEndKey.getState(view.state) && !!current.$head.nodeBefore?.isText;
 
 /**
  * Moves the caret (or the selection's head) to the start or end of the
@@ -85,8 +64,7 @@ export function moveToLineBoundary(
     // focus back toward the anchor would grow the other side or swap the
     // anchor. Move the focus alone, then put the anchor back.
     const { anchorNode, anchorOffset } = selection;
-    const stepBack =
-      direction === "backward" && isAtLineEnd(view, selection, current);
+    const stepBack = direction === "backward" && isAtLineEnd(view, current);
     selection.collapse(selection.focusNode, selection.focusOffset);
     if (stepBack) selection.modify("move", "backward", "character");
     selection.modify("move", direction, "lineboundary");
@@ -107,18 +85,8 @@ export function moveToLineBoundary(
   adoptPendingSelection(view);
   // A handled key skips ProseMirror's "key" selection origin, so the read
   // selection would not scroll; the native key brings the caret into view.
-  if (view.state !== before) view.dispatch(view.state.tr.scrollIntoView());
-  if (direction === "forward") {
-    const { focusNode, focusOffset } = selection;
-    atLineEnd.set(view, {
-      node: focusNode,
-      offset: focusOffset,
-      fromEnd: fromEnd(focusNode, focusOffset),
-      selection: view.state.selection,
-    });
-  } else {
-    atLineEnd.delete(view);
-  }
+  const tr = view.state.tr.setMeta(lineEndKey, direction === "forward");
+  view.dispatch(view.state !== before ? tr.scrollIntoView() : tr);
   return true;
 }
 
@@ -143,14 +111,14 @@ export const LineBoundaryKeys = Extension.create<{ macOS: boolean }>({
   addProseMirrorPlugins() {
     if (!this.options.macOS) return [];
     return [
-      new Plugin({
-        props: {
-          handleDOMEvents: {
-            mousedown: (view) => {
-              atLineEnd.delete(view);
-              return false;
-            },
-          },
+      new Plugin<boolean>({
+        key: lineEndKey,
+        state: {
+          init: () => false,
+          apply: (tr, atEnd) =>
+            tr.getMeta(lineEndKey) ??
+            (atEnd &&
+              (isChangeOrigin(tr) || (!tr.selectionSet && !tr.docChanged))),
         },
       }),
     ];

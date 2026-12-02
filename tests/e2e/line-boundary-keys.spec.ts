@@ -233,6 +233,8 @@ test.describe("Home and End keys (#401)", () => {
   test("Shift+Home after a collaborator types above still leaves the wrap's line", async ({
     browser,
   }) => {
+    // Two pages, each syncing a document: slow on a loaded runner.
+    test.slow();
     const docId = `line-keys-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const contextA = await browser.newContext();
     const contextB = await browser.newContext();
@@ -284,15 +286,14 @@ test.describe("Home and End keys (#401)", () => {
         head: start + 1,
       });
 
-      // B types earlier in A's line, inside the same text node: A's DOM
-      // offset shifts, its distance from the node's end doesn't.
+      // B types earlier in A's line with the keyboard: B's caret is drawn
+      // inside A's paragraph and splits A's text node, so neither A's DOM
+      // focus nor its positions stay as Shift+End left them.
       await caretAt(pageA, start + 6);
       await pageA.keyboard.press("Shift+End");
       const wrap2 = (await selection(pageA)).head;
-      await pageB.evaluate(
-        (at) => window.__tiptap_editor?.commands.insertContentAt(at, "Y"),
-        start + 3,
-      );
+      await caretAt(pageB, start + 3);
+      await pageB.keyboard.type("Y");
       await expect
         .poll(async () => (await selection(pageA)).head)
         .toBe(wrap2 + 1);
@@ -305,6 +306,30 @@ test.describe("Home and End keys (#401)", () => {
       await contextA.close();
       await contextB.close();
     }
+  });
+
+  test("Shift+Home after End, then other keys, stays on the line", async ({
+    page,
+  }) => {
+    // End leaves the caret at a line end; keys this extension doesn't
+    // handle (⌘←, Shift+↓) then move the selection. Shift+Home must not
+    // step back as if the head were still at that line end.
+    await open(page, "Title", [paragraph(LONG)]);
+    const start = 8;
+    await caretAt(page, start);
+    await page.keyboard.press("End");
+    const wrap = (await selection(page)).head;
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    await page.keyboard.press(mac ? "Meta+ArrowLeft" : "Home");
+    expect(await selection(page)).toMatchObject({ head: start });
+    await page.keyboard.press("Shift+ArrowDown");
+    const extended = await selection(page);
+    expect(extended.anchor).toBe(start);
+    expect(await lineTop(page, extended.head)).toBe(
+      await lineTop(page, wrap + 1),
+    );
+    await page.keyboard.press("Shift+Home");
+    expect(await selection(page)).toMatchObject({ anchor: start, head: wrap });
   });
 
   test("Shift+Home in the title stays in the title", async ({ page }) => {
