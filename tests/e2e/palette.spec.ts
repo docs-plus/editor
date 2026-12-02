@@ -10,7 +10,13 @@ import {
   setTheme,
 } from "./helpers/a11y";
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
-import { CHUNK_MARKERS, interceptChunk } from "./helpers/lazy-chunk";
+import {
+  CHUNK_MARKERS,
+  FORMATTER_ENGINE_MARKER,
+  FORMATTER_ENGINE_MAX_GZ,
+  holdChunk,
+  interceptChunk,
+} from "./helpers/lazy-chunk";
 import { PALETTE_FIRST_OPEN_MS } from "./helpers/palette";
 
 /**
@@ -29,8 +35,11 @@ const PALETTE = "[data-command-palette]";
  * palette's own features (the page and view preferences, Print, the
  * shortcut sheet, templates, "Linked from", their icons) and the ICU
  * formatter its plural status line needs (`lib/i18n/format.ts`, 1,865 B).
+ * Lowered to 22.25 KB on 2026-12-02 (#404): the formatter's engine is one
+ * chunk the lazy surfaces share, counted apart, and the palette measured
+ * 21,745 B (from 23,252 B), about 1 KB under.
  */
-const PALETTE_BUDGET_BYTES = 23 * 1024;
+const PALETTE_BUDGET_BYTES = 22.25 * 1024;
 const repeatKey = process.platform === "darwin" ? "Meta+Alt+KeyV" : "F4";
 /** Alt+/, then the palette's search focused, its chunks loaded. */
 async function openPalette(page: Page): Promise<void> {
@@ -270,6 +279,38 @@ test.describe("action palette", () => {
     await select(page, "gamma");
     await runFromPalette(page, "bol");
     expect(await html(page)).toContain("<strong>gamma</strong>");
+  });
+
+  test("waits for the shared ICU formatter, so its status is never a raw plural (#404)", async ({
+    page,
+  }) => {
+    const early: string[] = [];
+    page.on("console", (message) => {
+      if (message.text().includes("before loadFormatter")) {
+        early.push(message.text());
+      }
+    });
+    const formatter = await holdChunk(page, FORMATTER_ENGINE_MARKER);
+    await openDoc(page);
+    await page.mouse.move(0, 0);
+    const paletteChunk = page.waitForResponse(
+      async (response) =>
+        response.url().includes("/_next/static/chunks/") &&
+        (await response.text()).includes(CHUNK_MARKERS.palette),
+    );
+    await page.keyboard.press("Alt+Slash");
+    await paletteChunk;
+    // Its chunk is in; the formatter it waits for is not.
+    await page.waitForTimeout(500);
+    await expect(page.locator(PALETTE)).toHaveCount(0);
+
+    formatter.release();
+    await formatter.restore();
+    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await page.keyboard.type("bol");
+    const status = page.locator(`${PALETTE} [role="status"]`);
+    await expect(status).toHaveText(/^\d+ actions?$/);
+    expect(early).toEqual([]);
   });
 
   test("leaves Alt+/ to other text fields", async ({ page }) => {
@@ -992,20 +1033,24 @@ test.describe("palette accessibility", () => {
 test.describe("palette budget", () => {
   test.skip(process.env.PALETTE_BUDGET !== "1", "production build only");
 
-  test("the palette chunk plus cmdk loads on the first Alt+/ within 23 KB gz", async ({
+  test("the palette chunk plus cmdk loads on the first Alt+/ within 22.25 KB gz", async ({
     page,
   }) => {
     const editor = new EditorPage(page);
     await editor.goto();
     await page.waitForLoadState("networkidle");
     await page.locator(".tiptap").first().click();
-    const sizes: { url: string; gz: number }[] = [];
+    const sizes: { url: string; gz: number; engine: boolean }[] = [];
     const pending: Promise<void>[] = [];
     page.on("response", (response) => {
       if (!response.url().endsWith(".js")) return;
       pending.push(
         response.body().then((body) => {
-          sizes.push({ url: response.url(), gz: gzipSync(body).length });
+          sizes.push({
+            url: response.url(),
+            gz: gzipSync(body).length,
+            engine: body.includes(FORMATTER_ENGINE_MARKER),
+          });
         }),
       );
     });
@@ -1013,12 +1058,22 @@ test.describe("palette budget", () => {
     await expect(page.locator(PALETTE)).toBeVisible();
     await page.waitForLoadState("networkidle");
     await Promise.all(pending);
-    const total = sizes.reduce((sum, entry) => sum + entry.gz, 0);
+    // The ICU engine is shared: the "/" menu's idle preload usually has
+    // it already. When it loads here, it is its own small chunk, apart.
+    const engine = sizes.filter((entry) => entry.engine);
+    expect(engine.length).toBeLessThanOrEqual(1);
+    for (const entry of engine) {
+      expect(entry.gz).toBeLessThanOrEqual(FORMATTER_ENGINE_MAX_GZ);
+    }
+    const own = sizes.filter((entry) => !entry.engine);
+    const total = own.reduce((sum, entry) => sum + entry.gz, 0);
     console.log(
       "palette chunks (gzip bytes):",
-      JSON.stringify(sizes),
+      JSON.stringify(own),
       "total",
       total,
+      "shared ICU engine",
+      JSON.stringify(engine),
     );
     expect(total).toBeGreaterThan(0);
     expect(total).toBeLessThanOrEqual(PALETTE_BUDGET_BYTES);
