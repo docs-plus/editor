@@ -20,6 +20,7 @@ import {
   DragOverlay,
   type DragStartEvent,
   PointerSensor,
+  type PointerSensorProps,
   pointerWithin,
   useDraggable,
   useDroppable,
@@ -37,6 +38,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { announce } from "@/lib/announce";
 import { FileTextIcon, FolderIcon } from "@/lib/icons";
@@ -59,6 +61,35 @@ export type { DragPayload, DropTarget };
 
 /** A closed folder opens after this long under a drag. */
 const SPRING_MS = 700;
+
+/**
+ * dnd-kit's `PointerSensor`, with the last move rendered before the drop
+ * is read (#374). dnd-kit drops on the target of its last render, and a
+ * `pointermove` renders at React's continuous priority, in a later task:
+ * WebKit can deliver the `pointerup` first, so a quick release dropped on
+ * the row the pointer had left (or nowhere), although the target under
+ * the pointer was already highlighted a moment later. On release the
+ * last position is sent again inside `flushSync`, which renders it and
+ * the `over` it resolves before `onEnd` reads them. One extra render per
+ * drop, none per move.
+ */
+class CommittedPointerSensor extends PointerSensor {
+  constructor(props: PointerSensorProps) {
+    let last: Parameters<PointerSensorProps["onMove"]>[0] | null = null;
+    super({
+      ...props,
+      onMove: (coordinates) => {
+        last = coordinates;
+        props.onMove(coordinates);
+      },
+      onEnd: () => {
+        const final = last;
+        if (final) flushSync(() => props.onMove(final));
+        props.onEnd();
+      },
+    });
+  }
+}
 
 interface DragState {
   active: DragPayload | null;
@@ -134,7 +165,9 @@ export function useLibraryDropZone(target: DropTarget | undefined) {
 export function LibraryDnd({ children }: { children: ReactNode }) {
   const { snapshot, actions, expanded } = useLibrary();
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(CommittedPointerSensor, {
+      activationConstraint: { distance: 4 },
+    }),
   );
   const [state, setState] = useState<DragState>({
     active: null,

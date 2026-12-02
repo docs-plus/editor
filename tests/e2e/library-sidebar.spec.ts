@@ -603,18 +603,10 @@ test.describe("pointer", () => {
     await handle.drop();
   });
 
-  test("dropping on Pinned pins, on Trash trashes", async ({
-    page,
-    browserName,
-  }) => {
-    // Linux WebKit: the drop on Pinned lands, the drop on Trash never does
-    // (5 of 5 runs); maybe a real Safari bug. Tracked in
-    // https://github.com/docs-plus/editor/issues/374. The test still runs
-    // on Chromium and Firefox.
-    test.fixme(
-      browserName === "webkit",
-      "WebKit: the drag onto Trash never drops (#374)",
-    );
+  // No wait for the highlight before either release: a quick release must
+  // drop where the pointer is. WebKit used to deliver the pointerup before
+  // the last move had rendered, and drop on the row it had left (#374).
+  test("dropping on Pinned pins, on Trash trashes", async ({ page }) => {
     const pinned = page
       .getByRole("navigation", { name: "Files" })
       .getByRole("button", { name: "Pinned", exact: true });
@@ -628,6 +620,32 @@ test.describe("pointer", () => {
     const second = await drag(page, row(page, "doc:d-fa"), trash);
     await second.drop();
     await expect(row(page, "doc:d-fa")).toHaveCount(0);
+    expect((await library(page)).trashCount).toBe(1);
+  });
+
+  test("a flick released at once drops on the target under the pointer", async ({
+    page,
+  }) => {
+    // Once the drag is under way (its targets are measured a frame after it
+    // starts), one move from the row onto Trash and the release in the same
+    // breath: the drop must still land (#374).
+    const from = row(page, "doc:d-fa");
+    const a = await from.boundingBox();
+    const b = await page.getByRole("button", { name: /^Trash/ }).boundingBox();
+    if (!a || !b) throw new Error("no box");
+    await page.mouse.move(a.x + 30, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x + 40, a.y + a.height / 2 + 6, { steps: 4 });
+    await expect(page.locator(".lib-drag-chip")).toBeVisible();
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+    await page.mouse.move(b.x + 40, b.y + b.height / 2);
+    await page.mouse.up();
+    await expect(from).toHaveCount(0);
     expect((await library(page)).trashCount).toBe(1);
   });
 });

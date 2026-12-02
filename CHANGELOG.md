@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a quick release onto Trash or Pinned drops in Safari (#374)
+
+#### Fixed
+
+- **Library: a document dragged onto Trash or Pinned and released at
+  once didn't drop in WebKit (#374):** dnd-kit drops on the target of
+  its last render, and a pointer move renders at React's continuous
+  priority, in a later task. WebKit can deliver the release first, so a
+  quick release dropped on the row the pointer had left, or nowhere,
+  even though the target lit up a moment later. The library's pointer
+  sensor now renders the last position synchronously on release before
+  the drop is read: one extra render per drop, none per move.
+
+#### Tests
+
+- `library-sidebar.spec.ts` "dropping on Pinned pins, on Trash trashes"
+  runs on `library-webkit` again (it was `test.fixme`), and a new test
+  flicks a row onto Trash in one move and releases at once, on all three
+  library projects. Without the fix both fail 18 of 20 runs on WebKit.
+
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
 #### Tests
