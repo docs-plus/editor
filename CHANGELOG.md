@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### The Windows segment-prefetch flatten, tested on Windows paths (#103)
+
+#### Fixed
+
+- **Desktop build:** `bun run build:desktop` on Windows no longer fails
+  when Defender or the indexer still holds a freshly exported segment
+  payload: the move into the flat `__next.<segment>.__PAGE__.txt` name
+  retries `EPERM`, `EBUSY` and `EACCES` for about 1.5 s before it reports
+  the file and fails the build.
+
+#### Tests
+
+- `desktop-export-win32.test.ts` replays Next 16.4.6's own segment naming
+  (`convertSegmentPathToStaticExportFilename` over a `path.relative`
+  segment path) with `path.win32`, which reproduces the nested
+  `__next.about\__PAGE__.txt` layout on any OS, then flattens that
+  simulated Windows `out\` and checks it equals the macOS and Linux
+  layout and that the protocol handler's rule serves the dotted name.
+  `flattenSegmentLayout` takes its filesystem and path module as an
+  optional host for this; the build passes none.
+
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
 #### Tests
