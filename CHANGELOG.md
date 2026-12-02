@@ -13,28 +13,34 @@ since the previous tag.
 
 #### Fixed
 
-- **Table spans are bounded per table** (`boundTableSpans`,
-  `lib/table-span.ts`): a table is at most 1,000 columns wide (a colspan
-  takes only the columns left in its row), each rowspan ends at the last
-  row, and spans never make a table's map larger than 10,000 entries, or
-  its own cells' area if that is larger. Pasting `<td colspan="5000000">`
-  held Chromium's main thread for 13 s: Tiptap's table view drew a `<col>`
-  per column, prosemirror-tables maps `width × height` entries, and
-  `fixTables` fills every short row out to the table's width, so a row of
-  100 colspan-1,000 cells (10 KB) drew 100,000 `<col>`s and one wide cell
-  above 100 short rows (12 KB) filled in 100,001 cells. Paste and the
-  Markdown and Word import bound each `<table>` where its cells are
-  parsed (`SpanSafeTableCell`, `SpanSafeTableHeader`, in the editor's and
-  the headless schema); `TableSpanGuard` bounds a table that arrives any
-  other way (a stored document, a device copy, a collaborator's raw Yjs
-  write, `setContent`) before the table plugin maps it. A change from
-  Yjs is shown bounded without writing to Yjs, so it also works in a
-  read-only window, and a writable window saves it with its next edit; a
-  bound after a local change joins that change's undo step. HTML export,
-  the desktop's previews (version history, daily copies, templates) and
+- **Table spans are bounded** (`boundTableSpans`, `lib/table-span.ts`):
+  a table is at most 1,000 columns wide (a colspan takes only the columns
+  left in its row) and each rowspan ends at the last row. Every table of
+  one pass (a paste or import, an export, and in the editor the whole
+  document) shares two budgets: 10,000 cells that `fixTables` fills into
+  short rows, and 250,000 map entries that spans add beyond each cell's
+  own. A table that fits keeps its natural width and every span, so an
+  honest merged table (a Gantt chart with merged months, a sheet with a
+  merged pair on every row) comes back unchanged; one that doesn't is
+  narrowed to what is left, down to its widest row's cell count. Pasting
+  `<td colspan="5000000">` held Chromium's main thread for 13 s: Tiptap's
+  table view drew a `<col>` per column, prosemirror-tables maps `width ×
+  height` entries, and `fixTables` fills every short row out to the
+  table's width, so 100 small tables of one wide cell above 9 short rows
+  (23 KB) filled in 900,000 cells. Paste and the Markdown and Word import
+  bound each `<table>` where its cells are parsed (`SpanSafeTableCell`,
+  `SpanSafeTableHeader`, in the editor's and the headless schema);
+  `TableSpanGuard` bounds a table that arrives any other way (a stored
+  document, a device copy, a collaborator's raw Yjs write, `setContent`)
+  before the table plugin maps it, charging the tables it leaves alone
+  first so a later change can't widen one. A change from Yjs is shown
+  bounded without writing to Yjs, so it also works in a read-only
+  window, and a writable window saves it with its next edit; a bound
+  after a local change joins that change's undo step. HTML export, the
+  desktop's previews (version history, daily copies, templates) and
   Markdown export read stored spans through the same bound.
-- **Editor chunk:** +1,076 B gz (403,597 → 404,673 B, clean builds); the
-  ledger rises by the same amount.
+- **Editor chunk:** +1,840 B gz (403,597 → 405,437 B, clean builds); the
+  ledger rises by the same amount, to 13,588 B.
 
 ### Import: long Word tables are sliced by rows instead of refused
 
