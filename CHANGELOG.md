@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Admin socket: created with its final mode
+
+#### Fixed
+
+- **The Hocus admin socket is created as 0600 (`lib/security/hocus-admin.ts`).**
+  The umask was 0o077, so the socket appeared as 0700 and became 0600
+  only after the `chmod` that follows `Bun.serve`. It was owner-only
+  throughout, but the share-admin unit test read the mode in that gap and
+  failed on CI now and then (seen on #409). The umask is now 0o177, so
+  the mode never changes; the `chmod` stays as a backstop.
+
 ### Import: long Word tables are sliced by rows instead of refused
 
 #### Changed

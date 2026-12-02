@@ -332,8 +332,9 @@ export async function startAdminListener(
     if (shape) throw new AdminRefusal(shape);
     ensurePrivateDir(path.dirname(target));
     await clearStaleSocket(target);
-    // Owner-only from the start: no window where others could connect.
-    const umask = process.umask(0o077);
+    // Owner read and write from the start (0600): no window where others
+    // could connect, and none where the mode differs from the chmod below.
+    const umask = process.umask(0o177);
     try {
       server = Bun.serve({
         unix: target,
