@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: two notice checks read the status pill only
+
+#### Fixed
+
+- `palette-prefs.spec.ts` and `web-settings.spec.ts` looked for a notice
+  ("Text size 18 px", "General settings reset in this browser.") anywhere
+  on the page. `announce()` also fills its screen-reader region 100 ms
+  later, so when the lazy pill drew after that the text matched twice
+  and Playwright's strict mode failed (the merge queue run of #416). Both
+  now read `[data-status-pill]`, as the document specs do.
+
 ### Fix: Home and End act on the current line on a Mac too (#401)
 
 #### Fixed

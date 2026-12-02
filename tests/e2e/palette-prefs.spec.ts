@@ -61,7 +61,9 @@ test.describe("palette: page and view preferences", () => {
     await expect(html(page)).toHaveAttribute("data-page-width", "wide");
     await run(page, "larger text", "Larger text");
     await expect(html(page)).toHaveAttribute("data-text-size", "18");
-    await expect(page.getByText("Text size 18 px")).toBeVisible();
+    await expect(page.locator("[data-status-pill]")).toContainText(
+      "Text size 18 px",
+    );
     await run(page, "page style compact", "Page style: Compact");
     await expect(html(page)).toHaveAttribute("data-page-style", "compact");
     await run(page, "font serif", "Font: Serif (Source Serif)");
