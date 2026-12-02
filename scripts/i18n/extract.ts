@@ -82,7 +82,7 @@ const IMPORT_OR_EXPORT =
  * Imports of `t-core` or `format` that would hide `t()` calls from the
  * extractor (relative paths, `t as x`, `import *`, re-exports, dynamic
  * imports), so their messages would silently never reach a catalog.
- * Importing other names (`setUiLocale`, `formatMessage`) is fine. Importing
+ * Importing other names (`setUiLocale`, `loadFormatter`) is fine. Importing
  * the engine, `message-format.ts`, is refused too: the chunk would carry a
  * copy of its own instead of sharing `format.ts`'s (#404).
  */

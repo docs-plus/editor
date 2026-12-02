@@ -3,7 +3,7 @@
  * import `t` from here, never from `message-format.ts`, which
  * `bun run i18n:extract` refuses outside `lib/i18n`.
  *
- * The engine (`message-format.ts`, about 1.9 KB gz) is fetched with
+ * The engine (`message-format.ts`, 2,054 B gz) is fetched with
  * `import()`, so it is one chunk that every lazy surface importing this
  * module shares (the palette, the "/" menu, the word count) instead of
  * each carrying a copy (#404). The fetch starts when the surface's chunk
@@ -65,7 +65,9 @@ loadFormatter().catch(() => undefined);
  * can't fail: `check.ts` parses every English message.
  *
  * Before the engine is in (a loader that skipped {@link loadFormatter}),
- * it formats like `t-core`, `{name}` alone, rather than throw.
+ * it formats like `t-core`, `{name}` alone, rather than throw: a plural
+ * or select message then shows its raw ICU text (and warns in
+ * development), so every surface's loader must await the engine first.
  */
 export function t(
   key: string,

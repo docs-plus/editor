@@ -31,7 +31,7 @@ export const CSS_CHUNK_URLS = {
  * tests count it apart and check that it ships once.
  */
 export const FORMATTER_ENGINE_MARKER = "offset is not supported";
-/** The engine chunk's ceiling (gzip): 2,069 B on 2026-12-02. */
+/** The engine chunk's ceiling (gzip): 2,054 B on 2026-12-02. */
 export const FORMATTER_ENGINE_MAX_GZ = 2.5 * 1024;
 
 const CHUNKS = "**/_next/static/chunks/**";
