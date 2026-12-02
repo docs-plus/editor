@@ -603,18 +603,10 @@ test.describe("pointer", () => {
     await handle.drop();
   });
 
-  test("dropping on Pinned pins, on Trash trashes", async ({
-    page,
-    browserName,
-  }) => {
-    // Linux WebKit: the drop on Pinned lands, the drop on Trash never does
-    // (5 of 5 runs); maybe a real Safari bug. Tracked in
-    // https://github.com/docs-plus/editor/issues/374. The test still runs
-    // on Chromium and Firefox.
-    test.fixme(
-      browserName === "webkit",
-      "WebKit: the drag onto Trash never drops (#374)",
-    );
+  // No wait for the highlight before either release: a quick release must
+  // drop where the pointer is. WebKit used to deliver the pointerup before
+  // the last move had rendered, and drop on the row it had left (#374).
+  test("dropping on Pinned pins, on Trash trashes", async ({ page }) => {
     const pinned = page
       .getByRole("navigation", { name: "Files" })
       .getByRole("button", { name: "Pinned", exact: true });
@@ -630,6 +622,90 @@ test.describe("pointer", () => {
     await expect(row(page, "doc:d-fa")).toHaveCount(0);
     expect((await library(page)).trashCount).toBe(1);
   });
+
+  /**
+   * Starts dragging `doc:d-fa` and waits until the drag is under way (its
+   * targets are measured a frame after it starts). Returns the point on
+   * Trash to release at.
+   */
+  async function startFlick(page: Page) {
+    const a = await row(page, "doc:d-fa").boundingBox();
+    const b = await page.getByRole("button", { name: /^Trash/ }).boundingBox();
+    if (!a || !b) throw new Error("no box");
+    await page.mouse.move(a.x + 30, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(a.x + 40, a.y + a.height / 2 + 6, { steps: 4 });
+    await expect(page.locator(".lib-drag-chip")).toBeVisible();
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+    return { x: b.x + 40, y: b.y + b.height / 2 };
+  }
+
+  async function expectTrashed(page: Page) {
+    await expect(row(page, "doc:d-fa")).toHaveCount(0);
+    expect((await library(page)).trashCount).toBe(1);
+  }
+
+  test("a flick released at once drops on the target under the pointer", async ({
+    page,
+  }) => {
+    // One move from the row onto Trash and the release in the same breath:
+    // the drop must still land (#374).
+    const to = await startFlick(page);
+    await page.mouse.move(to.x, to.y);
+    await page.mouse.up();
+    await expectTrashed(page);
+  });
+
+  // The flick above leaves a Playwright round trip between the move and the
+  // release, so React may render the move first. These two send both from
+  // inside the page, with nothing in between: the release must still drop
+  // on the target of the last move, whatever React has rendered by then.
+  for (const when of ["in the same task", "in the next task"] as const) {
+    test(`a release ${when} as the last move drops on its target`, async ({
+      page,
+    }) => {
+      const to = await startFlick(page);
+      await page.evaluate(
+        ({ x, y, nextTask }) =>
+          new Promise<void>((done) => {
+            const target = document.elementFromPoint(x, y);
+            if (!target) throw new Error("nothing at the release point");
+            const send = (type: string) =>
+              target.dispatchEvent(
+                new PointerEvent(type, {
+                  bubbles: true,
+                  cancelable: true,
+                  composed: true,
+                  pointerId: 1,
+                  pointerType: "mouse",
+                  isPrimary: true,
+                  clientX: x,
+                  clientY: y,
+                  button: type === "pointerup" ? 0 : -1,
+                  buttons: type === "pointerup" ? 0 : 1,
+                }),
+              );
+            send("pointermove");
+            if (!nextTask) {
+              send("pointerup");
+              done();
+              return;
+            }
+            setTimeout(() => {
+              send("pointerup");
+              done();
+            }, 0);
+          }),
+        { ...to, nextTask: when === "in the next task" },
+      );
+      await expectTrashed(page);
+    });
+  }
 });
 
 test.describe("right-to-left", () => {
