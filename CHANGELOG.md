@@ -56,6 +56,20 @@ since the previous tag.
   repeated headers would pass the 2 MiB cap, the whole file is packed
   once more with none repeated, rather than dropping them table by table:
   eight 227 KB tables with 30 KB headers (1.74 MB) were refused.
+- **Re-check 2 of #395: no rows lost to markup that never ends.** A long
+  table holding a comment, tag or CDATA section that runs past its end,
+  or a raw-text element (`textarea`, `plaintext`, `title`, `script`,
+  `style`, `xmp`, `iframe`, `noembed`, `noframes`, `noscript`), is too
+  large again, as before slicing: it was closed at the table's end, and
+  the parser read the next slices into it (a `.md` table of 3,000 rows
+  and an unclosed `<!-- todo` kept 1,834). The split into top-level
+  elements now reads end tags as the tokenizer does (quotes included),
+  skips comments whole and lets an end tag close only an open element of
+  its name, so a stray `</tr x=">">` between rows no longer ends the
+  table (the review's file kept 1,834 of 3,000 rows). Each slice, and
+  what the parser moves out of the table, is now a fragment of its own,
+  so markup before a slice never changes how it parses. A pack past the
+  fragment limit with headers repeated is tried again without them.
 
 #### Tests
 
@@ -79,6 +93,13 @@ since the previous tag.
   comments through `fragmentCost`, `sliceTable` and `packFragments`
   within a `budget()`; eight tables whose headers fit only unrepeated.
   `import-sanitizer.spec.ts` now finds each text exactly once.
+- Re-check 2: a 3,000-row `.md` table with an unclosed comment,
+  `<textarea>`, `<plaintext>`, `<style>`, quoted attribute or SVG CDATA
+  is refused, and one with a stray `</tr x=">">` or a closed comment
+  between rows keeps all 3,000 rows (`handOffHtml`, every fragment parsed
+  in happy-dom and, in `import-sanitizer.spec.ts`, through Chromium's
+  sanitiser and schema parse); markup before a sliced table gets its own
+  fragment; a pack past its fragment limit retries without repeats.
 
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
