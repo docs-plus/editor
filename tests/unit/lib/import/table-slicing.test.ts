@@ -467,6 +467,42 @@ describe("packFragments: header repeats are dropped for the whole pack, once", (
     expect(alone.fragments.join("").split(head).length - 1).toBeGreaterThan(1);
   });
 
+  test("a 30 KiB header and a 110 KiB rowspan group: sliced once more without repeats (#405)", () => {
+    const head = `<thead><tr><th><p>${"h".repeat(30 * 1024)}</p></th></tr></thead>`;
+    expect(head.length).toBeLessThanOrEqual(MAX_HTML_FRAGMENT_CHARS / 4);
+    const half = 55 * 1024;
+    const group = `<tr><td rowspan="2"><p>${"x".repeat(half)}</p></td><td>a</td></tr><tr><td><p>${"y".repeat(half)}</p></td></tr>`;
+    // Fits a slice alone, not with the header repeated above it.
+    expect(group.length).toBeLessThan(MAX_HTML_FRAGMENT_CHARS - 100);
+    expect(head.length + group.length).toBeGreaterThan(MAX_HTML_FRAGMENT_CHARS);
+    const html = `<table>${head}<tbody>${rows(3)}${group}${rows(3, 3)}</tbody></table>`;
+
+    const check = (parts: string[]) => {
+      const joined = parts.join("");
+      expect(joined.split(head).length - 1).toBe(1);
+      expect(joined.split(group).length - 1).toBe(1);
+      expect([...(joined.match(/<p>a\d+<\/p>/g) ?? [])]).toEqual(
+        Array.from({ length: 6 }, (_, i) => `<p>a${i}</p>`),
+      );
+      for (const part of parts) expect(fragmentTooLarge(part)).toBe(false);
+    };
+    const packed = packFragments(html);
+    if (!packed.ok) throw new Error(packed.reason);
+    expect(packed.splitTables).toBe(1);
+    check(packed.fragments);
+    const sliced = sliceTable(html);
+    if (!sliced) throw new Error("not sliced");
+    check(sliced);
+
+    // The header always heads the first table: there it can't make room.
+    const firstTable = `<table>${head}<tbody>${group}${rows(3)}</tbody></table>`;
+    expect(sliceTable(firstTable)).toBe(null);
+    expect(packFragments(firstTable)).toEqual({
+      ok: false,
+      reason: "too_large",
+    });
+  });
+
   test("a pack past its fragment limit with repeats is tried again without them", () => {
     const head = `<thead><tr><th><p>${"h".repeat(30_000)}</p></th></tr></thead>`;
     // Long rows, so slices are bound by characters, not tags.

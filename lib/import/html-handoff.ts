@@ -858,6 +858,14 @@ function withinShare(html: string, share: number): boolean {
 }
 
 const OVER_BUDGET = "over budget";
+/** A later slice can't hold one group of joined rows with the header. */
+const HEADER_MISFIT = "header misfit";
+/** Results that slice once more without repeating headers. */
+type RetryWithoutHeaders = typeof OVER_BUDGET | typeof HEADER_MISFIT;
+const retriesWithoutHeaders = (
+  result: unknown,
+): result is RetryWithoutHeaders =>
+  result === OVER_BUDGET || result === HEADER_MISFIT;
 
 /**
  * A table too large for one task, as tables of consecutive rows that each
@@ -868,9 +876,10 @@ const OVER_BUDGET = "over budget";
  *   head the first table, and are repeated at the top of each other one
  *   only while they are at most a quarter of each cap; the table's start
  *   tag is repeated only while it is at most a sixteenth (else a bare
- *   `<table>`). If repeating the header would pass `budget`, it is sliced
- *   again without it ({@link packFragments} decides that once for all its
- *   tables instead).
+ *   `<table>`). If repeating the header would pass `budget`, or a later
+ *   table can't hold one group of joined rows with it (#405), it is
+ *   sliced again without it ({@link packFragments} decides that once for
+ *   all its tables instead).
  * - Each row group keeps its own `thead`, `tbody` or `tfoot` (rows
  *   directly in the table get a `tbody`), and rows a `rowspan` joins stay
  *   in one table; a rowspan never reaches past its row group (0: to its
@@ -880,7 +889,7 @@ const OVER_BUDGET = "over budget";
  *   table. Nothing is left out.
  *
  * Null when it isn't a table, when one group of joined rows is past the
- * caps with its table's tags, or when the slices pass `budget` characters
+ * caps with its table's tags (and the header, in the first table), or when the slices pass `budget` characters
  * in all (it stops there, before building more): the file is too large.
  * Every piece it returns is checked against the caps.
  */
@@ -889,8 +898,8 @@ export function sliceTable(
   budget: number = MAX_DRAFT_HTML_CHARS,
 ): string[] | null {
   let parts = cutTable(piece, budget, true);
-  if (parts === OVER_BUDGET) parts = cutTable(piece, budget, false);
-  return parts === OVER_BUDGET ? null : parts;
+  if (retriesWithoutHeaders(parts)) parts = cutTable(piece, budget, false);
+  return retriesWithoutHeaders(parts) ? null : parts;
 }
 
 /**
@@ -922,13 +931,14 @@ function readTable(piece: string) {
 /**
  * {@link sliceTable}'s slices, the header repeated only when
  * `repeatHeader` (and small enough); `OVER_BUDGET` when they pass
- * `budget`.
+ * `budget`, `HEADER_MISFIT` when a table after the first can't hold one
+ * group of joined rows with the repeated header (it may fit without).
  */
 function cutTable(
   piece: string,
   budget: number,
   repeatHeader: boolean,
-): string[] | null | typeof OVER_BUDGET {
+): string[] | null | RetryWithoutHeaders {
   const model = readTable(piece);
   if (!model) return null;
   const { table, open, groups, foster, extra } = model;
@@ -949,10 +959,13 @@ function cutTable(
   const firstPrefix = `${open}${extra}${head}`;
   const restOpen = withinShare(open, 16) ? open : "<table>";
 
+  const restHead = repeatHeader && withinShare(head, 4) ? head : "";
+
   // Slices with `restPrefix` heading each table after the first; null
   // when one unit is past the caps alone.
-  const cut = (restPrefix: string): string[] | null | typeof OVER_BUDGET => {
+  const cut = (restPrefix: string): string[] | null | RetryWithoutHeaders => {
     const parts: string[] = before ? [before] : [];
+    let first = true;
     let total = before.length;
     let prefix = firstPrefix;
     let body = "";
@@ -991,13 +1004,14 @@ function cutTable(
       ) {
         flush();
         start(restPrefix);
+        first = false;
         [c, n] = cost();
       }
       if (
         chars + c > MAX_HTML_FRAGMENT_CHARS ||
         items + n > MAX_HTML_FRAGMENT_ITEMS
       )
-        return null;
+        return !first && restHead ? HEADER_MISFIT : null;
       if (total + chars + c > budget) return OVER_BUDGET;
       if (unit.group !== group) {
         body += `${group >= 0 ? groups[group].close : ""}${own.open}`;
@@ -1010,10 +1024,8 @@ function cutTable(
     flush();
     return parts;
   };
-  const parts = cut(
-    restOpen + (repeatHeader && withinShare(head, 4) ? head : ""),
-  );
-  if (parts === null || parts === OVER_BUDGET) return parts;
+  const parts = cut(restOpen + restHead);
+  if (!Array.isArray(parts)) return parts;
   // Depth and attributes per element are not counted above.
   return parts.some(fragmentTooLarge) ? null : parts;
 }
@@ -1030,8 +1042,9 @@ export type PackedFragments =
     }
   /**
    * `too_large`: one element other than a table is past the one-task
-   * caps, a table can't be sliced to fit them, or the fragments pass
-   * `limits.chars`. `too_many`: they pass `limits.fragments`.
+   * caps, a table can't be sliced to fit them even without repeated
+   * headers, or the fragments pass `limits.chars`. `too_many`: they pass
+   * `limits.fragments`.
    */
   | { ok: false; reason: "too_large" | "too_many" };
 
@@ -1047,8 +1060,9 @@ const DRAFT_LIMITS: PackLimits = {
  * rows ({@link sliceTable}), each slice a fragment of its own. It stops
  * as soon as the fragments pass `limits` (2 MiB and
  * {@link MAX_HTML_FRAGMENTS} unless given), before building more; when
- * they pass either limit, it packs once more with no table's header
- * repeated.
+ * they pass either limit, or a slice can't hold a group of joined rows
+ * with its table's header repeated, it packs once more (once) with no
+ * table's header repeated.
  */
 export function packFragments(
   html: string,
@@ -1058,22 +1072,29 @@ export function packFragments(
   // Header repeats are dropped for the whole pack at once, never table by
   // table: a first table that spent the budget on them would refuse
   // later ones that fit without. Without them there are fewer slices
-  // too, so a pack past `limits.fragments` is tried again the same way.
+  // too, so a pack past `limits.fragments` is tried again the same way,
+  // and so is a slice too small for its rows with the header (#405).
   let packed = pack(pieces, limits, true);
-  if (packed === OVER_BUDGET || (!packed.ok && packed.reason === "too_many"))
+  if (
+    retriesWithoutHeaders(packed) ||
+    (!packed.ok && packed.reason === "too_many")
+  )
     packed = pack(pieces, limits, false);
-  return packed === OVER_BUDGET ? { ok: false, reason: "too_large" } : packed;
+  return retriesWithoutHeaders(packed)
+    ? { ok: false, reason: "too_large" }
+    : packed;
 }
 
 /**
  * {@link packFragments} with long tables' headers repeated or not
- * (`repeatHeaders`); `OVER_BUDGET` when the fragments pass `limits.chars`.
+ * (`repeatHeaders`); `OVER_BUDGET` when the fragments pass `limits.chars`,
+ * `HEADER_MISFIT` when a slice can't hold its rows with the header.
  */
 function pack(
   pieces: string[],
   limits: PackLimits,
   repeatHeaders: boolean,
-): PackedFragments | typeof OVER_BUDGET {
+): PackedFragments | RetryWithoutHeaders {
   const tooMany = { ok: false, reason: "too_many" } as const;
   const fragments: string[] = [];
   let splitTables = 0;
@@ -1104,7 +1125,7 @@ function pack(
     }
     const parts = cutTable(piece, limits.chars - total, repeatHeaders);
     if (parts === null) return { ok: false, reason: "too_large" };
-    if (parts === OVER_BUDGET) return OVER_BUDGET;
+    if (retriesWithoutHeaders(parts)) return parts;
     splitTables += 1;
     // Each slice, and what the parser fosters out of the table, is a
     // fragment of its own: markup before a slice (an open comment, a
