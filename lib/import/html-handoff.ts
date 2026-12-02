@@ -326,18 +326,57 @@ function topLevelPieces(html: string): string[] {
   return pieces;
 }
 
-/** One element of well-formed HTML: its name and where it starts and ends. */
-type Span = { name: string; start: number; end: number };
+/**
+ * One element: its name, where it starts and ends, and where its content
+ * ends (its end tag's `<`, or `end` when the parser closes it without
+ * one).
+ */
+type Span = { name: string; start: number; end: number; inner: number };
+
+const ROW_GROUP_ENDS = [
+  "tbody",
+  "thead",
+  "tfoot",
+  "caption",
+  "col",
+  "colgroup",
+];
+/**
+ * Start tags that close an open cell, row or row group without its end
+ * tag, as the parser's "in cell", "in row" and "in table body" modes do
+ * (outside a table nested in it).
+ */
+const ENDED_BY = new Map<string, Set<string>>([
+  ["td", new Set(["td", "th", "tr", ...ROW_GROUP_ENDS])],
+  ["th", new Set(["td", "th", "tr", ...ROW_GROUP_ENDS])],
+  ["tr", new Set(["tr", ...ROW_GROUP_ENDS])],
+  ["tbody", new Set(ROW_GROUP_ENDS)],
+  ["thead", new Set(ROW_GROUP_ENDS)],
+  ["tfoot", new Set(ROW_GROUP_ENDS)],
+]);
 
 /**
- * The elements directly inside `html[from, to)` (well-formed, as
- * mammoth and `marked` write it), in order; text between them is
- * skipped. `end` is just past each element's end tag.
+ * The elements directly inside `html[from, to)`, in order; text between
+ * them is skipped. Close to the parser for the HTML mammoth and `marked`
+ * write, and for the table markup people write by hand: an end tag closes
+ * the innermost open element of its name (and those inside it) and is
+ * ignored when none is open; a `/>` closes only void elements and SVG or
+ * MathML ones (`<td/>` opens a cell, as HTML reads it); a cell, row or
+ * row group ends at the next one's start tag, and at `to`.
  */
 function childElements(html: string, from: number, to: number): Span[] {
   const spans: Span[] = [];
-  let depth = 0;
+  // Elements open inside the current child, and how many of each name.
+  const stack: string[] = [];
+  const counts = new Map<string, number>();
+  const isOpen = (name: string) => (counts.get(name) ?? 0) > 0;
   let open: Span | null = null;
+  const close = (end: number, inner: number) => {
+    if (open) spans.push({ ...open, end, inner });
+    open = null;
+    stack.length = 0;
+    counts.clear();
+  };
   let i = html.indexOf("<", from);
   while (i !== -1 && i < to) {
     const next = html.charCodeAt(i + 1);
@@ -354,29 +393,48 @@ function childElements(html: string, from: number, to: number): Span[] {
       continue;
     }
     if (next === 47) {
-      end = html.indexOf(">", i);
-      if (end === -1 || end >= to) break;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0 && open) {
-        open.end = end + 1;
-        spans.push(open);
-        open = null;
+      const name = tagName(html, i + 2);
+      [, end] = scanStartTag(html, i + 2);
+      if (end >= to) break;
+      if (isOpen(name)) {
+        let top: string | undefined;
+        do {
+          top = stack.pop() as string;
+          counts.set(top, (counts.get(top) ?? 1) - 1);
+        } while (top !== name);
+        if (stack.length === 0) close(end + 1, i);
       }
     } else if (isLetter(next)) {
       const name = tagName(html, i + 1);
       [, end] = scanStartTag(html, i + 2);
-      const empty = VOID.has(name) || html.charCodeAt(end - 1) === 47;
-      if (depth === 0) {
-        if (empty) spans.push({ name, start: i, end: end + 1 });
-        else open = { name, start: i, end: -1 };
+      if (
+        open &&
+        ENDED_BY.get(open.name)?.has(name) &&
+        !isOpen("table") &&
+        !isOpen("svg") &&
+        !isOpen("math")
+      )
+        close(i, i);
+      const foreign =
+        name === "svg" || name === "math" || isOpen("svg") || isOpen("math");
+      const empty =
+        VOID.has(name) || (foreign && html.charCodeAt(end - 1) === 47);
+      if (stack.length === 0) {
+        if (empty) spans.push({ name, start: i, end: end + 1, inner: end + 1 });
+        else open = { name, start: i, end: -1, inner: -1 };
       }
-      if (!empty) depth += 1;
+      if (!empty) {
+        stack.push(name);
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
     } else {
       i = html.indexOf("<", i + 1);
       continue;
     }
     i = html.indexOf("<", end + 1);
   }
+  // The parent's end closes what is still open in it.
+  close(to, to);
   return spans;
 }
 
@@ -387,7 +445,7 @@ function startTagEnd(html: string, span: Span): number {
 
 /** Where an element's content starts and ends (inside its tags). */
 function contentOf(html: string, span: Span): [number, number] {
-  return [startTagEnd(html, span), html.lastIndexOf("<", span.end - 1)];
+  return [startTagEnd(html, span), span.inner];
 }
 
 /**
@@ -544,20 +602,35 @@ type TableRow = {
 
 const isCell = (name: string) => name === "td" || name === "th";
 
-/** One `<tr>…</tr>`: its cost, whether it is a header row, its span. */
-function tableRow(row: string): TableRow {
-  const [from, to] = contentOf(row, { name: "tr", start: 0, end: row.length });
-  const cells = childElements(row, from, to).filter((cell) =>
-    isCell(cell.name),
-  );
+/**
+ * A row as `row` (its HTML, end tag included) with its `cells` (spans in
+ * `html`): its cost, whether it is a header row, its span.
+ */
+function tableRow(html: string, row: string, cells: Span[]): TableRow {
   let span = 1;
-  for (const cell of cells) span = Math.max(span, rowSpan(row, cell.start + 2));
+  for (const cell of cells)
+    span = Math.max(span, rowSpan(html, cell.start + 2));
   return {
     html: row,
     items: fragmentCost(row).items,
     headerCells: cells.length > 0 && cells.every((cell) => cell.name === "th"),
     span,
   };
+}
+
+/** A `<tr>` element of `html`, closed with `</tr>` if the parser closed it. */
+function trRow(html: string, tr: Span): TableRow {
+  const cells = childElements(html, startTagEnd(html, tr), tr.inner).filter(
+    (cell) => isCell(cell.name),
+  );
+  const row = html.slice(tr.start, tr.end);
+  return tableRow(html, tr.inner === tr.end ? `${row}</tr>` : row, cells);
+}
+
+/** Cells outside a row, in one row as the parser wraps them. */
+function looseRow(html: string, cells: Span[]): TableRow {
+  const row = `<tr>${cells.map((cell) => html.slice(cell.start, cell.end)).join("")}</tr>`;
+  return tableRow(html, row, cells);
 }
 
 /** Whether `html[from, to)` holds only whitespace and comments. */
@@ -578,7 +651,8 @@ function blank(html: string, from: number, to: number): boolean {
  * The rows of one row group's content, `html[from, to)`. Cells outside a
  * row become one row, as the parser wraps them; anything else (text, a
  * paragraph) is added to `foster`, which goes before the table, where the
- * parser puts it: nothing is left out.
+ * parser puts it: nothing is left out, and nothing is kept twice (text
+ * between loose cells is fostered, never also put in their row).
  */
 function rowsIn(
   html: string,
@@ -587,24 +661,21 @@ function rowsIn(
   foster: string[],
 ): TableRow[] {
   const rows: TableRow[] = [];
-  let cells: Span | null = null;
+  let cells: Span[] = [];
   const endCells = () => {
-    if (cells)
-      rows.push(tableRow(`<tr>${html.slice(cells.start, cells.end)}</tr>`));
-    cells = null;
+    if (cells.length > 0) rows.push(looseRow(html, cells));
+    cells = [];
   };
   let at = from;
   for (const child of childElements(html, from, to)) {
     if (!blank(html, at, child.start)) foster.push(html.slice(at, child.start));
     at = child.end;
     if (isCell(child.name)) {
-      if (cells) cells.end = child.end;
-      else cells = { ...child };
+      cells.push(child);
       continue;
     }
     endCells();
-    if (child.name === "tr")
-      rows.push(tableRow(html.slice(child.start, child.end)));
+    if (child.name === "tr") rows.push(trRow(html, child));
     else foster.push(html.slice(child.start, child.end));
   }
   endCells();

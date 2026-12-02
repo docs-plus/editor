@@ -231,6 +231,61 @@ describe("sliceTable: rowspan, row groups and stray content", () => {
     );
   });
 
+  test("text between loose cells is fostered once, never also kept in their row", () => {
+    const html = `<table><tbody><td>A</td> JUNK <td>B</td>${rows(9000)}</tbody></table>`;
+    const parts = sliceTable(html);
+    if (!parts) throw new Error("not sliced");
+    expect(parts[0]).toBe(" JUNK ");
+    expect(parts.join("").split("JUNK").length - 1).toBe(1);
+    expect(parts[1]).toStartWith("<table><tbody><tr><td>A</td><td>B</td></tr>");
+    expectSlices(parts.slice(1), 9000, "", [
+      "<table><tbody>",
+      "</tbody></table>",
+    ]);
+  });
+
+  test("fostered content past the caps makes the table too large", () => {
+    const stray = `<p>${"s".repeat(MAX_HTML_FRAGMENT_CHARS)}</p>`;
+    expect(
+      sliceTable(`<table><tbody>${stray}${rows(900)}</tbody></table>`),
+    ).toBe(null);
+    expect(packFragments(`<table>${stray}${rows(900)}</table>`)).toEqual({
+      ok: false,
+      reason: "too_large",
+    });
+  });
+
+  test("<td/> opens a cell, as HTML reads it: its text stays in the cell, once", () => {
+    const html = `<table><tbody><td/>X1<td>B</td>${rows(9000)}</tbody></table>`;
+    const parts = sliceTable(html);
+    if (!parts) throw new Error("not sliced");
+    expect(parts.join("").split("X1").length - 1).toBe(1);
+    // Nothing fostered: the first slice is a table whose first row holds both cells.
+    expect(parts[0]).toStartWith("<table><tbody><tr><td/>X1<td>B</td></tr>");
+    expectSlices(parts, 9000, "", ["<table><tbody>", "</tbody></table>"]);
+  });
+
+  test("cells, rows and row groups without end tags end where the parser ends them", () => {
+    // Rows with no end tags and a self-closed SVG path in each, then a
+    // first tbody the second one closes. (`fragmentCost`'s depth counts
+    // each unclosed element and each `<path/>`, so a long table of them
+    // is refused before this.)
+    const svg = '<svg><path d="M0 0"/></svg>';
+    const bare = (i: number) => `<tr><td><p>a${i}</p><td>${svg}`;
+    const closed = (i: number) => `<tr><td><p>a${i}</p></td><td>x</td></tr>`;
+    const range = (from: number, to: number, row: (i: number) => string) =>
+      Array.from({ length: to - from }, (_, i) => row(from + i)).join("");
+    const html = `<table><tbody>${range(0, 5, bare)}${range(5, 900, closed)}<tbody class="b">${range(900, 1800, closed)}</tbody></table>`;
+    const parts = sliceTable(html);
+    if (!parts) throw new Error("not sliced");
+    expectSlices(parts, 1800, "", ["<table><tbody", "</tbody></table>"]);
+    const joined = parts.join("");
+    expect(joined).toStartWith(`<table><tbody>${bare(0)}</tr>${bare(1)}</tr>`);
+    expect(joined).toContain(`${bare(4)}</tr>${closed(5)}`);
+    expect(joined).toContain(`${closed(899)}</tbody><tbody class="b">`);
+    expect(joined.split(svg).length - 1).toBe(5);
+  });
+
   test("slices after the first are filled against their own size, not the first's", () => {
     // A 60 KB caption stays with the first table only.
     const caption = `<caption>${"c".repeat(60_000)}</caption>`;

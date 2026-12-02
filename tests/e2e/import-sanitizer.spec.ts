@@ -432,8 +432,9 @@ test("a sliced table loses no text: stray text, loose cells and every row group"
         (_, i) => `<tr><td><p>a${from + i}</p></td><td><p>b</p></td></tr>`,
       ).join("");
     // Text and a paragraph the parser fosters out of the table, loose
-    // cells it wraps in a row, a rowspan at a tbody's end, a tfoot.
-    const html = `<table>stray<tbody><p>loose</p>${rows(799, 0)}<tr><td rowspan="0"><p>a799</p></td></tr><td><p>cellA</p></td><td><p>cellB</p></td></tbody><tbody>${rows(800, 800)}</tbody><tfoot>${rows(2, 1600)}</tfoot></table>`;
+    // cells it wraps in a row (text between them fostered, a `<td/>`
+    // that opens a cell), a rowspan at a tbody's end, a tfoot.
+    const html = `<table>stray<tbody><p>loose</p>${rows(799, 0)}<tr><td rowspan="0"><p>a799</p></td></tr><td><p>cellA</p></td> junk <td><p>cellB</p></td><td/>selfCell<td><p>cellC</p></td></tbody><tbody>${rows(800, 800)}</tbody><tfoot>${rows(2, 1600)}</tfoot></table>`;
     const slices = api.slice(html) ?? [];
     type Node = { type: string; content?: Node[]; text?: string };
     const textOf = (node: Node): string[] =>
@@ -448,12 +449,26 @@ test("a sliced table loses no text: stray text, loose cells and every row group"
     };
   });
   expect(texts.slices).toBeGreaterThan(2);
-  const text = texts.text.filter((t) => t !== "b");
+  const text = texts.text.map((t) => t.trim()).filter((t) => t !== "b");
   expect(text.slice(0, 2)).toEqual(["stray", "loose"]);
   const numbered = text.filter((t) => /^a\d+$/.test(t));
   expect(numbered).toEqual(Array.from({ length: 1602 }, (_, i) => `a${i}`));
-  expect(text).toContain("cellA");
-  expect(text).toContain("cellB");
+  // Every text exactly once: none dropped, none both fostered and kept.
+  const named = [
+    "stray",
+    "loose",
+    "junk",
+    "cellA",
+    "cellB",
+    "selfCell",
+    "cellC",
+  ];
+  for (const name of named)
+    expect(
+      text.filter((t) => t.includes(name)),
+      name,
+    ).toEqual([name]);
+  expect(text).toHaveLength(1602 + named.length);
 });
 
 test("markup the worker's scan could miscount is refused before the schema parse, quickly", async ({
