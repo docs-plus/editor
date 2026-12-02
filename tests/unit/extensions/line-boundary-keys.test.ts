@@ -97,7 +97,7 @@ describe("LineBoundaryKeys (#401)", () => {
     const e = create();
     const calls = stubLineBoundary(e);
     expect(press(e, "Home", true)).toBe(true);
-    expect(calls).toEqual([["move", "backward", "lineboundary"]]);
+    expect(calls).toEqual([["extend", "backward", "lineboundary"]]);
     // ProseMirror has the moved selection before the key's handler returns.
     expect(e.state.selection.anchor).toBe(13);
     expect(e.state.selection.head).toBe(8);
@@ -107,7 +107,7 @@ describe("LineBoundaryKeys (#401)", () => {
     const e = create();
     const calls = stubLineBoundary(e);
     expect(press(e, "End", true)).toBe(true);
-    expect(calls).toEqual([["move", "forward", "lineboundary"]]);
+    expect(calls).toEqual([["extend", "forward", "lineboundary"]]);
     expect(e.state.selection.anchor).toBe(13);
     expect(e.state.selection.head).toBe(19);
   });

@@ -5,7 +5,9 @@
  * title is inside the title, and Home only scrolled. On Linux and Windows
  * the browser already moved by line; these tests hold on every platform.
  * Selections are read right after each key, with no wait: the extension
- * hands the moved selection to ProseMirror inside the keydown.
+ * hands the moved selection to ProseMirror inside the keydown. The anchor
+ * cases fail on the old code only on a Mac host: elsewhere the browser's
+ * own extend never swaps the anchor.
  */
 import { expect, type Page, test } from "@playwright/test";
 
@@ -171,6 +173,52 @@ test.describe("Home and End keys (#401)", () => {
     await expect
       .poll(async () => lineTop(page, (await selection(page)).head))
       .toBeGreaterThanOrEqual(0);
+  });
+
+  test("Shift keys at a soft wrap keep to the right line", async ({ page }) => {
+    // At a soft wrap the end of one line and the start of the next are the
+    // same position; the caret's side decides which line a key acts on.
+    await open(page, "Title", [paragraph(LONG)]);
+    const start = 8;
+    await caretAt(page, start);
+    await page.keyboard.press("End");
+    const wrap = (await selection(page)).head;
+    expect(await lineTop(page, wrap + 1)).toBeGreaterThan(
+      await lineTop(page, start),
+    );
+
+    // End, then Shift+Home: back over the first line.
+    await page.keyboard.press("Shift+Home");
+    expect(await selection(page)).toMatchObject({ anchor: wrap, head: start });
+
+    // Shift+End twice: the second press stays at the first line's end.
+    await caretAt(page, start);
+    await page.keyboard.press("Shift+End");
+    await page.keyboard.press("Shift+End");
+    expect(await selection(page)).toMatchObject({ anchor: start, head: wrap });
+
+    // From inside the second line, Shift+End twice keeps the anchor.
+    const inSecond = wrap + 10;
+    await caretAt(page, inSecond);
+    await page.keyboard.press("Shift+End");
+    const secondEnd = (await selection(page)).head;
+    expect(secondEnd).toBeGreaterThan(inSecond);
+    await page.keyboard.press("Shift+End");
+    expect(await selection(page)).toMatchObject({
+      anchor: inSecond,
+      head: secondEnd,
+    });
+
+    // Shift+End to the wrap, then Shift+Home: back to the first line's
+    // start, anchor kept.
+    await caretAt(page, start + 5);
+    await page.keyboard.press("Shift+End");
+    expect(await selection(page)).toMatchObject({ head: wrap });
+    await page.keyboard.press("Shift+Home");
+    expect(await selection(page)).toMatchObject({
+      anchor: start + 5,
+      head: start,
+    });
   });
 
   test("Shift+Home in the title stays in the title", async ({ page }) => {

@@ -1,11 +1,20 @@
 import { Extension } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { type Selection as PmSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { adoptPendingSelection } from "@/extensions/pending-selection/adopt-pending-selection";
 
 type Alter = "move" | "extend";
 type Direction = "backward" | "forward";
+
+/**
+ * The selection a forward line move left, per view: its head sits at the
+ * end of a line, which at a soft wrap is the same position as the next
+ * line's start. The DOM keeps that caret's affinity, but a collapse loses
+ * it, so a backward move toward the anchor from there steps back a
+ * character first.
+ */
+const atLineEnd = new WeakMap<EditorView, PmSelection>();
 
 /**
  * Moves the caret (or the selection's head) to the start or end of the
@@ -22,9 +31,9 @@ export function moveToLineBoundary(
   alter: Alter,
   direction: Direction,
 ): boolean {
-  if (view.composing || !(view.state.selection instanceof TextSelection)) {
-    return false;
-  }
+  const before = view.state;
+  const current = before.selection;
+  if (view.composing || !(current instanceof TextSelection)) return false;
   const selection = (view.root as Document).getSelection?.();
   if (
     typeof selection?.modify !== "function" ||
@@ -33,13 +42,21 @@ export function moveToLineBoundary(
   ) {
     return false;
   }
-  const before = view.state;
-  if (alter === "extend") {
-    // On macOS, modify("extend") extends from the selection's edge and can
-    // swap the anchor (Shift+Home then Shift+End selected the whole line).
-    // Move the focus alone and keep the anchor where it was.
+  const { anchor, head } = current;
+  const towardAnchor = direction === "backward" ? head > anchor : head < anchor;
+  if (alter === "extend" && towardAnchor) {
+    // macOS extends a selection from its edge, not its focus, so moving the
+    // focus back toward the anchor would grow the other side or swap the
+    // anchor. Move the focus alone, then put the anchor back.
     const { anchorNode, anchorOffset } = selection;
     selection.collapse(selection.focusNode, selection.focusOffset);
+    if (
+      direction === "backward" &&
+      atLineEnd.get(view) === current &&
+      current.$head.nodeBefore?.isText
+    ) {
+      selection.modify("move", "backward", "character");
+    }
     selection.modify("move", direction, "lineboundary");
     const { focusNode, focusOffset } = selection;
     if (focusNode) {
@@ -51,12 +68,16 @@ export function moveToLineBoundary(
       );
     }
   } else {
-    selection.modify("move", direction, "lineboundary");
+    // A caret, or a focus moving away from the anchor: the focus is the
+    // edge every platform moves, with its line affinity intact.
+    selection.modify(alter, direction, "lineboundary");
   }
   adoptPendingSelection(view);
   // A handled key skips ProseMirror's "key" selection origin, so the read
   // selection would not scroll; the native key brings the caret into view.
   if (view.state !== before) view.dispatch(view.state.tr.scrollIntoView());
+  if (direction === "forward") atLineEnd.set(view, view.state.selection);
+  else atLineEnd.delete(view);
   return true;
 }
 
