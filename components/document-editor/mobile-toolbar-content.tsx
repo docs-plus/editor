@@ -198,7 +198,13 @@ export function MobileToolbarContent({
     current: mode,
   });
   if (nextMode !== mode) setMode(nextMode);
-  const onBarFocus = useCallback(() => setFocusInBar(true), []);
+  // Only focus in the bar's own DOM counts. React bubbles focus from the
+  // sheets (portals) through the bar too, and a sheet that unmounts with
+  // focus inside sends no blur React can deliver: the bar would think it
+  // held focus and never swap to the selection cells again (#365).
+  const onBarFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.target)) setFocusInBar(true);
+  }, []);
   const onBarBlur = useCallback((event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget;
     if (!(next instanceof Node && event.currentTarget.contains(next))) {
