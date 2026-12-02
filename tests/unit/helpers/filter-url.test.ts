@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import {
   decodeFilterParams,
@@ -143,69 +143,48 @@ describe("filter URL parameter names", () => {
   });
 });
 
+// The real happy-dom location and history: redefining `window.location`
+// would outlive this file, since every file shares one window in a serial
+// `bun test` run.
 describe("updateFilterUrl", () => {
-  let replaceStateSpy: ReturnType<typeof vi.spyOn>;
-
-  beforeEach(() => {
-    replaceStateSpy = vi
-      .spyOn(history, "replaceState")
-      .mockImplementation(() => {});
-  });
-
   afterEach(() => {
-    replaceStateSpy.mockRestore();
+    history.replaceState(null, "", "/");
   });
 
-  it("with slugs → calls replaceState with filter and mode params", () => {
-    Object.defineProperty(window, "location", {
-      value: { href: "http://localhost/", origin: "http://localhost" },
-      writable: true,
-      configurable: true,
-    });
+  it("with slugs → writes the filter and mode params", () => {
+    history.replaceState(null, "", "/");
     updateFilterUrl(["foo", "bar"], "or");
-    const url = replaceStateSpy.mock.calls[0][2] as string;
-    expect(url).toMatch(/filter=foo%7Cbar/);
-    expect(url).toContain("mode=or");
+    expect(location.search).toMatch(/filter=foo%7Cbar/);
+    expect(location.search).toContain("mode=or");
   });
 
-  it("with empty slugs → removes params", () => {
-    Object.defineProperty(window, "location", {
-      value: {
-        href: "http://localhost/?filter=old&mode=or",
-        origin: "http://localhost",
-      },
-      writable: true,
-      configurable: true,
-    });
+  it("with empty slugs → removes the params", () => {
+    history.replaceState(null, "", "/?filter=old&mode=or");
     updateFilterUrl([], "or");
-    const url = replaceStateSpy.mock.calls[0][2] as string;
-    expect(url).not.toContain("filter=");
-    expect(url).not.toContain("mode=");
+    expect(location.search).not.toContain("filter=");
+    expect(location.search).not.toContain("mode=");
+  });
+
+  it("keeps history.state", () => {
+    const state = { doc: "kept" };
+    history.replaceState(state, "", "/");
+    updateFilterUrl(["foo"], "and");
+    expect(history.state).toEqual(state);
   });
 });
 
 describe("readFilterUrl", () => {
-  beforeEach(() => {
-    Object.defineProperty(window, "location", {
-      value: new URL("http://localhost/"),
-      writable: true,
-    });
+  afterEach(() => {
+    history.replaceState(null, "", "/");
   });
 
   it("returns decoded params from window.location.search", () => {
-    Object.defineProperty(window, "location", {
-      value: new URL("http://localhost/?filter=hello%7Cworld&mode=and"),
-      writable: true,
-    });
-    const result = readFilterUrl();
-    expect(result).toEqual({ slugs: ["hello", "world"], mode: "and" });
+    history.replaceState(null, "", "/?filter=hello%7Cworld&mode=and");
+    expect(readFilterUrl()).toEqual({ slugs: ["hello", "world"], mode: "and" });
   });
 
   it("returns null when no filter param", () => {
-    Object.defineProperty(window, "location", {
-      value: new URL("http://localhost/"),
-      writable: true,
-    });
+    history.replaceState(null, "", "/");
     expect(readFilterUrl()).toBeNull();
   });
 });
