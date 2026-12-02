@@ -372,8 +372,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (each side measured twice; the first half alone was +49 B). Review:
  *   replaying only into the menu it found, not any open menu, +12 B
  *   (403,342 → 403,354 B gz). 11,417 + 87 = 11,504.
+ * - Keys on the moved selection (`test/flaky-387-380`, #387): +56 B.
+ *   `KeydownSelectionSync`, a key handler ahead of every keymap that reads
+ *   a selection the browser moved but ProseMirror has not yet seen (its
+ *   `selectionchange` still queued behind the key), with #380's
+ *   `useEActionReason` fix in the same measurement. Clean builds, no
+ *   flags, on `main` at ed9f1b6: +25,466 → +25,522 B. 11,504 + 56 = 11,560.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_504;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_560;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
