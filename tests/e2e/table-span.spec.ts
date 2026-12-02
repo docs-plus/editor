@@ -481,27 +481,16 @@ test.describe("collaboration", () => {
     );
   });
 
-  test("a stored table of 5,000 colspan-1,000 rows opens and takes remote changes at once", async ({
-    page,
-  }) => {
-    // Every cell narrows. One step per cell took 3.1 s to open and 2.4 s
-    // per remote keystroke: each change hands the table back raw.
-    const { docId, ms } = await openStored(
-      page,
-      tableJSON(
-        Array.from({ length: 5000 }, (): [number, string][] => [[1000, ""]]),
-      ),
-    );
-    // Page load included: 1.3 to 2 s here, 3.6 s before.
-    expect(ms).toBeLessThan(budget(3000));
-    const { cols } = await readTable(page);
-    expect(cols).toBeLessThan(1000);
-
+  /**
+   * The milliseconds each of `count` remote keystrokes in the title takes
+   * to reach the page, written by a raw client to `docId`.
+   */
+  async function remoteKeystrokes(page: Page, docId: string, count = 3) {
     const writer = await connect(docId);
     const title = (writer.doc.getXmlFragment("default").get(0) as Y.XmlElement)
       .firstChild as Y.XmlText;
     const times: number[] = [];
-    for (let i = 1; i <= 3; i += 1) {
+    for (let i = 1; i <= count; i += 1) {
       const start = Date.now();
       title.insert(0, "a");
       await page.waitForFunction(
@@ -515,12 +504,64 @@ test.describe("collaboration", () => {
       times.push(Date.now() - start);
     }
     writer.provider.destroy();
-    times.sort((a, b) => a - b);
+    return times.sort((a, b) => a - b);
+  }
+
+  test("a stored table of 5,000 colspan-1,000 rows opens and takes remote changes at once", async ({
+    page,
+  }) => {
+    // Every cell narrows. One step per cell took 3.1 s to open and 2.4 s
+    // per remote keystroke: each change hands the table back raw.
+    const rows = (colspan: number) =>
+      tableJSON(
+        Array.from({ length: 5000 }, (): [number, string][] => [[colspan, ""]]),
+      );
+    // Open includes the page load, which swings with the machine's load,
+    // so it is measured against the same table without spans, opened in
+    // the same run. The remote keystrokes are the sharp check.
+    const baseline = await openStored(page, rows(1));
+    const { docId, ms } = await openStored(page, rows(1000));
+    expect(ms).toBeLessThan(baseline.ms + budget(1500));
+    const { cols } = await readTable(page);
+    expect(cols).toBeLessThan(1000);
+
+    const times = await remoteKeystrokes(page, docId);
     console.info(
-      `5,000 narrowed rows: open ${ms} ms, remote changes ${times.join(", ")} ms`,
+      `5,000 narrowed rows: open ${ms} ms (${baseline.ms} ms without spans), remote changes ${times.join(", ")} ms`,
     );
     expect(times[1]).toBeLessThan(budget(500));
     expect((await readTable(page)).cols).toBe(cols);
+  });
+
+  test("a narrowed table under a rowspan takes remote changes at once", async ({
+    page,
+  }) => {
+    // A cell of colspan 999 with a rowspan over 14,000 one-cell rows, and
+    // one more cell beside it, so nothing is filled in. It narrows, and a
+    // new bounded table on each remote change made prosemirror-tables map
+    // it again, quadratic in rows under a rowspan: 1.7 to 2 s per
+    // keystroke at 19,500 rows.
+    const height = 14_000;
+    const table = tableJSON(
+      Array.from({ length: height }, (_, r): [number, string][] =>
+        r === 0
+          ? [
+              [999, "wide"],
+              [1, "x"],
+            ]
+          : [[1, ""]],
+      ),
+    );
+    const head = table.content?.[0]?.content?.[0];
+    if (head) head.attrs = { ...head.attrs, rowspan: height };
+    const { docId, ms } = await openStored(page, table);
+    expect((await readTable(page)).cols).toBeLessThan(1000);
+
+    const times = await remoteKeystrokes(page, docId);
+    console.info(
+      `${height} rows under a narrowed rowspan: open ${ms} ms, remote changes ${times.join(", ")} ms`,
+    );
+    expect(times[1]).toBeLessThan(budget(400));
   });
 
   test("an honest sheet below 300 hostile tables opens the same as when it was there first", async ({
