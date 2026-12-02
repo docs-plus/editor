@@ -9,6 +9,40 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: the nightly is green again
+
+#### Tests
+
+- **Palette and "/" menu budgets:** the nightly's production-build
+  budgets failed since 2026-12-01. The palette's first Alt+/ grew from
+  17,094 B to 23,252 B gz and the "/" menu from 6,999 B to 9,786 B gz,
+  all of it shipped features: the ICU formatter both need for their
+  plural messages (`lib/i18n/format.ts`, about 1.86 KB each), the
+  palette's page and view preferences, Print, the shortcut sheet,
+  templates and "Linked from", and the keyboard-inset store the "/" menu
+  follows. Budgets raised to 23 KB and 10 KB (byte budgets never block
+  features, owner decision of 2026-11-22).
+- **Serial unit run:** the nightly also runs every unit file in one
+  process, where four tests failed because earlier files leaked state:
+  `filter-url.test.ts` replaced `window.location` for good (pseudo-locale
+  boot, the Settings window's `?pane=`), `heading-fold-storage-key.test.ts`
+  left an Awareness interval running that delayed `setImmediate` by up to
+  a second (`copyLibraryBatched` timed out), and `word-count-host.test.tsx`
+  left its sheet open for a later file to break (`link-picker.test.ts`).
+  Each now cleans up after itself. So do the files a local run's order
+  exposed: two more that leaked an Awareness, the library index contract
+  harness (it left each case's index live, which also timed out
+  `copyLibraryBatched`), and `settings-window.test.tsx` and
+  `web-settings.test.ts` (they left the theme-color meta and a running
+  prefs runtime for `theme.test.ts`). The copy tests now yield to a timer:
+  under `bun test` a `setImmediate` sometimes waits for the next pending
+  timer, so timers other files leave behind could stall a copy.
+- **AggregateError in every unit run:** importing `@playwright/test` under
+  happy-dom made its bundled source-map-support send sync XHRs, which
+  happy-dom runs in a child process that crashed on the refused
+  connection. The test setup now answers sync requests with a 404 in
+  process.
+
 ### Fixed: a quick release onto Trash or Pinned drops in Safari (#374)
 
 #### Fixed

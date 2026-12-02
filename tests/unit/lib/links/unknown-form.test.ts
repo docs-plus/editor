@@ -90,11 +90,19 @@ function hrefsIn(ydoc: Y.Doc): string[] {
 
 let editor: Editor | undefined;
 let handle: LinkHostHandle | undefined;
+/** Each test's Y.Doc; destroying it destroys its Awareness and interval. */
+const docs: Y.Doc[] = [];
+const awarenessFor = (ydoc: Y.Doc) => {
+  docs.push(ydoc);
+  return new Awareness(ydoc);
+};
+
 afterEach(() => {
   editor?.destroy();
   handle?.dispose();
   editor = undefined;
   handle = undefined;
+  for (const doc of docs.splice(0)) doc.destroy();
 });
 
 describe("unknown link forms", () => {
@@ -112,7 +120,7 @@ describe("unknown link forms", () => {
     });
     editor = new Editor({
       element: document.createElement("div"),
-      extensions: extensionsFor(ydoc, new Awareness(ydoc), handle.host),
+      extensions: extensionsFor(ydoc, awarenessFor(ydoc), handle.host),
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -173,7 +181,7 @@ describe("unknown link forms", () => {
     });
     editor = new Editor({
       element: document.createElement("div"),
-      extensions: extensionsFor(ydoc, new Awareness(ydoc), handle.host),
+      extensions: extensionsFor(ydoc, awarenessFor(ydoc), handle.host),
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     const view = editor.view;
@@ -238,7 +246,7 @@ describe("unknown link forms", () => {
     const ydoc = new Y.Doc();
     editor = new Editor({
       element: document.createElement("div"),
-      extensions: extensionsFor(ydoc, new Awareness(ydoc), handle.host),
+      extensions: extensionsFor(ydoc, awarenessFor(ydoc), handle.host),
     });
     editor.commands.setContent(CONTENT);
     editor.commands.selectAll();
