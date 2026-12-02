@@ -3,7 +3,8 @@
  * macOS browsers apply the Cocoa bindings (Playwright too, on a Mac host):
  * Shift+Home selected to the start of the document, which with an empty
  * title is inside the title, and Home only scrolled. On Linux and Windows
- * the browser already moved by line; these tests hold on every platform.
+ * the browser already moved by line; these tests hold on every platform
+ * except the stale line-end case, which runs only on macOS.
  * The extension handles the keys only on macOS (and hands the moved
  * selection to ProseMirror inside the keydown); on Linux and Windows these
  * tests pin the browser's own keys, so selections are read after flushing
@@ -314,13 +315,16 @@ test.describe("Home and End keys (#401)", () => {
     // End leaves the caret at a line end; keys this extension doesn't
     // handle (⌘←, Shift+↓) then move the selection. Shift+Home must not
     // step back as if the head were still at that line end.
+    test.skip(
+      process.platform !== "darwin",
+      "LineBoundaryKeys runs only on macOS; elsewhere the browser's own Shift+Home leaves the wrap",
+    );
     await open(page, "Title", [paragraph(LONG)]);
     const start = 8;
     await caretAt(page, start);
     await page.keyboard.press("End");
     const wrap = (await selection(page)).head;
-    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
-    await page.keyboard.press(mac ? "Meta+ArrowLeft" : "Home");
+    await page.keyboard.press("Meta+ArrowLeft");
     expect(await selection(page)).toMatchObject({ head: start });
     await page.keyboard.press("Shift+ArrowDown");
     const extended = await selection(page);

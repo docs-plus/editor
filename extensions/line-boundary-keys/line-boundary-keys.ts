@@ -21,7 +21,9 @@ type Direction = "backward" | "forward";
  * first. Plugin state rather than a DOM or position match: a
  * collaborator's edit (a y-sync transaction) keeps it wherever their caret
  * splits the text, and any other selection or document change (a click,
- * an arrow key, a selection-handle drag, typing) clears it. A head put at
+ * an arrow key, a selection-handle drag, typing) clears it. Yjs undo and
+ * redo are y-sync transactions too, so they keep it; stepping back from
+ * a restored head lands on the line the selection ends on. A head put at
  * a wrap some other way (Shift+→, Shift+click) is not known here, and
  * Shift+Home from it stays on the next line: a limit of the macOS path,
  * where the native key selected to the document's start.
