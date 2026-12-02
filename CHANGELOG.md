@@ -30,13 +30,16 @@ since the previous tag.
   into view as the native key does. A node or table-cell selection, an
   IME composition and a browser without `Selection.modify` keep the
   browser's key. ⌘↑ and ⌘↓ (Ctrl+Home and Ctrl+End elsewhere) still go
-  to the document's start and end. Editor chunk: +276 B gz.
+  to the document's start and end. Editor chunk: +360 B gz.
 
 #### Tests
 
 - `line-boundary-keys.spec.ts` (Chromium and WebKit): the #401 document,
-  Home and End, soft wraps, and the title; unit twin
-  `tests/unit/extensions/line-boundary-keys.test.ts`.
+  Home and End, soft wraps, Shift-key sequences at a soft wrap, the
+  anchor kept over Shift+Home then Shift+End, a scrolled-away caret
+  brought back into view, and the title; unit twin
+  `tests/unit/extensions/line-boundary-keys.test.ts` (adds the anchor and
+  scroll cases).
 - slash-menu's closed-menu Home and End test now expects the editor to
   take both keys (it pinned them as unprevented).
 
