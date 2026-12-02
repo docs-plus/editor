@@ -436,6 +436,10 @@ test.describe("Markdown paste hint (E2)", () => {
     await shot(page, "paste-hint-light");
     await expect(pill(page)).toBeHidden({ timeout: 10_000 });
     await pasteAsFormatting(page, "Second", "## Again\n\n- two", "Again");
+    // Every try landed before the next, so only the last is a heading.
+    await expect(page.locator(".tiptap h2", { hasText: "Again" })).toHaveCount(
+      1,
+    );
     await page.waitForTimeout(500);
     await expect(pill(page)).toBeHidden();
     // Kept across reloads.
