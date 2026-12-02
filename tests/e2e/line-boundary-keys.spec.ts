@@ -1,0 +1,150 @@
+/**
+ * Home, End, Shift+Home and Shift+End act on the current visual line (#401).
+ * macOS browsers apply the Cocoa bindings (Playwright too, on a Mac host):
+ * Shift+Home selected to the start of the document, which with an empty
+ * title is inside the title, and Home only scrolled. On Linux and Windows
+ * the browser already moved by line; these tests hold on every platform.
+ * Selections are read right after each key, with no wait: the extension
+ * hands the moved selection to ProseMirror inside the keydown.
+ */
+import { expect, type Page, test } from "@playwright/test";
+
+import { EditorPage } from "./helpers/editor-page";
+
+const LONG =
+  "This paragraph is long enough to wrap onto several visual lines at the " +
+  "test viewport's width, so Home and End must stop at the soft wraps and " +
+  "never at the paragraph's own start or end. Another sentence makes sure " +
+  "of a third line, and one more sentence makes sure of a fourth one too.";
+
+const paragraph = (text?: string) => ({
+  type: "paragraph",
+  ...(text ? { content: [{ type: "text", text }] } : {}),
+});
+
+async function open(page: Page, title: string, body: object[]) {
+  const editor = new EditorPage(page);
+  await editor.goto();
+  await editor.waitForSync();
+  await editor.setContent({
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 1 },
+        ...(title ? { content: [{ type: "text", text: title }] } : {}),
+      },
+      ...body,
+    ],
+  });
+}
+
+/** ProseMirror's selection, and the text it covers. */
+const selection = (page: Page) =>
+  page.evaluate(() => {
+    const editor = window.__tiptap_editor;
+    if (!editor) throw new Error("no editor");
+    const { doc, selection } = editor.state;
+    const { from, to, anchor, head } = selection;
+    return { from, to, anchor, head, text: doc.textBetween(from, to) };
+  });
+
+/**
+ * Puts the caret at `pos` and focuses the editor. Tiptap's `focus()` sets
+ * the DOM selection again in the next frame; a key pressed before that
+ * frame would be undone by it.
+ */
+const caretAt = (page: Page, pos: number) =>
+  page.evaluate(
+    (at) =>
+      new Promise<void>((resolve) => {
+        window.__tiptap_editor?.chain().focus().setTextSelection(at).run();
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+    pos,
+  );
+
+/** The top of the line box at `pos`, for "same visual line" checks. */
+const lineTop = (page: Page, pos: number) =>
+  page.evaluate((at) => {
+    const editor = window.__tiptap_editor;
+    if (!editor) throw new Error("no editor");
+    return Math.round(editor.view.coordsAtPos(at).top);
+  }, pos);
+
+test.describe("Home and End keys (#401)", () => {
+  test("Shift+Home on the last line stops at its start, not in the empty title", async ({
+    page,
+  }) => {
+    // Empty title (1), empty paragraph (3), "floor check" at 5–16: the
+    // share-view document where #401 was seen.
+    await open(page, "", [paragraph(), paragraph("floor check")]);
+    await caretAt(page, 16);
+
+    await page.keyboard.press("Shift+Home");
+    expect(await selection(page)).toMatchObject({
+      anchor: 16,
+      head: 5,
+      text: "floor check",
+    });
+    // The bubble's selection and ProseMirror's agree.
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+      "floor check",
+    );
+  });
+
+  test("Home and End move the caret to the line's start and end", async ({
+    page,
+  }) => {
+    await open(page, "", [paragraph(), paragraph("floor check")]);
+    await caretAt(page, 10);
+
+    await page.keyboard.press("Home");
+    expect(await selection(page)).toMatchObject({ from: 5, to: 5 });
+    await page.keyboard.press("End");
+    expect(await selection(page)).toMatchObject({ from: 16, to: 16 });
+  });
+
+  test("Shift+Home and Shift+End stop at soft wraps", async ({ page }) => {
+    await open(page, "Title", [paragraph(LONG)]);
+    // The paragraph's text runs from 8 to 8 + LONG.length.
+    const start = 8;
+    const end = start + LONG.length;
+    expect(await lineTop(page, end)).toBeGreaterThan(
+      await lineTop(page, start),
+    );
+
+    // From the paragraph's end: back to the start of its last visual line.
+    await caretAt(page, end);
+    await page.keyboard.press("Shift+Home");
+    const last = await selection(page);
+    expect(last.anchor).toBe(end);
+    expect(last.head).toBeGreaterThan(start);
+    expect(await lineTop(page, last.head)).toBe(await lineTop(page, end));
+
+    // From the paragraph's start: to the end of its first visual line.
+    await caretAt(page, start);
+    await page.keyboard.press("Shift+End");
+    const first = await selection(page);
+    expect(first.anchor).toBe(start);
+    expect(first.head).toBeLessThan(end);
+    expect(first.text.length).toBeGreaterThan(0);
+    expect(await lineTop(page, first.head - 1)).toBe(
+      await lineTop(page, start),
+    );
+
+    // Home and End from inside the first line keep to that line.
+    await caretAt(page, start + 3);
+    await page.keyboard.press("End");
+    expect((await selection(page)).head).toBe(first.head);
+    await page.keyboard.press("Home");
+    expect((await selection(page)).head).toBe(start);
+  });
+
+  test("Shift+Home in the title stays in the title", async ({ page }) => {
+    await open(page, "Title", [paragraph("body")]);
+    await caretAt(page, 6);
+    await page.keyboard.press("Shift+Home");
+    expect(await selection(page)).toMatchObject({ from: 1, to: 6 });
+  });
+});

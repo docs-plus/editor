@@ -385,7 +385,8 @@ test.describe("slash menu", () => {
     await expectActiveOption(page, 0);
     expect(await editorFocused(page)).toBe(true);
 
-    // Closed: Home and End reach the editor again, unprevented.
+    // Closed: Home and End reach the editor again, whose line keys
+    // (`LineBoundaryKeys`, #401) take them, not the menu's listener.
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
     await page.evaluate(() => {
@@ -395,8 +396,6 @@ test.describe("slash menu", () => {
         seen.push({ key: event.key, prevented: event.defaultPrevented });
       });
     });
-    // The browser moves the DOM caret; ProseMirror reads it on the
-    // asynchronous `selectionchange`, so the state catches up a beat later.
     await pressCaretKey(page, "Home");
     await expect
       .poll(() => caretBlock(page))
@@ -410,8 +409,8 @@ test.describe("slash menu", () => {
         () => (window as unknown as { __keys: unknown[] }).__keys,
       ),
     ).toEqual([
-      { key: "Home", prevented: false },
-      { key: "End", prevented: false },
+      { key: "Home", prevented: true },
+      { key: "End", prevented: true },
     ]);
     await expect(menu(page)).toHaveCount(0);
   });
