@@ -40,16 +40,25 @@ since the previous tag.
   first so a later change can't widen one, and rebuilding the changed
   tables in one replace step (a stored table of 5,000 narrowed rows took
   3.1 s to open and 2.4 s per remote keystroke with a step per cell; it
-  now takes 1.3 s with page load and under 20 ms). A change from Yjs is shown
+  now opens about as fast as the same table without spans and takes
+  10 to 100 ms per remote keystroke). y-tiptap hands a narrowed table
+  back raw on every remote change, so the guard keeps each raw table's
+  last bound and gives the same node back when the table meets the same
+  budget; a new node each time made prosemirror-tables map it again,
+  quadratic in rows under a rowspan (a colspan-999 cell spanning 19,500
+  rows took 1.7 to 2 s per remote keystroke; now about 25 ms at 14,000
+  rows). A change from Yjs is shown
   bounded without writing to Yjs, so it also works in a read-only
   window, and a writable window saves it with its next edit; a bound
   after a local change joins that change's undo step. HTML export, the
   desktop's previews (version history, daily copies, templates) and
   Markdown export read stored spans through the same bound. The parse
-  reads each `<table>` once, and a cell outside its table's rows (a DOM
-  the HTML parser didn't fix up) spans nothing.
-- **Editor chunk:** +1,836 B gz (403,597 → 405,433 B, clean builds); the
-  ledger rises by the same amount, to 13,584 B.
+  reads each `<table>` once per parse (a later parse of a live document
+  bounds it afresh, so a cell ProseMirror drew again keeps its spans),
+  and a cell outside its table's rows (a DOM the HTML parser didn't fix
+  up) spans nothing.
+- **Editor chunk:** +1,984 B gz (403,597 → 405,581 B, clean builds); the
+  ledger rises by the same amount, to 13,732 B.
 
 ### Import: long Word tables are sliced by rows instead of refused
 
