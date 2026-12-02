@@ -1,6 +1,7 @@
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import { markPendingRewritten } from "@/lib/security/sync-step2-pending";
 import { pendingByClient } from "@/lib/security/update-overlap";
 import {
   createMapKeyResolver,
@@ -39,16 +40,20 @@ import {
  * update would release it instead. An item the update writes is refused.
  * A pending struct the update releases is not the sender's doing (anyone
  * can anchor one on another person's next clock, even under that person's
- * client id), so the update is never refused for it:
- * - it is collected before the update is applied: a GC over its clocks,
- *   which Yjs keeps out of every chain. A copy of it the update carries is
- *   a release, not a write (a client that held the struct pending re-sends
- *   it): the overlap check has already matched it against the pending
- *   copy, and the GC makes both duplicates;
- * - when that GC would also cover clocks the update writes (a struct
- *   planted at the sender's own next clocks), the planted client's pending
- *   structs are dropped instead, so the sender's own clocks land and its
- *   next ones stay free.
+ * client id, above that person's own pending structs), so only its own
+ * clocks are taken out, before the update is applied:
+ * - the update writes for its client (its sender most likely holds the id
+ *   the forger took): that client's pending structs are cut at the entry,
+ *   so the honest ones below it land and the sender's next clocks stay
+ *   free;
+ * - nobody re-sends it: it becomes a GC of the same clocks inside the
+ *   pending structs, which Yjs keeps out of every chain once released;
+ * - the update carries a copy (a client that held the struct pending
+ *   re-sends it): a GC applied first, which must start at the client's
+ *   state, so the overlap check's match and the GC make both duplicates.
+ *   When clocks below it are pending or written by the update, that GC
+ *   would take them too, so the update is refused: only a device copy
+ *   synced while sync step 2 still sent pending structs can do that.
  *
  * Clients never hold the server's pending structs (`sync-step2-pending.ts`
  * leaves them out of sync step 2), so every client sees only the outcome.
@@ -130,6 +135,18 @@ export class ClockRuns {
     return false;
   }
 
+  /** Whether some clock of `client` in `[from, to)` is in these runs. */
+  overlaps(client: number, from: number, to: number): boolean {
+    const list = this.list(client);
+    if (!list) return false;
+    const index = this.firstEndingAfter(list, from);
+    return index * 2 < list.length && list[index * 2] < to;
+  }
+
+  isEmpty(): boolean {
+    return this.runs.size === 0;
+  }
+
   /** The first and last clock of `client`'s runs, or null without any. */
   bounds(client: number): [number, number] | null {
     const list = this.list(client);
@@ -206,23 +223,36 @@ export type MapEntryCheck = {
   /** An item the update writes is a forged map entry: refuse the update. */
   forged: boolean;
   /**
-   * Pending structs the update releases as forged map entries, per client:
-   * the end of the clocks to collect (see {@link collectPendingEntries}).
+   * Released pending structs whose copy the update carries, per client: the
+   * end of a GC from the client's state, applied before the update
+   * ({@link collectPendingEntries}).
    */
   collect: Map<number, number>;
   /**
-   * Clients whose pending structs to drop instead, because collecting would
-   * cover clocks the update writes (see {@link dropPendingClients}).
+   * Released pending structs of a client the update writes for, per
+   * client: the clock its pending structs are cut from
+   * ({@link rewritePendingStructs}).
    */
-  drop: Set<number>;
+  cut: Map<number, number>;
+  /**
+   * Released pending structs nobody re-sends: their own clocks, turned into
+   * GCs inside the pending structs ({@link rewritePendingStructs}).
+   */
+  replace: ClockRuns;
 };
 
-const nothingFound = (): MapEntryCheck => ({
+/** Nothing found: an empty {@link MapEntryCheck}. */
+export const noMapEntries = (): MapEntryCheck => ({
   forged: false,
   collect: new Map(),
-  drop: new Set(),
+  cut: new Map(),
+  replace: new ClockRuns(),
 });
-const forged = (): MapEntryCheck => ({ ...nothingFound(), forged: true });
+const forged = (): MapEntryCheck => ({ ...noMapEntries(), forged: true });
+
+/** Whether {@link checkMapEntries} found pending structs to deal with. */
+export const hasPendingEntries = (check: MapEntryCheck): boolean =>
+  check.collect.size > 0 || check.cut.size > 0 || !check.replace.isEmpty();
 
 /** Whether integrating the update would let Yjs retry its pending structs. */
 function releasesPending(
@@ -235,6 +265,17 @@ function releasesPending(
     if (integrableEnd(client) > clock) return true;
   return false;
 }
+
+/** A client's released forged entries, in {@link checkMapEntries}. */
+type Released = {
+  /** The first clock past the server's state. */
+  from: number;
+  end: number;
+  /** The update carries a copy of one of them. */
+  copied: boolean;
+  /** Each entry's clocks past the server's state. */
+  runs: [number, number][];
+};
 
 /**
  * Checks the map entries an update writes, and those it releases from the
@@ -281,39 +322,55 @@ export function checkMapEntries(
     written.anyOutside(client, from, to, held);
   const deleted = deletedRuns(ds);
   const keys = createMapKeyResolver(document, lookup);
-  const collect = new Map<number, number>();
+  const released = new Map<number, Released>();
   for (const item of structs) {
     if (!(item instanceof Y.Item)) continue;
     const { client, clock } = item.id;
     const state = lookup.serverState(client);
     if (!isForgedMapEntry(item, keys, state, deleted)) continue;
     if (writes(client, clock, clock + item.length)) return forged();
-    // A released pending struct, integrated by this update.
-    if (lookup.findInUpdate(item.id) === item)
-      collect.set(
-        client,
-        Math.max(collect.get(client) ?? 0, clock + item.length),
-      );
+    // Otherwise a released pending struct, integrated by this update.
+    if (lookup.findInUpdate(item.id) !== item) continue;
+    const from = Math.max(clock, state);
+    const to = clock + item.length;
+    const entry = released.get(client) ?? {
+      from,
+      end: to,
+      copied: false,
+      runs: [],
+    };
+    entry.from = Math.min(entry.from, from);
+    entry.end = Math.max(entry.end, to);
+    entry.copied ||= written.overlaps(client, from, to);
+    entry.runs.push([from, to]);
+    released.set(client, entry);
   }
-  if (collect.size === 0) return nothingFound();
-  // Collecting starts at the client's state (a gap would keep the GC
-  // pending): clocks the update writes there would be dropped with it.
-  const drop = new Set<number>();
-  for (const [client, end] of collect) {
-    if (!writes(client, own.serverState(client), end)) continue;
-    // The sender's own clocks below a struct planted on its next ones:
-    // drop the planted client's pending structs, so those clocks land.
-    // That needs every clock the update writes for the client below them;
-    // a copy of a planted struct comes only from a client that synced
-    // the server's pending structs, which no client is sent any more.
-    const writtenBounds = written.bounds(client);
-    const heldBounds = held.bounds(client);
-    if (!writtenBounds || !heldBounds || writtenBounds[1] > heldBounds[0])
-      return forged();
-    collect.delete(client);
-    drop.add(client);
+  if (released.size === 0) return noMapEntries();
+  // Only the forged structs' own clocks go: clocks below them can be the
+  // honest pending structs of the client whose id the forger took.
+  const found = noMapEntries();
+  for (const [client, { from, end, copied, runs }] of released) {
+    const state = own.serverState(client);
+    if (copied) {
+      // A copy (from a client that synced the server's pending structs,
+      // which no client is sent any more) integrates before the pending
+      // structs: only a GC applied first stops it, and that GC starts at
+      // the client's state. Clocks below the entry or the update's own
+      // clocks would be collected with it, so that update is refused.
+      if (from > state || writes(client, state, end)) return forged();
+      found.collect.set(client, end);
+    } else if (written.bounds(client)) {
+      // The update writes for the client, so its sender most likely holds
+      // that id (the forger took it): cut its pending structs at the
+      // entry, so the clocks below land and its next clocks stay free.
+      found.cut.set(client, from);
+    } else {
+      // Someone else released it: a GC of its clocks, in the pending
+      // structs, integrates after the clocks below it.
+      for (const [start, to] of runs) found.replace.add(client, start, to);
+    }
   }
-  return { forged: false, collect, drop };
+  return found;
 }
 
 /** Transaction origin of {@link collectPendingEntries}. */
@@ -322,11 +379,10 @@ export const MAP_ENTRY_COLLECT_ORIGIN = "map-entry-collect";
 /**
  * Collects pending structs before the update that releases them is
  * applied: a GC from each client's state to the end in `collect`
- * integrates at once, so Yjs skips the pending copies (and any copy the
- * update carries) as duplicates and discards whatever hangs off them.
- * Clocks of the same client below a forged struct are collected with it:
- * they are the forger's, and a gap would keep the GC pending. Returns the
- * clocks collected.
+ * integrates at once, so Yjs skips the pending copies and the copy the
+ * update carries as duplicates and discards whatever hangs off them.
+ * {@link checkMapEntries} asks for it only when the entries start at the
+ * client's state. Returns the clocks collected.
  */
 export function collectPendingEntries(
   document: Y.Doc,
@@ -338,6 +394,7 @@ export function collectPendingEntries(
     if (end > state) runs.push([client, state, end - state]);
   }
   if (runs.length === 0) return 0;
+  markPendingRewritten(document);
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, runs.length);
   for (const [client, clock, length] of runs) {
@@ -356,32 +413,80 @@ export function collectPendingEntries(
   return runs.reduce((sum, [, , length]) => sum + length, 0);
 }
 
+type PendingStruct = Y.Item | Y.GC | Y.Skip;
+
 /**
- * Drops every pending struct of `clients` from the server's document
- * before the update is applied, so the update's own clocks for those
- * clients land and their next clocks stay free for their writer. Nobody
- * else holds the dropped structs: sync step 2 leaves pending structs out.
- * Returns the clocks dropped.
+ * Rewrites the server's pending structs before the update that releases
+ * them is applied, touching no other clock:
+ * - `cut`: a client's pending structs from that clock on are dropped, so
+ *   the update's own clocks for it land and its next clocks stay free for
+ *   its writer. Nobody else holds them: sync step 2 leaves pending structs
+ *   out;
+ * - `replace`: a pending struct in these runs becomes a GC of the same
+ *   clocks. It integrates when the update releases it, after the honest
+ *   structs below it, and Yjs discards whatever hangs off it; the server
+ *   broadcasts the GC, so a copy synced before sync step 2 left pending
+ *   structs out converges too.
+ *
+ * Returns the clocks dropped and collected.
  */
-export function dropPendingClients(
+export function rewritePendingStructs(
   document: Y.Doc,
-  clients: ReadonlySet<number>,
-): number {
+  cut: ReadonlyMap<number, number>,
+  replace: ClockRuns,
+): { dropped: number; collected: number } {
   const { store } = document;
   const pending = store.pendingStructs;
-  if (!pending || clients.size === 0) return 0;
-  let dropped = 0;
-  for (const client of clients)
-    for (const struct of pendingByClient(document)?.get(client) ?? [])
-      dropped += struct.length;
-  // A state vector past every clock: the diff keeps none of theirs.
-  const past = new Map<number, number>();
-  for (const client of clients) past.set(client, Number.MAX_SAFE_INTEGER);
-  const update = Y.diffUpdateV2(pending.update, Y.encodeStateVector(past));
+  const result = { dropped: 0, collected: 0 };
+  if (!pending || (cut.size === 0 && replace.isEmpty())) return result;
+  const kept = new Map<number, PendingStruct[]>();
+  for (const struct of Y.decodeUpdateV2(pending.update).structs) {
+    const { client, clock } = struct.id;
+    const end = clock + struct.length;
+    const from = cut.get(client);
+    if (from !== undefined && end > from) {
+      // Only the entry itself can start below the cut (its first clocks
+      // are already integrated), so nothing kept is split.
+      if (!(struct instanceof Y.Skip))
+        result.dropped += end - Math.max(clock, from);
+      continue;
+    }
+    let next: PendingStruct = struct;
+    if (struct instanceof Y.Item && replace.overlaps(client, clock, end)) {
+      next = new Y.GC(struct.id, struct.length);
+      result.collected += struct.length;
+    }
+    const list = kept.get(client) ?? [];
+    list.push(next);
+    kept.set(client, list);
+  }
+  for (const [client, list] of kept) {
+    while (list.at(-1) instanceof Y.Skip) list.pop();
+    if (list.length === 0) kept.delete(client);
+  }
+  markPendingRewritten(document);
+  // `missing` only says when to retry: a stale entry costs a retry.
   store.pendingStructs =
-    Y.parseUpdateMetaV2(update).to.size === 0
+    kept.size === 0
       ? null
-      : // `missing` only says when to retry: a stale entry costs a retry.
-        { missing: pending.missing, update };
-  return dropped;
+      : { missing: pending.missing, update: encodePending(kept) };
+  return result;
+}
+
+/**
+ * Pending structs in Yjs's V2 encoding, as `integrateStructs` writes them:
+ * per client, contiguous structs (Skips fill gaps), then no deletes
+ * (pending structs never carry any; `pendingDs` holds those).
+ */
+function encodePending(byClient: ReadonlyMap<number, PendingStruct[]>) {
+  const encoder = new Y.UpdateEncoderV2();
+  encoding.writeVarUint(encoder.restEncoder, byClient.size);
+  for (const [client, list] of byClient) {
+    encoding.writeVarUint(encoder.restEncoder, list.length);
+    encoder.writeClient(client);
+    encoding.writeVarUint(encoder.restEncoder, list[0].id.clock);
+    for (const struct of list) struct.write(encoder, 0);
+  }
+  encoding.writeVarUint(encoder.restEncoder, 0);
+  return encoder.toUint8Array();
 }

@@ -6,12 +6,13 @@
  * pending structs kept `level="forged"` live and dropped it for every fresh
  * client.
  *
- * The guard refuses an update writing such an entry, and collects one that
- * an update releases from pending (`map-entry-shape.ts`), or drops it when
- * it was planted on the sender's own next clocks. Honest traffic (sets,
- * undo and redo, re-sends, text typed before a sync step 2, a reconnect
- * that re-sends a planted struct) passes untouched, and the check stays
- * linear (#399 review).
+ * The guard refuses an update writing such an entry, and takes out only
+ * the clocks of one that an update releases from pending
+ * (`map-entry-shape.ts`): a GC, or a cut of the pending structs when it was
+ * planted on a client id the update writes for. Honest traffic (sets, undo
+ * and redo, re-sends, text typed before a sync step 2, a reconnect that
+ * re-sends a planted struct, honest pending structs below a planted one)
+ * passes untouched, and the check stays linear (#399 review).
  *
  * Timed, so it runs serially (`SERIAL_FILES` in `scripts/unit-tests.ts`).
  */
@@ -519,6 +520,207 @@ describe("a forged entry planted on the sender's own next clocks", () => {
       const step2 = Y.encodeStateAsUpdate(legacy, Y.encodeStateVector(server));
       expect(await send(step2)).toBe("schema_rejected");
       expect(level(server)).toBe(1);
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("honest pending structs below a planted entry", () => {
+  /**
+   * The re-check's repro: a restart lost Alice's paragraph, and each victim
+   * typed in it and set its `dir`, so their updates wait on the server.
+   * Someone then plants a two-value entry on each victim's next clock,
+   * keyed through its `dir` value, and (with `continued`) a value hanging
+   * off it. Carol (66, not planted on) typed inside the first victim's
+   * text, so her structs wait on the victim's honest ones.
+   */
+  async function lostParagraph(victims: number[], continued = false) {
+    const { server, send } = await guardedServer();
+    const alice = clientOf(44, Y.encodeStateAsUpdate(server));
+    const lost = new Y.XmlElement("paragraph");
+    lost.insert(0, [new Y.XmlText("lost words")]);
+    alice.getXmlFragment("default").push([lost]);
+    const paragraph = (doc: Y.Doc) =>
+      doc.getXmlFragment("default").get(2) as Y.XmlElement;
+    const text = (doc: Y.Doc) => paragraph(doc).get(0) as Y.XmlText;
+    const peers = new Map<number, Y.Doc>();
+    for (const [index, id] of victims.entries()) {
+      const victim = clientOf(id, Y.encodeStateAsUpdate(alice));
+      const typed = index === 0 ? " more" : ` v${index}`;
+      expect(
+        await send(captured(victim, () => text(victim).insert(4, typed))),
+      ).toBe("ok");
+      expect(
+        await send(
+          captured(victim, () => paragraph(victim).setAttribute("dir", "rtl")),
+        ),
+      ).toBe("ok");
+      peers.set(id, victim);
+    }
+    const first = peers.get(victims[0]) as Y.Doc;
+    const carol = clientOf(66, Y.encodeStateAsUpdate(first));
+    expect(await send(captured(carol, () => text(carol).insert(9, "!")))).toBe(
+      "ok",
+    );
+    for (const [id, victim] of peers) {
+      const next = Y.getState(victim.store, id);
+      const structs: Struct[] = [
+        {
+          kind: "item",
+          origin: { client: id, clock: next - 1 },
+          content: { k: "any", vals: ["forged1", "forged2"] },
+        },
+      ];
+      if (continued)
+        structs.push({
+          kind: "item",
+          origin: { client: id, clock: next + 1 },
+          content: { k: "any", vals: ["forged3"] },
+        });
+      expect(
+        await send(encodeUpdate([{ client: id, clock: next, structs }])),
+      ).toBe("ok");
+    }
+    expect(server.store.pendingStructs).not.toBeNull();
+    return { server, send, alice, carol, peers, text, paragraph };
+  }
+
+  /** `doc` after the server's broadcasts. */
+  function follow(server: Y.Doc, doc: Y.Doc) {
+    server.on("update", (update: Uint8Array) => Y.applyUpdate(doc, update));
+  }
+
+  const collectLine = (warn: { mock: { calls: unknown[][] } }) =>
+    warn.mock.calls
+      .map(([line]) => String(line))
+      .find((line) => line.includes("map_entry_collected"));
+
+  for (const continued of [false, true])
+    it(`keeps them when the victim's sync step 2 releases the entry${continued ? ", continued" : ""}`, async () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const { server, send, carol, peers, text, paragraph } =
+          await lostParagraph([55], continued);
+        const bob = peers.get(55) as Y.Doc;
+        follow(server, bob);
+        const step2 = Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server));
+        expect(await send(step2)).toBe("ok");
+        expect(server.store.pendingStructs).toBeNull();
+        // Bob's text and `dir` landed; the entry and its value were cut.
+        expect(text(server).toString()).toBe("lost more! words");
+        expect(paragraph(server).getAttribute("dir")).toBe("rtl");
+        expect(compareFreshClient(server)).toBe("same");
+        const line = collectLine(warn);
+        expect(line).toContain(`"dropped":${continued ? 3 : 2}`);
+        expect(line).toContain(`"collected":0`);
+        // His next clocks are free: his next edit lands at once.
+        expect(
+          await send(captured(bob, () => text(bob).insert(0, "Hi "))),
+        ).toBe("ok");
+        Y.applyUpdate(carol, Y.encodeStateAsUpdate(server));
+        for (const doc of [bob, carol, fresh(server)])
+          expect(fragment(doc)).toBe(fragment(server));
+        expect(text(server).toString()).toBe("Hi lost more! words");
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+  for (const continued of [false, true])
+    it(`keeps them when someone else's update releases the entry${continued ? ", continued" : ""}`, async () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const { server, send, alice, peers, text, paragraph } =
+          await lostParagraph([55], continued);
+        const bob = peers.get(55) as Y.Doc;
+        follow(server, bob);
+        // Alice reconnects: her paragraph releases every pending struct.
+        const step2 = Y.encodeStateAsUpdate(alice, Y.encodeStateVector(server));
+        expect(await send(step2)).toBe("ok");
+        expect(server.store.pendingStructs).toBeNull();
+        expect(text(server).toString()).toBe("lost more! words");
+        expect(paragraph(server).getAttribute("dir")).toBe("rtl");
+        expect(compareFreshClient(server)).toBe("same");
+        // Only the entry's own clocks became a GC (the value hanging off
+        // it went with them).
+        const structs = server.store.clients.get(55) ?? [];
+        expect(structs.filter((s) => s instanceof Y.GC).length).toBe(1);
+        expect(structs.at(-1)).toBeInstanceOf(Y.GC);
+        expect(collectLine(warn)).toContain(`"collected":2`);
+        // Bob got the GC with the release: his next edit lands past it.
+        expect(Y.getState(bob.store, 55)).toBe(Y.getState(server.store, 55));
+        expect(
+          await send(captured(bob, () => text(bob).insert(0, "Hi "))),
+        ).toBe("ok");
+        expect(fragment(bob)).toBe(fragment(server));
+        expect(fragment(fresh(server))).toBe(fragment(server));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+  it("keeps each victim's when several clients are planted on", async () => {
+    // Bob's sync step 2 releases both entries: his own is cut, Dan's (77,
+    // whose clocks Bob doesn't write) becomes a GC in the pending structs.
+    const restore = quiet();
+    try {
+      const { server, send, peers, text } = await lostParagraph([55, 77]);
+      const bob = peers.get(55) as Y.Doc;
+      const dan = peers.get(77) as Y.Doc;
+      follow(server, bob);
+      follow(server, dan);
+      const step2 = Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server));
+      expect(await send(step2)).toBe("ok");
+      expect(server.store.pendingStructs).toBeNull();
+      expect(text(server).toString()).toContain(" more");
+      expect(text(server).toString()).toContain(" v1");
+      expect(compareFreshClient(server)).toBe("same");
+      expect((server.store.clients.get(55) ?? []).at(-1)).not.toBeInstanceOf(
+        Y.GC,
+      );
+      expect((server.store.clients.get(77) ?? []).at(-1)).toBeInstanceOf(Y.GC);
+      // Dan's own sync step 2 re-sends what the server already has.
+      expect(
+        await send(Y.encodeStateAsUpdate(dan, Y.encodeStateVector(server))),
+      ).toBe("ok");
+      for (const [id, doc] of [
+        [55, bob],
+        [77, dan],
+      ] as const)
+        expect(
+          await send(captured(doc, () => text(doc).insert(0, `${id} `))),
+        ).toBe("ok");
+      Y.applyUpdate(bob, Y.encodeStateAsUpdate(server));
+      Y.applyUpdate(dan, Y.encodeStateAsUpdate(server));
+      for (const doc of [bob, dan, fresh(server)])
+        expect(fragment(doc)).toBe(fragment(server));
+    } finally {
+      restore();
+    }
+  });
+
+  it("refuses a copy of the entry re-sent above them, from a copy synced before", async () => {
+    // A device copy synced while sync step 2 still sent pending structs
+    // integrated the entry on Bob's clocks. A GC applied before its sync
+    // step 2 would take his honest clocks below it too: refused instead,
+    // and Alice's reconnect still lands them.
+    const restore = quiet();
+    try {
+      const { server, send, alice, peers, text } = await lostParagraph([55]);
+      const legacy = clientOf(
+        55,
+        Y.encodeStateAsUpdate(peers.get(55) as Y.Doc),
+      );
+      Y.applyUpdate(legacy, Y.encodeStateAsUpdate(server));
+      const step2 = Y.encodeStateAsUpdate(legacy, Y.encodeStateVector(server));
+      expect(await send(step2)).toBe("schema_rejected");
+      expect(compareFreshClient(server)).toBe("same");
+      expect(
+        await send(Y.encodeStateAsUpdate(alice, Y.encodeStateVector(server))),
+      ).toBe("ok");
+      expect(text(server).toString()).toBe("lost more! words");
       expect(compareFreshClient(server)).toBe("same");
     } finally {
       restore();

@@ -11,6 +11,11 @@ import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import {
+  ClockRuns,
+  collectPendingEntries,
+  rewritePendingStructs,
+} from "@/lib/security/map-entry-shape";
+import {
   encodeStateWithoutPending,
   withoutPendingStructs,
   withoutPendingSyncStep2,
@@ -126,6 +131,55 @@ describe("withoutPendingStructs", () => {
     expect([key, type]).toEqual(["doc\0session", 4]);
     expect(clientOf(48, update).store.pendingStructs).toBeNull();
   });
+
+  for (const [how, rewrite] of [
+    [
+      "cut",
+      (doc: Y.Doc) =>
+        rewritePendingStructs(doc, new Map([[900, 0]]), new ClockRuns()),
+    ],
+    [
+      "collected",
+      (doc: Y.Doc) => {
+        collectPendingEntries(doc, new Map([[900, 2]]));
+        // Client 55's next update releases the pending copy, a duplicate.
+        const writer = clientOf(55, fuzzBase());
+        paragraphText(writer).insert(0, "w");
+        Y.applyUpdate(
+          doc,
+          Y.encodeStateAsUpdate(writer, Y.encodeStateVector(doc)),
+        );
+      },
+    ],
+  ] as const)
+    it(`encodes a frame again when the guard ${how} its pending structs after it was encoded`, () => {
+      // Hocuspocus encodes sync step 2 one `await` before sending it: the
+      // guard can take the planted struct out in between, leaving no
+      // pending structs to notice at send time.
+      const server = serverWithPending();
+      const sent = syncStep2Frame("doc", Y.encodeStateAsUpdate(server));
+      rewrite(server);
+      expect(server.store.pendingStructs).toBeNull();
+      const { update } = readSyncStep2(
+        withoutPendingStructs(sent, documents(server)),
+      );
+      // A client synced from it, then fed the server's state, holds the
+      // server's document: an unstripped frame's planted item would land.
+      const synced = clientOf(48, update);
+      Y.applyUpdate(synced, encodeStateWithoutPending(server));
+      expect(Y.encodeStateAsUpdate(synced)).toEqual(
+        encodeStateWithoutPending(server),
+      );
+      const planted = Y.decodeUpdate(update).structs.filter(
+        (struct) => struct.id.client === 900,
+      );
+      expect(planted.every((struct) => struct instanceof Y.GC)).toBe(true);
+      // Cut: nothing of it; collected: a GC of its two clocks.
+      expect(planted.reduce((sum, struct) => sum + struct.length, 0)).toBe(
+        how === "cut" ? 0 : 2,
+      );
+      expect(clientOf(49, update).store.pendingStructs).toBeNull();
+    });
 
   it("passes every other frame through as it is", () => {
     const server = serverWithPending();

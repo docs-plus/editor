@@ -51,7 +51,10 @@ import {
 import {
   checkMapEntries,
   collectPendingEntries,
-  dropPendingClients,
+  hasPendingEntries,
+  type MapEntryCheck,
+  noMapEntries,
+  rewritePendingStructs,
 } from "@/lib/security/map-entry-shape";
 import { watchMapEntrySplits } from "@/lib/security/map-entry-split";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
@@ -283,13 +286,11 @@ export type UpdateInspection = {
    */
   overlap: boolean;
   /**
-   * Pending structs the update releases as forged map entries, to collect
-   * before it is applied ({@link checkMapEntries}); checked only with
+   * Pending structs the update releases as forged map entries, to take
+   * out before it is applied ({@link checkMapEntries}); checked only with
    * `document`.
    */
-  collect: ReadonlyMap<number, number>;
-  /** Clients whose pending structs to drop instead, likewise. */
-  drop: ReadonlySet<number>;
+  entries: MapEntryCheck;
 };
 
 export type InspectOptions = {
@@ -349,8 +350,7 @@ export function inspectUpdate(
   let ds: UpdateDeleteSet;
   let rootsFailed = false;
   let overlap = false;
-  let collect: ReadonlyMap<number, number> = new Map();
-  let drop: ReadonlySet<number> = new Set();
+  let entries = noMapEntries();
   /** The root half, apart from names and comments: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
     if (!allowedRoots || rootsFailed) return;
@@ -373,9 +373,8 @@ export function inspectUpdate(
     );
     const lookup = createUpdateLookup(decoded.structs, document);
     // Never honest either: a map entry Yjs doesn't write (#399).
-    const entries = checkMapEntries(update, decoded, document, lookup);
+    entries = checkMapEntries(update, decoded, document, lookup);
     if (entries.forged) note(names, FORGED_MAP_ENTRY_NAME);
-    ({ collect, drop } = entries);
     const rootOfType = createTypeRootLookup();
     const placeOf = createRootResolver(
       decoded.structs,
@@ -443,8 +442,7 @@ export function inspectUpdate(
     names,
     roots: rootsFailed ? null : roots,
     overlap,
-    collect,
-    drop,
+    entries,
     comments: changes,
     ds,
   };
@@ -776,11 +774,15 @@ export class DocumentGuard implements Extension {
         rated: !catchUp,
       });
     // Last: the update is accepted, and what it releases must not land.
-    if (found.collect.size > 0 || found.drop.size > 0) {
-      const dropped = dropPendingClients(document, found.drop);
-      const collected = collectPendingEntries(document, found.collect);
+    const { entries } = found;
+    if (hasPendingEntries(entries)) {
+      const { dropped, collected } = rewritePendingStructs(
+        document,
+        entries.cut,
+        entries.replace,
+      );
       this.collectLogs.record(documentName, {
-        collected,
+        collected: collected + collectPendingEntries(document, entries.collect),
         dropped,
         ip: getPinnedClientIp(requestHeaders),
       });
