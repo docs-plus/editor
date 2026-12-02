@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 11,417 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 11,466 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -48,8 +48,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * organise 922 B, then wave 3 batch D's measured 1,438 B (its PRs'
  * lines below sum to 3,143 B; see the `integrate/wave3-d` reconciliation
  * line), then wave 4 batch E's measured 558 B (its PRs' lines below sum
- * to 490 B; see the `integrate/wave4-e` reconciliation line), for
- * 11,417 B; if spike M18 confirms it, this becomes 11,497 B
+ * to 490 B; see the `integrate/wave4-e` reconciliation line), and the
+ * menu key replay's 49 B (wave 4 flaky cleanup), for 11,466 B; if spike
+ * M18 confirms it, this becomes 11,546 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -361,8 +362,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   both 403,267 B gz, +25,379 B); the comments validator is server-only
  *   and the share view's comments mount from the lazy comments chunk.
  *   The ledger stays 11,417 B.
+ * - Menu key replay (`test/flaky-cleanup-wave4`): +49 B. Keys held on a
+ *   menu trigger while the menu chunk loads (`lazy-menu.tsx`, eager) are
+ *   replayed once focus is in the open menu, not two frames after the
+ *   open: on a busy page the first key landed on the trigger and was
+ *   lost. Clean builds, no flags, on `main` at 7f9ad1f: +25,379 →
+ *   +25,428 B (the base measured twice). 11,417 + 49 = 11,466.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_417;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_466;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
