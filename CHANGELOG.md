@@ -24,7 +24,10 @@ since the previous tag.
   every copy converges. That is what a fresh load of the stored state
   already gave. Honest clients write every entry as one item, so they never
   trigger this. Each repair logs `map_entry_split_repaired` (see the
-  abuse runbook), and the schema soaks fail on it.
+  abuse runbook), and the schema soaks fail on it. The repair walks each
+  item at most once, so one update stacking thousands of splits on one key
+  costs no more than Yjs's own apply (a walk that revisited them was
+  quadratic: 2.7 s at 40,000 splits, blocking Hocus for every document).
 - **#378, an item re-sent over a collected struct:** it threw inside the
   live `applyUpdate` (`o.origin`). The guard's overlap rule already refuses
   it with `update_overlap` before the apply; this PR adds the deterministic
@@ -37,6 +40,9 @@ since the previous tag.
   { deletes: true })`), so the server collects children of deleted types
   and splits items. 1,500 seeds run in the unit suite with no live apply
   throwing. Its guarded-server helpers are shared with the new tests.
+- `map-entry-split.test.ts` times 40,000 splits on one key against
+  `budget(1000)` (3.8 s with the quadratic walk, about 0.4 s now), and runs
+  serially.
 
 ### Tests: the schema guard's linear-time test uses the CI time budget
 

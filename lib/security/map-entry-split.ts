@@ -25,16 +25,19 @@ import * as Y from "yjs";
  * in the same transaction, so the broadcast carries the delete and every
  * client converges. A fresh client loading the stored halves gets the same
  * result, because its right half integrates as the value and deletes the
- * left one. Splits are rare and map splits rarer, so the cost is a scan of
- * the transaction's split halves.
+ * left one. The cost is linear in the transaction's split halves: each item
+ * is walked at most once, however many halves a forged update stacks on one
+ * key (a quadratic walk let one frame block Hocus for every document, #398
+ * review), and each client's delete set is re-sorted once.
  */
 
-/** Deletes `item`, keeping the transaction's delete set sorted. */
-function deleteInCleanup(item: Y.Item, transaction: Y.Transaction): void {
-  item.delete(transaction);
-  // Cleanup sorted the delete set before this hook; the V2 encoder writes
-  // clocks as differences and needs it sorted again.
-  const list = transaction.deleteSet.clients.get(item.id.client);
+/**
+ * Re-sorts and merges `client`'s delete set after deletes made in cleanup:
+ * cleanup sorted it before this hook, and the V2 encoder writes clocks as
+ * differences, so it must be sorted again.
+ */
+function resortDeleteSet(transaction: Y.Transaction, client: number): void {
+  const list = transaction.deleteSet.clients.get(client);
   if (!list || list.length < 2) return;
   list.sort((a, b) => a.clock - b.clock);
   const DeleteItem = list[0].constructor as new (
@@ -67,21 +70,30 @@ const writtenIn = (item: Y.Item, transaction: Y.Transaction) =>
  * Returns how many were deleted.
  */
 export function repairSplitMapEntries(transaction: Y.Transaction): number {
-  let removed = 0;
+  const walked = new Set<Y.Item>();
+  const live: Y.Item[] = [];
   for (const half of transaction._mergeStructs) {
     if (!(half instanceof Y.Item) || half.parentSub === null) continue;
     // Items inserted after the split sit between the halves, deleted. Past
-    // an older deleted item the chain was already sound.
+    // an older deleted item the chain was already sound, and past an item
+    // an earlier half walked the rest of the chain is already handled.
     for (let item = half.left; item !== null; item = item.left) {
+      if (walked.has(item)) break;
+      walked.add(item);
       if (!item.deleted) {
-        deleteInCleanup(item, transaction);
-        removed += 1;
+        live.push(item);
         break;
       }
       if (!writtenIn(item, transaction)) break;
     }
   }
-  return removed;
+  const clients = new Set<number>();
+  for (const item of live) {
+    item.delete(transaction);
+    clients.add(item.id.client);
+  }
+  for (const client of clients) resortDeleteSet(transaction, client);
+  return live.length;
 }
 
 /**
@@ -93,9 +105,10 @@ export function watchMapEntrySplits(
   onRepaired: (removed: number, origin: unknown) => void,
 ): () => void {
   const repair = (transaction: Y.Transaction) => {
-    if (transaction._mergeStructs.length === 0) return;
-    // Never throw inside Yjs cleanup: the sender's apply would fail.
+    // Never throw inside Yjs cleanup: the sender's apply would fail. The
+    // `_mergeStructs` read is inside the try too, in case Yjs renames it.
     try {
+      if (transaction._mergeStructs.length === 0) return;
       const removed = repairSplitMapEntries(transaction);
       if (removed > 0) onRepaired(removed, transaction.origin);
     } catch (error) {

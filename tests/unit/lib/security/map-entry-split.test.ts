@@ -29,6 +29,7 @@ import {
   quiet,
 } from "@/tests/helpers/pending-overlap-fuzz";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { budget } from "@/tests/helpers/time-budget";
 
 const ATTACKER = 7301;
 const OTHER = 7302;
@@ -183,6 +184,51 @@ describe("a split map entry under a deleted type", () => {
       server.getMap("comments").set("after", 1);
       expect(updates.count).toBe(before + 1);
       expect(fragment(editor)).toBe(fragment(server));
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("the repair's cost", () => {
+  it("stays linear when one update stacks thousands of splits on one key", async () => {
+    // One forged entry of N values, every clock after the first deleted as
+    // its own range: N - 1 split halves on one key. A walk that revisits the
+    // halves left of each one is quadratic (2.7 s at 40,000 on a laptop,
+    // against 0.33 s for Yjs alone) and blocks Hocus for every document.
+    const n = 40_000;
+    const stacked = encodeUpdate(
+      [
+        {
+          client: ATTACKER,
+          clock: 0,
+          structs: [
+            {
+              kind: "item",
+              origin: { client: 11, clock: 7 },
+              content: {
+                k: "any",
+                vals: Array.from({ length: n }, (_, i) => i),
+              },
+            },
+          ],
+        },
+      ],
+      [
+        {
+          client: ATTACKER,
+          ranges: Array.from({ length: n - 1 }, (_, i) => [i + 1, 1]),
+        },
+      ],
+    );
+    const restore = quiet();
+    try {
+      const { server, send } = await guardedServer();
+      const started = performance.now();
+      expect(await send(stacked)).toBe("ok");
+      const elapsed = performance.now() - started;
+      expect(elapsed).toBeLessThan(budget(1000));
       expect(compareFreshClient(server)).toBe("same");
     } finally {
       restore();
