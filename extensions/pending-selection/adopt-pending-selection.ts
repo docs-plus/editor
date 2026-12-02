@@ -101,15 +101,22 @@ export const AdoptPendingSelection = Extension.create({
 
 /**
  * Moves a step-less transaction onto the state the selection read made;
- * false when it no longer applies. Should the read change the document
- * after all (DOM changes still queued in the same task, or a plugin's
- * `appendTransaction`), ProseMirror would throw on the waiting
- * transaction, whose metas may hold positions in the old document, so it
- * is dropped.
+ * false when it no longer applies. It keeps its own stored marks (⌘B at a
+ * caret clicked a moment ago), which `setSelection` would clear. Should
+ * the read change the document after all (DOM changes still queued in the
+ * same task, or a plugin's `appendTransaction`), ProseMirror would throw on
+ * the waiting transaction, whose metas may hold positions in the old
+ * document, so it is dropped: every `appendTransaction` here waits for a
+ * document change, so only a meta-only transaction (a caret broadcast, a
+ * decoration layer, a Find or slash meta) dispatched while DOM changes are
+ * still queued could be lost, and the next one redraws it.
  */
 function rebase(transaction: Transaction, state: EditorState): boolean {
   if (state.doc !== transaction.doc) return false;
+  const marks = transaction.storedMarksSet
+    ? transaction.storedMarks
+    : state.storedMarks;
   transaction.setSelection(state.selection);
-  if (state.storedMarks) transaction.setStoredMarks(state.storedMarks);
+  if (marks) transaction.setStoredMarks(marks);
   return true;
 }

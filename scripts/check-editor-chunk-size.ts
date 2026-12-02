@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 11,746 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 11,748 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -50,8 +50,8 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * line), then wave 4 batch E's measured 558 B (its PRs' lines below sum
  * to 490 B; see the `integrate/wave4-e` reconciliation line), and the
  * menu key replay's 87 B (wave 4 flaky cleanup), and the click and key
- * selection fix's 242 B (#382, #387), for 11,746 B; if spike M18
- * confirms it, this becomes 11,826 B
+ * selection fix's 244 B (#382, #387), for 11,748 B; if spike M18
+ * confirms it, this becomes 11,828 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -374,14 +374,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   replaying only into the menu it found, not any open menu, +12 B
  *   (403,342 → 403,354 B gz). 11,417 + 87 = 11,504.
  * - Clicks and keys on the moved selection (#382, #387,
- *   `fix/remote-caret-click-382`): +242 B. `AdoptPendingSelection`
+ *   `fix/remote-caret-click-382`): +244 B. `AdoptPendingSelection`
  *   (eager: it wraps every dispatch and handles every key) lets
  *   ProseMirror read a pending DOM selection before a decoration-only
  *   transaction redraws over it and before a key acts on it. Clean
- *   builds, no flags, on `main` at ed9f1b6: +25,466 → +25,708 B
- *   (403,354 → 403,596 B gz). 11,504 + 242 = 11,746.
+ *   builds, no flags, on `main` at ed9f1b6: +25,466 → +25,710 B
+ *   (403,354 → 403,598 B gz). 11,504 + 244 = 11,748.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_746;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_748;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

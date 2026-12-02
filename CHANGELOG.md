@@ -33,7 +33,7 @@ since the previous tag.
   the caret instead of bolding the line, and Shift+Home then Backspace
   deleted one character instead of the selection. The same extension now
   reads that selection in a key handler ahead of every keymap (priority
-  100,000). Editor chunk for both fixes: +242 B gz.
+  100,000). Editor chunk for both fixes: +244 B gz.
 
 #### Tests
 

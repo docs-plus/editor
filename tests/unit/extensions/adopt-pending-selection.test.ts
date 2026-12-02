@@ -156,6 +156,32 @@ describe("AdoptPendingSelection (#382)", () => {
     expect(e.state.selection.from).toBe(end);
   });
 
+  it("keeps the stored marks a transaction in the gap sets (⌘B at the click)", () => {
+    const e = create(true);
+    release = holdSelectionChange();
+    click(e);
+    e.view.dispatch(e.state.tr.setStoredMarks([e.schema.marks.bold.create()]));
+    expect(e.state.selection.from).toBe(CLICKED);
+    expect(e.state.storedMarks?.map((mark) => mark.type.name)).toEqual([
+      "bold",
+    ]);
+  });
+
+  it("reads nothing while an IME is composing", () => {
+    const e = create(true);
+    release = holdSelectionChange();
+    click(e);
+    const input = (e.view as unknown as { input: { composing: boolean } })
+      .input;
+    input.composing = true;
+    try {
+      redrawRemoteLayer(e);
+      expect(e.state.selection.from).toBe(e.state.doc.content.size - 1);
+    } finally {
+      input.composing = false;
+    }
+  });
+
   it("leaves a blurred editor's selection alone", async () => {
     const e = create(true);
     e.view.dom.blur();
