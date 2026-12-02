@@ -63,7 +63,7 @@ export type DailyCopyJob = {
   forced?: boolean;
   /** The library file the copy reads. */
   source: string;
-  /** Where `VACUUM INTO` writes; renamed to `target` once complete. */
+  /** Where the batched copy writes; renamed to `target` once complete. */
   partial: string;
   target: string;
 };
@@ -81,26 +81,42 @@ const PARTIAL = /\.partial(-journal)?$/;
 
 /**
  * Deletes leftover partial copies and their journals (a killed copy). Best
- * effort; each database goes before its journal.
+ * effort; each database goes before its journal, and a journal stays while
+ * its database is still held, as in every other cleanup path.
  */
 export function sweepPartialCopies(host: StorageHost, dir: string) {
   const folder = host.join(dir, DAILY_DIR);
+  const held = new Set<string>();
   for (const file of host
     .list(folder)
     .filter((f) => PARTIAL.test(f))
     .sort()) {
+    if (held.has(file.replace(/-journal$/, ""))) continue;
     try {
       host.remove(host.join(folder, file));
     } catch {
       // Still open elsewhere (Windows); the next open sweeps it.
+      held.add(file);
     }
   }
 }
 
 /**
- * Today's copy job, or null when today's copy exists or a leftover of
- * today's partial copy can't be deleted yet. `force` (Settings › Storage ›
- * Back up now) plans one anyway: it replaces today's copy.
+ * {@link planDailyCopy}'s answer when today's copy is due but a leftover of
+ * today's partial copy can't be deleted yet: the caller records
+ * {@link DAILY_COPY_BLOCKED}, so Settings shows the copy as failing instead
+ * of quietly ageing.
+ */
+export type DailyCopyBlocked = { blocked: true; date: string };
+
+/** `lastDailyCopyError` while a held leftover blocks today's copy. */
+export const DAILY_COPY_BLOCKED = "daily_copy_blocked: leftover partial held";
+
+/**
+ * Today's copy job; null when today's copy exists; {@link DailyCopyBlocked}
+ * when a leftover of today's partial copy can't be deleted yet. `force`
+ * (Settings › Storage › Back up now) plans one anyway: it replaces today's
+ * copy.
  */
 export function planDailyCopy(
   db: SqliteDriver,
@@ -109,7 +125,7 @@ export function planDailyCopy(
   source: string,
   now: number,
   force = false,
-): DailyCopyJob | null {
+): DailyCopyJob | DailyCopyBlocked | null {
   if (!force && !isDailyCopyDue(db, now)) return null;
   const date = localDate(now);
   const folder = host.join(dir, DAILY_DIR);
@@ -119,7 +135,7 @@ export function planDailyCopy(
   // A leftover still held on Windows (a crashed copy thread not yet let
   // go of it): never copy into it. The next idle pass tries again.
   if (partialCopyFiles(`${target}.partial`).some((file) => host.exists(file)))
-    return null;
+    return { blocked: true, date };
   return {
     date,
     source,

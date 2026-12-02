@@ -21,8 +21,10 @@ since the previous tag.
   partial and then its journal (retrying while Windows reports them busy),
   and a copy no longer starts while today's partial or its journal is
   still held: it waits for the next idle pass instead of writing into a
-  leftover file. Soak `T4-copy` and the stuck-copy quit test now fail on a
-  leftover journal too.
+  leftover file. While a held leftover blocks today's copy, Settings shows
+  the copy as failing (`daily_copy_blocked`), traced once as
+  `COPY_BLOCKED`, instead of a quietly ageing last copy. Soak `T4-copy` and
+  the stuck-copy quit test now fail on a leftover journal too.
 
 ### Tests: the schema guard's linear-time test uses the CI time budget
 

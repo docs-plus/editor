@@ -16,6 +16,7 @@ import * as Y from "yjs";
 import { openBunSqlite } from "@/desktop/dev/bun-sqlite-driver";
 import { removePartialUntil } from "@/desktop/storage/copy-stop";
 import {
+  DAILY_COPY_BLOCKED,
   DAILY_DIR,
   localDate,
   partialCopyFiles,
@@ -143,6 +144,46 @@ function metaDb() {
   return db;
 }
 
+describe("a held leftover blocking today's copy", () => {
+  let temp: ReturnType<typeof createTempDir>;
+  let clock: TestClock;
+
+  beforeEach(() => {
+    temp = createTempDir("tinydocy-copy-blocked-");
+    clock = createClock();
+  });
+  afterEach(() => temp.cleanUp());
+
+  test("shows as the copy's error, not a quietly ageing last copy, until it goes", () => {
+    const held = new Set<string>();
+    const real = createTestHost(clock);
+    const host = createTestHost(clock, {
+      remove: (path) => {
+        if (held.has(path)) throw busy(path);
+        real.remove(path);
+      },
+    });
+    const library = openTestLibrary(temp.dir, host);
+    clock.advance(IDLE_MS);
+    host.mkdirp(host.join(temp.dir, DAILY_DIR));
+    const partial = host.join(
+      temp.dir,
+      DAILY_DIR,
+      `library-${localDate(clock.now)}.sqlite.partial`,
+    );
+    host.createExclusive(partial, "a terminated thread's copy");
+    held.add(partial);
+    expect(library.beginDailyCopy()).toBeNull();
+    expect(library.stats().lastDailyCopyError).toBe(DAILY_COPY_BLOCKED);
+    expect(library.beginBackupNow()).toBeNull();
+    held.delete(partial);
+    const job = library.beginDailyCopy();
+    expect(job?.partial).toBe(partial);
+    if (job) library.failDailyCopy(job, "quit");
+    library.shutdown();
+  });
+});
+
 describe("on Windows (simulated)", () => {
   const clock = createClock();
   const today = `library-${localDate(clock.now)}.sqlite`;
@@ -167,6 +208,19 @@ describe("on Windows (simulated)", () => {
     ]);
   });
 
+  test("the sweep keeps a journal while its database is still held", () => {
+    const { dir, folder, files, held, removed, host } = windowsFolder(clock);
+    const [partial, journal] = partialCopyFiles(
+      win32.join(folder, `${today}.partial`),
+    );
+    files.add(partial);
+    files.add(journal);
+    held.add(partial);
+    sweepPartialCopies(host, dir);
+    expect(removed).toEqual([]);
+    expect(files).toEqual(new Set([partial, journal]));
+  });
+
   test("no copy starts over a partial or journal that is still held, and one does once they go", () => {
     const { dir, folder, files, held, host } = windowsFolder(clock);
     const db = metaDb();
@@ -176,8 +230,8 @@ describe("on Windows (simulated)", () => {
     for (const stuck of [partial, journal]) {
       files.add(stuck);
       held.add(stuck);
-      expect(planDailyCopy(db, host, dir, "library.sqlite", clock.now)).toBe(
-        null,
+      expect(planDailyCopy(db, host, dir, "library.sqlite", clock.now)).toEqual(
+        { blocked: true, date: localDate(clock.now) },
       );
       held.delete(stuck);
     }
@@ -196,17 +250,22 @@ describe("on Windows (simulated)", () => {
       win32.join(folder, `${today}.partial`),
     );
     const files = new Set([partial, journal]);
-    // The terminated thread's handles close 3 attempts in.
-    let attempts = 0;
+    // The terminated thread's handles close 2 attempts in, on each file.
+    const attempts = new Map<string, number>();
+    const deleted: string[] = [];
     const remove = async (path: string) => {
-      attempts += 1;
-      if (attempts <= 3) throw busy(path);
+      const tries = (attempts.get(path) ?? 0) + 1;
+      attempts.set(path, tries);
+      if (tries <= 2) throw busy(path);
       files.delete(path);
+      deleted.push(path);
     };
     let t = 0;
     const now = () => (t += 10);
     expect(await removePartialUntil(partial, 1000, { now, remove })).toBe(true);
     expect(files.size).toBe(0);
+    expect(deleted).toEqual([partial, journal]);
+    expect(attempts.get(journal)).toBe(3);
   });
 
   test("a partial held past the deadline keeps its journal for the next open", async () => {
