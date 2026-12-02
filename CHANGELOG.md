@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: a collaborator's caret moving right after a click no longer drops the click (#382)
+
+#### Fixed
+
+- **A click could be lost when a collaborator's caret moved at the same
+  moment:** the browser moves the selection on a click, and ProseMirror
+  reads it on the next `selectionchange`, which can come tens of
+  milliseconds later on a busy page. A collaborator's caret redrawn in
+  that gap (y-tiptap's awareness update), or any other redraw that
+  changes neither the document nor the selection, wrote the old caret
+  back over the click, so typing went where the caret had been. The
+  eager `AdoptPendingSelection` extension
+  (`extensions/pending-selection/`) lets ProseMirror read the pending
+  selection before such a transaction and moves the transaction onto
+  it. Typing and selection moves skip it; it waits while an IME is
+  composing and until ProseMirror has handled focus itself. #381 fixed
+  the comment highlights' redraw the same way. Editor chunk +174 B gz.
+
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
 #### Tests
