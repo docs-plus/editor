@@ -1,5 +1,9 @@
 import { Extension, isMacOS, type KeyboardShortcutCommand } from "@tiptap/core";
-import { type Selection as PmSelection, TextSelection } from "@tiptap/pm/state";
+import {
+  Plugin,
+  type Selection as PmSelection,
+  TextSelection,
+} from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { adoptPendingSelection } from "@/extensions/pending-selection/adopt-pending-selection";
@@ -12,18 +16,24 @@ type Direction = "backward" | "forward";
  * line, which at a soft wrap is the same position as the next line's
  * start. The DOM keeps that caret's affinity, but a collapse loses it, so
  * a backward move toward the anchor from there steps back a character
- * first. Both the DOM focus and the selection are kept: a collaborator's
- * edit above shifts the positions but not the DOM focus, and one in the
- * same text node shifts the DOM offset but restores an equal selection.
- * A head put at a wrap some other way (Shift+→, Shift+click) is not known
- * here, and Shift+Home from it stays on the next line: a limit of the
- * macOS path, where the native key selected to the document's start.
+ * first. The DOM focus (as an offset and as a distance from its text
+ * node's end) and the selection are kept: a collaborator's edit above
+ * shifts the positions but not the DOM focus, one earlier in the same
+ * text node shifts the offset but not the distance from the end, and one
+ * after it restores an equal selection. A click forgets it. A head put at
+ * a wrap some other way (Shift+→, Shift+click) is not known here, and
+ * Shift+Home from it stays on the next line: a limit of the macOS path,
+ * where the native key selected to the document's start.
  */
 interface LineEnd {
   node: Node | null;
   offset: number;
+  fromEnd: number;
   selection: PmSelection;
 }
+
+const fromEnd = (node: Node | null, offset: number): number =>
+  (node?.nodeValue?.length ?? 0) - offset;
 
 const atLineEnd = new WeakMap<EditorView, LineEnd>();
 
@@ -35,7 +45,9 @@ function isAtLineEnd(
   const end = atLineEnd.get(view);
   if (!end || !current.$head.nodeBefore?.isText) return false;
   return (
-    (end.node === dom.focusNode && end.offset === dom.focusOffset) ||
+    (end.node === dom.focusNode &&
+      (end.offset === dom.focusOffset ||
+        end.fromEnd === fromEnd(dom.focusNode, dom.focusOffset))) ||
     end.selection.eq(current)
   );
 }
@@ -97,9 +109,11 @@ export function moveToLineBoundary(
   // selection would not scroll; the native key brings the caret into view.
   if (view.state !== before) view.dispatch(view.state.tr.scrollIntoView());
   if (direction === "forward") {
+    const { focusNode, focusOffset } = selection;
     atLineEnd.set(view, {
-      node: selection.focusNode,
-      offset: selection.focusOffset,
+      node: focusNode,
+      offset: focusOffset,
+      fromEnd: fromEnd(focusNode, focusOffset),
       selection: view.state.selection,
     });
   } else {
@@ -124,6 +138,22 @@ export const LineBoundaryKeys = Extension.create<{ macOS: boolean }>({
 
   addOptions() {
     return { macOS: isMacOS() };
+  },
+
+  addProseMirrorPlugins() {
+    if (!this.options.macOS) return [];
+    return [
+      new Plugin({
+        props: {
+          handleDOMEvents: {
+            mousedown: (view) => {
+              atLineEnd.delete(view);
+              return false;
+            },
+          },
+        },
+      }),
+    ];
   },
 
   addKeyboardShortcuts(): Record<string, KeyboardShortcutCommand> {

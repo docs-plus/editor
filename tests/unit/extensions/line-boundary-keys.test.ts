@@ -148,6 +148,17 @@ describe("LineBoundaryKeys (#401)", () => {
     expect(calls).toContainEqual(["move", "backward", "character"]);
   });
 
+  it("forgets the line end on a click", () => {
+    const e = create();
+    const calls = stubLineBoundary(e);
+    press(e, "End", true);
+    e.view.dom.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+    );
+    press(e, "Home", true);
+    expect(calls).not.toContainEqual(["move", "backward", "character"]);
+  });
+
   it("doesn't step back once the selection moved elsewhere", () => {
     const e = create();
     const calls = stubLineBoundary(e);

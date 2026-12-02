@@ -6,8 +6,9 @@
  * the browser already moved by line; these tests hold on every platform.
  * The extension handles the keys only on macOS (and hands the moved
  * selection to ProseMirror inside the keydown); on Linux and Windows these
- * tests pin the browser's own keys, so selections are read after two
- * frames, and they fail without the fix only on a Mac host.
+ * tests pin the browser's own keys, so selections are read after flushing
+ * ProseMirror's DOM observer, and they fail without the fix only on a Mac
+ * host.
  */
 import { expect, type Page, test } from "@playwright/test";
 
@@ -42,37 +43,22 @@ async function open(page: Page, title: string, body: object[]) {
 }
 
 /**
- * ProseMirror's selection, and the text it covers, after two frames: off
- * macOS the browser's own keys move the DOM caret and ProseMirror reads
- * it on the asynchronous `selectionchange`.
+ * ProseMirror's selection, and the text it covers. Off macOS the browser's
+ * own keys move the DOM caret and ProseMirror reads it on the asynchronous
+ * `selectionchange`, so its observer is flushed first: it reads the DOM
+ * selection now, as the extension does inside the keydown on macOS.
  */
 const selection = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<{
-        from: number;
-        to: number;
-        anchor: number;
-        head: number;
-        text: string;
-      }>((resolve, reject) =>
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            const editor = window.__tiptap_editor;
-            if (!editor) return reject(new Error("no editor"));
-            const { doc, selection } = editor.state;
-            const { from, to, anchor, head } = selection;
-            resolve({
-              from,
-              to,
-              anchor,
-              head,
-              text: doc.textBetween(from, to),
-            });
-          }),
-        ),
-      ),
-  );
+  page.evaluate(() => {
+    const editor = window.__tiptap_editor;
+    if (!editor) throw new Error("no editor");
+    (
+      editor.view as unknown as { domObserver: { flush(): void } }
+    ).domObserver.flush();
+    const { doc, selection } = editor.state;
+    const { from, to, anchor, head } = selection;
+    return { from, to, anchor, head, text: doc.textBetween(from, to) };
+  });
 
 /**
  * Puts the caret at `pos` and focuses the editor. Tiptap's `focus()` sets
@@ -295,6 +281,24 @@ test.describe("Home and End keys (#401)", () => {
       await pageA.keyboard.press("Shift+Home");
       expect(await selection(pageA)).toMatchObject({
         anchor: start + 6,
+        head: start + 1,
+      });
+
+      // B types earlier in A's line, inside the same text node: A's DOM
+      // offset shifts, its distance from the node's end doesn't.
+      await caretAt(pageA, start + 6);
+      await pageA.keyboard.press("Shift+End");
+      const wrap2 = (await selection(pageA)).head;
+      await pageB.evaluate(
+        (at) => window.__tiptap_editor?.commands.insertContentAt(at, "Y"),
+        start + 3,
+      );
+      await expect
+        .poll(async () => (await selection(pageA)).head)
+        .toBe(wrap2 + 1);
+      await pageA.keyboard.press("Shift+Home");
+      expect(await selection(pageA)).toMatchObject({
+        anchor: start + 7,
         head: start + 1,
       });
     } finally {
