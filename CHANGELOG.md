@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tables: a huge colspan or rowspan no longer freezes the tab (#397)
+
+#### Fixed
+
+- **Cell spans are clamped to the HTML table model's limits:** colspan
+  1,000 and rowspan 65,534 (`lib/table-span.ts`). Pasting
+  `<td colspan="5000000">` held Chromium's main thread for 13 s: Tiptap's
+  table view drew a `<col>` per spanned column and prosemirror-tables
+  maps `width × height` entries. Paste and the Markdown and Word import
+  clamp where cell HTML is parsed (`SpanSafeTableCell` and
+  `SpanSafeTableHeader`, in the editor's and the headless schema); the
+  paste now lands in 15 ms. `TableSpanGuard` clamps a span that arrives
+  any other way (a stored document, a device copy, a collaborator's raw
+  Yjs write) before the table plugin maps it: a change from Yjs is shown
+  clamped without writing to Yjs, so it also works in a read-only window,
+  and a writable window saves the clamped value with its next edit.
+  Markdown export unmerges at most 1,000 columns per cell.
+- **Editor chunk:** +513 B gz (403,597 → 404,110 B, clean builds); the
+  ledger rises by the same amount.
+
 ### Import: long Word tables are sliced by rows instead of refused
 
 #### Changed
