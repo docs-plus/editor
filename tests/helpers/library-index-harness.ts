@@ -207,6 +207,9 @@ export function createLibraryContractFactory(
     };
     backend.track(async () => {
       await Promise.allSettled([latest.index.settle()]);
+      // A live index outlives its closed library and keeps timers going,
+      // which delayed setImmediate in later files of a serial run.
+      latest.index.destroy();
       for (const open of transports) await open.close().catch(() => {});
       temp.remove();
     });

@@ -23,9 +23,14 @@ import { PALETTE_FIRST_OPEN_MS } from "./helpers/palette";
 const PALETTE = "[data-command-palette]";
 /**
  * Contract A7 (owner decision O5, 2026-11-13): palette chunk plus cmdk
- * ≤ 20 KB gz (spec: 15). Measured 19,981 B on the r2 rebuild.
+ * ≤ 20 KB gz (spec: 15). Measured 19,981 B on the r2 rebuild. Raised to
+ * 23 KB on 2026-12-02 (byte budgets never block features, owner decision
+ * of 2026-11-22): 17,094 B at `f3f33b1` grew to 23,252 B with the
+ * palette's own features (the page and view preferences, Print, the
+ * shortcut sheet, templates, "Linked from", their icons) and the ICU
+ * formatter its plural status line needs (`lib/i18n/format.ts`, 1,865 B).
  */
-const PALETTE_BUDGET_BYTES = 20 * 1024;
+const PALETTE_BUDGET_BYTES = 23 * 1024;
 const repeatKey = process.platform === "darwin" ? "Meta+Alt+KeyV" : "F4";
 /** Alt+/, then the palette's search focused, its chunks loaded. */
 async function openPalette(page: Page): Promise<void> {
@@ -987,7 +992,7 @@ test.describe("palette accessibility", () => {
 test.describe("palette budget", () => {
   test.skip(process.env.PALETTE_BUDGET !== "1", "production build only");
 
-  test("the palette chunk plus cmdk loads on the first Alt+/ within 20 KB gz", async ({
+  test("the palette chunk plus cmdk loads on the first Alt+/ within 23 KB gz", async ({
     page,
   }) => {
     const editor = new EditorPage(page);

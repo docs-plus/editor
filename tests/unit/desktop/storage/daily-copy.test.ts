@@ -123,7 +123,8 @@ describe("daily copy off the writer (begin, copy, complete or fail)", () => {
     const job = library.beginDailyCopy();
     if (!job) throw new Error("no job");
     await copyLibraryBatched(openBunSqlite, job.source, job.partial, {
-      yieldNow: () => new Promise((resolve) => setImmediate(resolve)),
+      // A timer, not setImmediate: see copy-library.test.ts's `tick`.
+      yieldNow: () => new Promise((resolve) => setTimeout(resolve, 0)),
     });
     // The writer keeps committing while the copy is out.
     write(docId, " later");

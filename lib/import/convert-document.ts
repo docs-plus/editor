@@ -52,6 +52,8 @@ export type DraftNotes = {
   droppedTags: number;
   /** Comments in a Word file, never imported (§4.4). */
   wordComments: number;
+  /** Tables too long for one task, sliced by rows into several. */
+  splitTables: number;
 };
 
 export type DocumentDraft = {
@@ -88,6 +90,7 @@ const NO_NOTES: DraftNotes = {
   droppedProperties: 0,
   droppedTags: 0,
   wordComments: 0,
+  splitTables: 0,
 };
 
 const SENTINEL_CHARS = /[\uE000-\uE005]/g;
@@ -182,12 +185,14 @@ function markdownDraft(text: string, name: string): DraftResult {
     throw new DraftTooLargeError();
   let pre: ReturnType<typeof prepassMarkdown> | null = null;
   let html: string[] = [];
+  let splitTables = 0;
   const parsed = importMarkdown(text, {
     fileName: name,
     transformBody: (body) => {
       pre = prepassMarkdown(body);
       const handed = handOffHtml(pre.text);
       html = handed.html;
+      splitTables = handed.splitTables;
       return handed.text;
     },
   });
@@ -217,6 +222,7 @@ function markdownDraft(text: string, name: string): DraftResult {
         droppedProperties: parsed.droppedProperties.length,
         droppedTags: parsed.droppedTags + dropped,
         wordComments: 0,
+        splitTables,
       },
     },
   };

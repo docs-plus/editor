@@ -11,6 +11,7 @@ import {
   setTheme,
 } from "./helpers/a11y";
 import { CHUNK_MARKERS, holdChunk } from "./helpers/lazy-chunk";
+import { paletteFocus } from "./helpers/palette";
 
 const PHONE = { width: 390, height: 844 };
 const SCREENS = ".superpowers/screens-r2-phone";
@@ -1022,10 +1023,9 @@ test.describe("selection cells (PR E, spec §4.7)", () => {
     ).toBe(true);
   });
 
-  // Quarantined (#380): Save stays disabled after the Note tap under load.
-  test("the Aa sheet's Your formats apply with a preview, and Save opens the save view", {
-    tag: "@quarantine",
-  }, async ({ page }) => {
+  test("the Aa sheet's Your formats apply with a preview, and Save opens the save view", async ({
+    page,
+  }) => {
     await page.addInitScript(() => {
       localStorage.setItem(
         "tinydocy-formats",
@@ -1054,7 +1054,40 @@ test.describe("selection cells (PR E, spec §4.7)", () => {
       .getByRole("button", { name: "Save selection as format…" })
       .tap();
     await expect(sheet(page)).toBeHidden();
-    await expect(page.locator("[data-command-palette] input")).toBeFocused();
+    // The palette's first open on the page fetches its chunks.
+    await expect(page.locator("[data-command-palette] input")).toBeFocused(
+      paletteFocus,
+    );
+  });
+
+  test("Save enables after a format applies when the engine landed after the sheet opened (#380)", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "tinydocy-formats",
+        JSON.stringify({
+          v: 1,
+          formats: [{ id: "fnote", name: "Note", bundle: { italic: true } }],
+        }),
+      );
+    });
+    // The sheet mounts while every E action still reads as available.
+    const engine = await holdChunk(page, CHUNK_MARKERS.engine);
+    await openDoc(page);
+    await selectNewParagraph(page, "alpha");
+    await openSheet(page);
+    const section = sheet(page).getByRole("region", { name: "Your formats" });
+    const save = section.getByRole("button", {
+      name: "Save selection as format…",
+    });
+    engine.release();
+    // Landed: plain text has nothing to save.
+    await expect(save).toBeDisabled();
+    await section.getByRole("button", { name: "Note", exact: true }).tap();
+    await expect.poll(() => lastMark(page, "italic")).toBe(true);
+    await expect(save).toBeEnabled();
+    await engine.restore();
   });
 
   for (const [width, height] of [

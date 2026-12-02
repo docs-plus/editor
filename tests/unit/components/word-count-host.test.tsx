@@ -86,7 +86,28 @@ describe("countEditor", () => {
   });
 });
 
+/**
+ * Closes any sheet a test left open, even after a failed assertion: a sheet
+ * left open keeps updating after this file, and a later file that clears
+ * <body> made that React commit throw inside another file's test
+ * (link-picker.test.ts, serial runs).
+ */
+async function closeOpenSheet() {
+  const dialog = document.querySelector('[role="dialog"]');
+  if (!dialog) return;
+  await act(async () => {
+    dialog.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  await waitFor(() =>
+    document.querySelector('[role="dialog"]') ? null : true,
+  );
+}
+
 describe("openWordCount", () => {
+  afterEach(closeOpenSheet);
+
   it("opens a sheet when no ⋯ is on screen, with each figure", async () => {
     const target = setup();
     await act(async () => {

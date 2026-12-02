@@ -11,13 +11,20 @@ const html = document.documentElement;
 
 beforeEach(() => localStorage.clear());
 
-afterEach(() => {
+afterEach(async () => {
+  // The resets start the page's prefs runtime; left running, it rewrites
+  // <html> in later files (theme.test.ts's boot script saw data-prefs).
+  const runtime = await import("@/lib/prefs/runtime");
+  runtime.startPrefsRuntime()();
   localStorage.clear();
   for (const name of [...html.attributes].map(({ name }) => name))
     if (name.startsWith("data-") || name === "spellcheck")
       html.removeAttribute(name);
   html.removeAttribute("style");
   html.classList.remove("dark");
+  // Painting dark adds the theme-color meta; a later file expects none.
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
+    meta.remove();
   resetModules();
 });
 

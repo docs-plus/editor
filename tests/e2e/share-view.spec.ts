@@ -278,9 +278,9 @@ test("an edit link on a share made view-only still reads, read-only", async ({
   await reader.context.close();
 });
 
-test("below the share's schema floor the newer web can't write the marks the floor doesn't know (P4.6)", {
-  tag: "@quarantine",
-}, async ({ browser }) => {
+test("below the share's schema floor the newer web can't write the marks the floor doesn't know (P4.6)", async ({
+  browser,
+}) => {
   const share = await createShare();
   const context = await browser.newContext();
   const page = await context.newPage();

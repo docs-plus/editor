@@ -55,6 +55,8 @@ export type ImportReport = {
   droppedTags: number;
   /** Word comments left out (§4.4). */
   wordComments: number;
+  /** Tables too long for one piece, split by rows into several. */
+  splitTables: number;
   /** Documents whose folders were deeper than the library allows. */
   mergedDocuments: number;
   imagesMissing: number;
@@ -83,6 +85,7 @@ export function emptyReport(label: string | null, total: number): ImportReport {
     droppedProperties: 0,
     droppedTags: 0,
     wordComments: 0,
+    splitTables: 0,
     mergedDocuments: 0,
     imagesMissing: 0,
     imagesFailed: 0,
@@ -167,6 +170,10 @@ export function reportLines(report: ImportReport): ReportLines {
   if (report.wordComments > 0)
     changed.push(
       `${count(report.wordComments, "Word comment", "Word comments")} ${report.wordComments === 1 ? "wasn't" : "weren't"} imported.`,
+    );
+  if (report.splitTables > 0)
+    changed.push(
+      `${count(report.splitTables, "long table was", "long tables were")} split into smaller tables.`,
     );
   if (report.droppedProperties > 0)
     changed.push(

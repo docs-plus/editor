@@ -52,21 +52,4 @@ export const NEVER_QUARANTINE = {
   title: /\bT(?:[1-9]|1\d|2[0-4])[a-z]?\b/,
 } as const;
 
-export const QUARANTINE: QuarantineEntry[] = [
-  {
-    spec: "tests/e2e/mobile-bar.spec.ts",
-    title:
-      "the Aa sheet's Your formats apply with a preview, and Save opens the save view",
-    issue: "#380",
-    since: "2026-12-01",
-    until: "2026-12-15",
-  },
-  {
-    spec: "tests/e2e/share-view.spec.ts",
-    title:
-      "below the share's schema floor the newer web can't write the marks the floor doesn't know (P4.6)",
-    issue: "#387",
-    since: "2026-12-02",
-    until: "2026-12-16",
-  },
-];
+export const QUARANTINE: QuarantineEntry[] = [];

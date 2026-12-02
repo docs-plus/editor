@@ -9,6 +9,186 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Import: long Word tables are sliced by rows instead of refused
+
+#### Changed
+
+- **A Word table of about 700 rows or more now imports (IM3):** one HTML
+  fragment holds at most 128 KiB, 3,500 tags and attributes and 4,500
+  parsed elements (the caps from `746d5c9`), so a two-column table of
+  about 700 rows made the whole file "too large". A table past the caps
+  is now sliced into consecutive tables that each fit them
+  (`sliceTable` in `lib/import/html-handoff.ts`), its header row (the
+  `<thead>`, else a first row of `th` cells) repeated in each while it
+  is at most a quarter of each cap, with rows a `rowspan` joins kept
+  together. Every slice is checked against the caps before it is handed
+  over, so no fragment past them is ever built; one row past them alone,
+  or text and elements the parser moves out of the table past them,
+  still makes the file too large. The same path slices a long HTML table
+  inside Markdown. The report says "1 long table was split into smaller
+  tables." Slicing is linear, comments included: 20 ms for 5,000 rows
+  and 70 ms for 20,000. The one-fragment caps and the worker's 20 s stop
+  keep their values.
+- **The 2 MiB HTML cap now counts the slices (review of #395):** both
+  the Word and the Markdown path check the fragments they hand over,
+  slices included, against `MAX_DRAFT_HTML_CHARS` and
+  `MAX_HTML_FRAGMENTS`, and slicing stops as soon as it passes them. A
+  header past a quarter of the caps is not repeated, and one that would
+  push the slices past the cap is dropped from all but the first slice,
+  so a 130 KB header over 65,000 tiny rows (501 MB of HTML from a 362 KB
+  `.docx` before) imports as 1.3 MB.
+- **Slicing follows the HTML table model:** `rowspan` is read as the
+  parser reads it (` 3`, `+3`, `0` to the end of its row group, never a
+  `rowspan=` inside another attribute's value); each `tbody` and `tfoot`
+  keeps its own rows and tag, and no rowspan crosses into the next one;
+  text and elements the parser moves out of a table and loose cells are
+  kept, never dropped. Slices after the first are filled against their
+  own size, not the first's.
+- **Re-check of #395:** text between loose cells is moved out of the
+  table once, no longer also kept in their row, and `<td/>` opens a cell
+  as HTML reads it (both had duplicated text); a cell, row or row group
+  without its end tag ends where the parser ends it. A comment ends at
+  the first `-->` or `--!>` in one forward scan, as the HTML tokenizer
+  ends it: each comment was a scan to the end of the input, so 60,000
+  comments between rows took 7.1 s to slice (92 ms now), a table and
+  100,000 `<!---->` took 31.4 s to pack, past the worker's 20 s stop
+  (16 ms now), and `fragmentCost` took 7.6 s on them (3 ms now). When
+  repeated headers would pass the 2 MiB cap, the whole file is packed
+  once more with none repeated, rather than dropping them table by table:
+  eight 227 KB tables with 30 KB headers (1.74 MB) were refused.
+- **Re-check 2 of #395: no rows lost to markup that never ends.** A long
+  table holding a comment, tag or CDATA section that runs past its end,
+  or a raw-text element (`textarea`, `plaintext`, `title`, `script`,
+  `style`, `xmp`, `iframe`, `noembed`, `noframes`, `noscript`), is too
+  large again, as before slicing: it was closed at the table's end, and
+  the parser read the next slices into it (a `.md` table of 3,000 rows
+  and an unclosed `<!-- todo` kept 1,834). The split into top-level
+  elements now reads end tags as the tokenizer does (quotes included),
+  skips comments whole and lets an end tag close only an open element of
+  its name, so a stray `</tr x=">">` between rows no longer ends the
+  table (the review's file kept 1,834 of 3,000 rows). Each slice, and
+  what the parser moves out of the table, is now a fragment of its own,
+  so markup before a slice never changes how it parses. A pack past the
+  fragment limit with headers repeated is tried again without them.
+- **Import refuses markup that parses without a body:** a fragment that
+  opens with `<frameset>` (a Markdown block, or what the parser moves out
+  of a table) made DOMPurify return null in Chromium, and the import
+  failed with a script error. It is now refused as a damaged file.
+
+#### Tests
+
+- `table-slicing.test.ts` (serial: clock budgets): generated 700-row and
+  5,000-row tables slice within the caps, in order, the header in each,
+  in linear time; th-row headers, no header, rowspan groups, a row or a
+  group past the caps, a slice too deep, and non-tables; the same tables
+  as Word files through `docxDraft`. `import-sanitizer.spec.ts` parses a
+  5,000-row table's slices in Chromium: one table each, header first,
+  5,000 body rows in all, each within the one-task bound.
+- `table-slicing.test.ts` also: a 130 KB header over 100,000 tiny rows
+  (`packFragments`), the same as raw HTML in Markdown (`handOffHtml`)
+  and as a crafted Word file (`docxDraft`) import with the header once
+  and the HTML within 2 MiB; a header the budget can't repeat is
+  dropped; slicing stops at its budget; `rowspan` forms, row groups,
+  `tfoot`, fostered text and loose cells. `import-sanitizer.spec.ts`
+  parses such a table's slices in Chromium and finds every text.
+- Re-check: text between loose cells and after a `<td/>` appears once;
+  cells, rows and row groups without end tags; fostered content past the
+  caps is refused; comment endings as the tokenizer reads them; 100,000
+  comments through `fragmentCost`, `sliceTable` and `packFragments`
+  within a `budget()`; eight tables whose headers fit only unrepeated.
+  `import-sanitizer.spec.ts` now finds each text exactly once.
+- Re-check 2: a 3,000-row `.md` table with an unclosed comment,
+  `<textarea>`, `<plaintext>`, `<style>`, quoted attribute or SVG CDATA
+  is refused, and one with a stray `</tr x=">">` or a closed comment
+  between rows keeps all 3,000 rows (`handOffHtml`, every fragment parsed
+  in happy-dom and, in `import-sanitizer.spec.ts`, through Chromium's
+  sanitiser and schema parse); markup before a sliced table gets its own
+  fragment; a pack past its fragment limit retries without repeats.
+
+### Fix: clicks and keys act on the selection the browser just moved (#382, #387)
+
+#### Fixed
+
+- **A click could be lost when a collaborator's caret moved at the same
+  moment (#382):** the browser moves the selection on a click, and ProseMirror
+  reads it on the next `selectionchange`, which can come tens of
+  milliseconds later on a busy page. A collaborator's caret redrawn in
+  that gap (y-tiptap's awareness update), or any other redraw that
+  changes neither the document nor the selection, wrote the old caret
+  back over the click, so typing went where the caret had been. The
+  eager `AdoptPendingSelection` extension
+  (`extensions/pending-selection/`) lets ProseMirror read the pending
+  selection before such a transaction and moves the transaction onto
+  it. Typing and selection moves skip it; it waits while an IME is
+  composing and until ProseMirror has handled focus itself. #381 fixed
+  the comment highlights' redraw the same way.
+- **A shortcut right after Shift+Home acted on the old caret (#387):**
+  ProseMirror reads a selection the browser moved by itself (Home, End,
+  Shift+arrows) on `selectionchange`, which Chromium queues behind input.
+  On a busy page the next key ran first: Shift+Home then ⌘B stored bold at
+  the caret instead of bolding the line, and Shift+Home then Backspace
+  deleted one character instead of the selection. The same extension now
+  reads that selection in a key handler ahead of every keymap (priority
+  100,000). Editor chunk for both fixes: +244 B gz.
+
+#### Tests
+
+- share-view's schema-floor test leaves the quarantine (#387).
+
+### Fix: Your formats Save catches up on phones (#380)
+
+#### Fixed
+
+- **Phones: "Save selection as format…" stayed disabled after a format
+  applied (#380):** the Aa sheet's Your formats controls re-rendered from
+  the context store's cached action view, and a view cached before the
+  formatting engine landed (every E action reads as available then)
+  compared equal to the next one, so Save never caught up once the engine
+  said "nothing to save" and Note then applied italic. The controls now
+  re-render when their reason itself changes.
+
+#### Tests
+
+- mobile-bar's "Your formats apply … Save opens the save view" leaves the
+  quarantine. A new mobile-bar test holds the engine chunk until the sheet
+  is open and checks Save enables after Note; the Save test waits for the
+  palette's first open with `paletteFocus`, like the other first-open
+  tests.
+
+### Tests: the nightly is green again
+
+#### Tests
+
+- **Palette and "/" menu budgets:** the nightly's production-build
+  budgets failed since 2026-12-01. The palette's first Alt+/ grew from
+  17,094 B to 23,252 B gz and the "/" menu from 6,999 B to 9,786 B gz,
+  all of it shipped features: the ICU formatter both need for their
+  plural messages (`lib/i18n/format.ts`, about 1.86 KB each), the
+  palette's page and view preferences, Print, the shortcut sheet,
+  templates and "Linked from", and the keyboard-inset store the "/" menu
+  follows. Budgets raised to 23 KB and 10 KB (byte budgets never block
+  features, owner decision of 2026-11-22).
+- **Serial unit run:** the nightly also runs every unit file in one
+  process, where four tests failed because earlier files leaked state:
+  `filter-url.test.ts` replaced `window.location` for good (pseudo-locale
+  boot, the Settings window's `?pane=`), `heading-fold-storage-key.test.ts`
+  left an Awareness interval running that delayed `setImmediate` by up to
+  a second (`copyLibraryBatched` timed out), and `word-count-host.test.tsx`
+  left its sheet open for a later file to break (`link-picker.test.ts`).
+  Each now cleans up after itself. So do the files a local run's order
+  exposed: two more that leaked an Awareness, the library index contract
+  harness (it left each case's index live, which also timed out
+  `copyLibraryBatched`), and `settings-window.test.tsx` and
+  `web-settings.test.ts` (they left the theme-color meta and a running
+  prefs runtime for `theme.test.ts`). The copy tests now yield to a timer:
+  under `bun test` a `setImmediate` sometimes waits for the next pending
+  timer, so timers other files leave behind could stall a copy.
+- **AggregateError in every unit run:** importing `@playwright/test` under
+  happy-dom made its bundled source-map-support send sync XHRs, which
+  happy-dom runs in a child process that crashed on the refused
+  connection. The test setup now answers sync requests with a 404 in
+  process.
+
 ### Fixed: a quick release onto Trash or Pinned drops in Safari (#374)
 
 #### Fixed
