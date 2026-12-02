@@ -220,6 +220,12 @@ function skipMarkup(html: string, at: number): number {
   return end === -1 ? -1 : end + 1;
 }
 
+/** Just past the `]]>` ending a CDATA section at `at`; -1: never. */
+function cdataEnd(html: string, at: number): number {
+  const end = html.indexOf("]]>", at + 9);
+  return end === -1 ? -1 : end + 3;
+}
+
 export type FragmentCost = {
   /** Start tags plus their attributes. */
   items: number;
@@ -305,29 +311,50 @@ export function fragmentTooLarge(html: string): boolean {
 
 /**
  * Well-formed HTML (mammoth's: every element closed, no raw `<` in text)
- * split at its top-level elements, each with the text before it.
+ * split at its top-level elements, each with the text before it. Tags
+ * end as the tokenizer ends them (a `>` in a quoted value doesn't end an
+ * end tag either), comments and other markup are skipped whole, and an
+ * end tag closes the innermost open element of its name (and those inside
+ * it), or nothing when none is open: a stray `</tr>` never ends a table.
  */
 function topLevelPieces(html: string): string[] {
   const pieces: string[] = [];
-  let depth = 0;
+  const stack: string[] = [];
+  const counts = new Map<string, number>();
   let start = 0;
   let i = html.indexOf("<");
   while (i !== -1) {
     const next = html.charCodeAt(i + 1);
     let end: number;
-    if (next === 47) {
-      end = html.indexOf(">", i);
-      if (end === -1) break;
-      depth = Math.max(0, depth - 1);
+    if (next === 47 && isLetter(html.charCodeAt(i + 2))) {
+      const name = tagName(html, i + 2);
+      [, end] = scanStartTag(html, i + 2);
+      if ((counts.get(name) ?? 0) === 0) {
+        i = html.indexOf("<", end + 1);
+        continue;
+      }
+      let top: string | undefined;
+      do {
+        top = stack.pop() as string;
+        counts.set(top, (counts.get(top) ?? 1) - 1);
+      } while (top !== name);
+    } else if (next === 33 || next === 63 || next === 47) {
+      const after = skipMarkup(html, i);
+      if (after === -1) break;
+      i = html.indexOf("<", after);
+      continue;
     } else if (isLetter(next)) {
       const name = tagName(html, i + 1);
       [, end] = scanStartTag(html, i + 2);
-      if (!VOID.has(name) && html.charCodeAt(end - 1) !== 47) depth += 1;
+      if (!VOID.has(name) && html.charCodeAt(end - 1) !== 47) {
+        stack.push(name);
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
     } else {
       i = html.indexOf("<", i + 1);
       continue;
     }
-    if (depth === 0) {
+    if (stack.length === 0) {
       pieces.push(html.slice(start, end + 1));
       start = end + 1;
     }
@@ -367,13 +394,43 @@ const ENDED_BY = new Map<string, Set<string>>([
 ]);
 
 /**
+ * Elements whose content the tokenizer reads as text up to their own end
+ * tag (or, for `plaintext`, to the end; `noscript` too while scripting
+ * is on). A table holding one is never sliced: a slice that cut through
+ * it would read the slices after it as text.
+ */
+const RAW_TEXT = new Set([
+  "iframe",
+  "noembed",
+  "noframes",
+  "noscript",
+  "plaintext",
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "xmp",
+]);
+
+/**
+ * Markup {@link childElements} can't end inside its parent (a comment,
+ * tag or raw-text element that runs past it): the table is never sliced,
+ * since a slice would end inside it and the parser would read the next
+ * slices into it.
+ */
+class Unterminated extends Error {}
+
+/**
  * The elements directly inside `html[from, to)`, in order; text between
  * them is skipped. Close to the parser for the HTML mammoth and `marked`
  * write, and for the table markup people write by hand: an end tag closes
  * the innermost open element of its name (and those inside it) and is
  * ignored when none is open; a `/>` closes only void elements and SVG or
  * MathML ones (`<td/>` opens a cell, as HTML reads it); a cell, row or
- * row group ends at the next one's start tag, and at `to`.
+ * row group ends at the next one's start tag, and at `to`. Throws
+ * {@link Unterminated} when markup runs past `to` (a comment, a tag, a
+ * CDATA section in SVG or MathML) or it meets a raw-text element: those
+ * are never closed at `to`.
  */
 function childElements(html: string, from: number, to: number): Span[] {
   const spans: Span[] = [];
@@ -397,16 +454,21 @@ function childElements(html: string, from: number, to: number): Span[] {
       next === 63 ||
       (next === 47 && !isLetter(html.charCodeAt(i + 2)))
     ) {
-      // A comment or other markup the parser makes no element of.
-      const after = skipMarkup(html, i);
-      if (after === -1 || after > to) break;
+      // A comment or other markup the parser makes no element of; in SVG
+      // and MathML, `<![CDATA[` ends at `]]>`.
+      const foreign = isOpen("svg") || isOpen("math");
+      const after =
+        foreign && html.startsWith("<![CDATA[", i)
+          ? cdataEnd(html, i)
+          : skipMarkup(html, i);
+      if (after === -1 || after > to) throw new Unterminated();
       i = html.indexOf("<", after);
       continue;
     }
     if (next === 47) {
       const name = tagName(html, i + 2);
       [, end] = scanStartTag(html, i + 2);
-      if (end >= to) break;
+      if (end >= to) throw new Unterminated();
       if (isOpen(name)) {
         let top: string | undefined;
         do {
@@ -418,6 +480,7 @@ function childElements(html: string, from: number, to: number): Span[] {
     } else if (isLetter(next)) {
       const name = tagName(html, i + 1);
       [, end] = scanStartTag(html, i + 2);
+      if (end >= to || RAW_TEXT.has(name)) throw new Unterminated();
       if (
         open &&
         ENDED_BY.get(open.name)?.has(name) &&
@@ -444,7 +507,8 @@ function childElements(html: string, from: number, to: number): Span[] {
     }
     i = html.indexOf("<", end + 1);
   }
-  // The parent's end closes what is still open in it.
+  // The parent's end closes the elements still open in it (a cell
+  // without `</td>`), never markup (thrown above).
   close(to, to);
   return spans;
 }
@@ -830,6 +894,32 @@ export function sliceTable(
 }
 
 /**
+ * `piece` as one table (its element, start tag and {@link tableModel}),
+ * or null when it is anything else or holds {@link Unterminated} markup.
+ */
+function readTable(piece: string) {
+  try {
+    const top = childElements(piece, 0, piece.length);
+    const table = top[0];
+    if (
+      top.length !== 1 ||
+      table.name !== "table" ||
+      table.end !== piece.length
+    )
+      return null;
+    const [from, to] = contentOf(piece, table);
+    return {
+      table,
+      open: piece.slice(table.start, from),
+      ...tableModel(piece, from, to),
+    };
+  } catch (error) {
+    if (error instanceof Unterminated) return null;
+    throw error;
+  }
+}
+
+/**
  * {@link sliceTable}'s slices, the header repeated only when
  * `repeatHeader` (and small enough); `OVER_BUDGET` when they pass
  * `budget`.
@@ -839,13 +929,9 @@ function cutTable(
   budget: number,
   repeatHeader: boolean,
 ): string[] | null | typeof OVER_BUDGET {
-  const top = childElements(piece, 0, piece.length);
-  const table = top[0];
-  if (top.length !== 1 || table.name !== "table" || table.end !== piece.length)
-    return null;
-  const [from, to] = contentOf(piece, table);
-  const open = piece.slice(table.start, from);
-  const { groups, foster, extra } = tableModel(piece, from, to);
+  const model = readTable(piece);
+  if (!model) return null;
+  const { table, open, groups, foster, extra } = model;
 
   let head = "";
   const theadAt = groups.findIndex((group) => group.name === "thead");
@@ -958,10 +1044,11 @@ const DRAFT_LIMITS: PackLimits = {
  * Well-formed HTML as fragments the window's thread may each parse in one
  * task: top-level elements in order, neighbours joined while they stay
  * within the `MAX_HTML_FRAGMENT_*` caps. A table past them is sliced by
- * rows ({@link sliceTable}). It stops as soon as the fragments pass
- * `limits` (2 MiB and {@link MAX_HTML_FRAGMENTS} unless given), before
- * building more; when they pass the 2 MiB, it packs once more with no
- * table's header repeated.
+ * rows ({@link sliceTable}), each slice a fragment of its own. It stops
+ * as soon as the fragments pass `limits` (2 MiB and
+ * {@link MAX_HTML_FRAGMENTS} unless given), before building more; when
+ * they pass either limit, it packs once more with no table's header
+ * repeated.
  */
 export function packFragments(
   html: string,
@@ -970,9 +1057,11 @@ export function packFragments(
   const pieces = topLevelPieces(html);
   // Header repeats are dropped for the whole pack at once, never table by
   // table: a first table that spent the budget on them would refuse
-  // later ones that fit without.
+  // later ones that fit without. Without them there are fewer slices
+  // too, so a pack past `limits.fragments` is tried again the same way.
   let packed = pack(pieces, limits, true);
-  if (packed === OVER_BUDGET) packed = pack(pieces, limits, false);
+  if (packed === OVER_BUDGET || (!packed.ok && packed.reason === "too_many"))
+    packed = pack(pieces, limits, false);
   return packed === OVER_BUDGET ? { ok: false, reason: "too_large" } : packed;
 }
 
@@ -991,35 +1080,43 @@ function pack(
   let total = 0;
   let current = "";
   let items = 0;
-  for (const whole of pieces) {
-    let sliced = [whole];
-    if (fragmentTooLarge(whole)) {
-      const parts = cutTable(whole, limits.chars - total, repeatHeaders);
-      if (parts === null) return { ok: false, reason: "too_large" };
-      if (parts === OVER_BUDGET) return OVER_BUDGET;
-      sliced = parts;
-      splitTables += 1;
-    }
-    for (const piece of sliced) {
+  // The fragment being filled goes out (whitespace alone is dropped).
+  const flush = () => {
+    if (current.trim()) fragments.push(current);
+    current = "";
+    items = 0;
+    return fragments.length <= limits.fragments;
+  };
+  for (const piece of pieces) {
+    if (!fragmentTooLarge(piece)) {
       total += piece.length;
       if (total > limits.chars) return OVER_BUDGET;
       const cost = fragmentCost(piece).items;
       if (
-        current &&
-        (current.length + piece.length > MAX_HTML_FRAGMENT_CHARS ||
-          items + cost > MAX_HTML_FRAGMENT_ITEMS)
+        current.length + piece.length > MAX_HTML_FRAGMENT_CHARS ||
+        items + cost > MAX_HTML_FRAGMENT_ITEMS
       ) {
-        fragments.push(current);
-        if (fragments.length > limits.fragments) return tooMany;
-        current = "";
-        items = 0;
+        if (!flush()) return tooMany;
       }
       current += piece;
       items += cost;
+      continue;
+    }
+    const parts = cutTable(piece, limits.chars - total, repeatHeaders);
+    if (parts === null) return { ok: false, reason: "too_large" };
+    if (parts === OVER_BUDGET) return OVER_BUDGET;
+    splitTables += 1;
+    // Each slice, and what the parser fosters out of the table, is a
+    // fragment of its own: markup before a slice (an open comment, a
+    // `<select>`) never changes how the slice parses.
+    if (!flush()) return tooMany;
+    for (const part of parts) {
+      total += part.length;
+      current = part;
+      if (!flush()) return tooMany;
     }
   }
-  if (current.trim()) fragments.push(current);
-  if (fragments.length > limits.fragments) return tooMany;
+  if (!flush()) return tooMany;
   return { ok: true, fragments, splitTables };
 }
 

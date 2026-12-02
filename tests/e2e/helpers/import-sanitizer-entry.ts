@@ -5,6 +5,7 @@
 import {
   fragmentCost,
   fragmentTooLarge,
+  handOffHtml,
   sliceTable,
 } from "@/lib/import/html-handoff";
 import {
@@ -29,6 +30,14 @@ import { htmlToBlocks, sanitizeImportHtml } from "@/lib/import/sanitize-html";
   cost: (html: string) => fragmentCost(html),
   tooLarge: (html: string) => fragmentTooLarge(html),
   slice: (html: string) => sliceTable(html),
+  // The fragments a Markdown file hands over, or null when it is refused.
+  handOff: (markdown: string) => {
+    try {
+      return handOffHtml(markdown).html;
+    } catch {
+      return null;
+    }
+  },
   // As `finishDraft` runs them: the splice, then the marks.
   blocks: (html: string) =>
     JSON.stringify(

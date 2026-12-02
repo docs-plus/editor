@@ -41,6 +41,7 @@ type Api = {
   cost(html: string): { items: number; maxAttributes: number };
   tooLarge(html: string): boolean;
   slice(html: string): string[] | null;
+  handOff(markdown: string): string[] | null;
 };
 
 async function load(page: Page) {
@@ -469,6 +470,58 @@ test("a sliced table loses no text: stray text, loose cells and every row group"
       name,
     ).toEqual([name]);
   expect(text).toHaveLength(1602 + named.length);
+});
+
+test("a long Markdown table with markup that never ends is refused, never parsed short", async ({
+  page,
+}) => {
+  await load(page);
+  const results = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    const rows = (n: number, from: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => `<tr><td>a${from + i}</td><td>b</td></tr>`,
+      ).join("\n");
+    const long = (middle: string) =>
+      `<table>\n${rows(1500, 0)}\n${middle}\n${rows(1500, 1500)}\n</table>\n`;
+    const after = (open: string) =>
+      `<table>\n${rows(3000, 0)}\n${open}\n</table>\n`;
+    const files = {
+      comment: after("<!-- todo"),
+      textarea: after("<textarea>"),
+      plaintext: after("<plaintext>"),
+      strayEndTag: long('</tr x=">">'),
+      endedComment: long("<!-- a <tr> note -->"),
+    };
+    type Node = { type: string; content?: Node[]; text?: string };
+    const textOf = (node: Node): string[] =>
+      node.text !== undefined
+        ? [node.text]
+        : (node.content ?? []).flatMap(textOf);
+    return Object.fromEntries(
+      Object.entries(files).map(([name, markdown]) => {
+        const html = api.handOff(markdown);
+        if (!html) return [name, "refused"];
+        // Every fragment through the sanitiser and the schema parse.
+        const cells = html.flatMap((fragment) =>
+          (JSON.parse(api.blocks(fragment)) as Node[])
+            .flatMap(textOf)
+            .filter((text) => /^a\d+$/.test(text)),
+        );
+        const whole = cells.every((text, i) => text === `a${i}`);
+        return [name, whole ? cells.length : `out of order: ${cells.length}`];
+      }),
+    );
+  });
+  // A clean refusal or all 3,000 rows: the review's files kept 1,834.
+  expect(results).toEqual({
+    comment: "refused",
+    textarea: "refused",
+    plaintext: "refused",
+    strayEndTag: 3000,
+    endedComment: 3000,
+  });
 });
 
 test("markup the worker's scan could miscount is refused before the schema parse, quickly", async ({

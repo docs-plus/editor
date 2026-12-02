@@ -466,10 +466,110 @@ describe("packFragments: header repeats are dropped for the whole pack, once", (
     if (!alone.ok) throw new Error(alone.reason);
     expect(alone.fragments.join("").split(head).length - 1).toBeGreaterThan(1);
   });
+
+  test("a pack past its fragment limit with repeats is tried again without them", () => {
+    const head = `<thead><tr><th><p>${"h".repeat(30_000)}</p></th></tr></thead>`;
+    // Long rows, so slices are bound by characters, not tags.
+    const row = `<tr><td>${"x".repeat(200)}</td></tr>`;
+    const html = `<table>${head}<tbody>${row.repeat(3000)}</tbody></table>`;
+    const chars = MAX_DRAFT_HTML_CHARS;
+    const repeated = packFragments(html, { chars, fragments: 100 });
+    if (!repeated.ok) throw new Error(repeated.reason);
+    expect(repeated.fragments.join("").split(head).length - 1).toBeGreaterThan(
+      1,
+    );
+    // One fragment fewer than that: it fits only with the header once.
+    const fewer = packFragments(html, {
+      chars,
+      fragments: repeated.fragments.length - 1,
+    });
+    if (!fewer.ok) throw new Error(fewer.reason);
+    expect(fewer.fragments.join("").split(head).length - 1).toBe(1);
+    expect(fewer.fragments.join("").split(row).length - 1).toBe(3000);
+  });
+});
+
+describe("handOffHtml: markup that never ends inside a long table refuses, never drops rows", () => {
+  const mdRows = (n: number, from = 0) =>
+    Array.from(
+      { length: n },
+      (_, i) => `<tr><td>a${from + i}</td><td>b${from + i}</td></tr>`,
+    ).join("\n");
+  /** The `a<n>` cells each fragment parses into, in order. */
+  const parsedRows = (html: string[]) =>
+    html.flatMap((fragment) =>
+      [
+        ...new DOMParser()
+          .parseFromString(fragment, "text/html")
+          .querySelectorAll("td"),
+      ]
+        .map((td) => td.textContent ?? "")
+        .filter((text) => /^a\d+$/.test(text)),
+    );
+  const all = Array.from({ length: 3000 }, (_, i) => `a${i}`);
+  /** A clean refusal, or every row parsed: never a silent loss. */
+  const expectRefusedOrWhole = (markdown: string) => {
+    let handed: ReturnType<typeof handOffHtml>;
+    try {
+      handed = handOffHtml(markdown);
+    } catch (error) {
+      expect(error).toBeInstanceOf(DraftTooLargeError);
+      return "refused";
+    }
+    expect(handed.splitTables).toBe(1);
+    expect(parsedRows(handed.html)).toEqual(all);
+    return "whole";
+  };
+
+  // Each opens after the last row and runs past `</table>`: the parser
+  // would read every later slice into it. The review's file kept 1,834
+  // of 3,000 rows.
+  for (const [name, open] of [
+    ["an unclosed comment", "<!-- todo"],
+    ["an unclosed <textarea>", "<textarea>"],
+    ["a <plaintext>", "<plaintext>"],
+    ["a <style> left open", "<style>"],
+    ["an unclosed quoted attribute", '<tr><td title="x>'],
+  ])
+    test(`${name} after 3,000 rows: refused`, () => {
+      expect(
+        expectRefusedOrWhole(`<table>\n${mdRows(3000)}\n${open}\n</table>\n`),
+      ).toBe("refused");
+    });
+
+  test("an unclosed CDATA section in an SVG cell: refused", () => {
+    const svg = "<tr><td><svg><![CDATA[ x > </svg></td></tr>";
+    expect(
+      expectRefusedOrWhole(`<table>\n${mdRows(3000)}\n${svg}\n</table>\n`),
+    ).toBe("refused");
+  });
+
+  test('a stray </tr x=">"> between rows: every row kept', () => {
+    // The `>` in its quoted value doesn't end it, and with no row open it
+    // closes nothing (it used to end the table, and split it at the `>`).
+    const markdown = `<table>\n${mdRows(1500)}\n</tr x=">">\n${mdRows(1500, 1500)}\n</table>\n`;
+    expect(expectRefusedOrWhole(markdown)).toBe("whole");
+  });
+
+  test("a comment that ends, between rows: every row kept", () => {
+    const markdown = `<table>\n${mdRows(1500)}\n<!-- a <tr> note -->\n${mdRows(1500, 1500)}\n</table>\n`;
+    expect(expectRefusedOrWhole(markdown)).toBe("whole");
+  });
+
+  test("markup before a sliced table never shares its first slice's fragment", () => {
+    // `<select/>` stays open in HTML; joined with the first slice it would
+    // swallow its table tags.
+    const packed = packFragments(`<p>x</p><select/>${table(1500)}`);
+    if (!packed.ok) throw new Error(packed.reason);
+    expect(packed.fragments[0]).toBe("<p>x</p><select/>");
+    for (const fragment of packed.fragments.slice(1))
+      expect(fragment).toStartWith("<table>");
+    expect(packed.fragments.join("").match(/<p>a\d+<\/p>/g)).toHaveLength(1500);
+  });
 });
 
 describe("packFragments", () => {
-  test("a long table between paragraphs: its slices in place, neighbours packed", () => {
+  test("a long table between paragraphs: its slices in place, each a fragment of its own", () => {
     const html = `<p>before</p>${table(1500)}<p>after</p>`;
     const packed = packFragments(html);
     if (!packed.ok) throw new Error(packed.reason);
