@@ -5,7 +5,9 @@
  * write, a device copy or `setContent`. Its `appendTransaction` runs
  * before the table plugin's (higher priority), so prosemirror-tables never
  * maps, or fills out, a table wider or larger than `boundTableSpans`
- * allows, and the table view never draws its columns.
+ * allows, and the table view never draws its columns. Its budget covers
+ * the whole document (`clampChangedSpans`), so many tables, or tables
+ * nested in each other, can't add up past it.
  *
  * A clamp of a change that came from Yjs is tagged as one too: it rides
  * the same dispatch, which y-tiptap makes inside its mutex, so it is shown
@@ -23,7 +25,13 @@ import {
 } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
-import { boundTableSpans } from "@/lib/table-span";
+import {
+  boundTableSpans,
+  type SpanBudget,
+  spanBudget,
+  spanCost,
+  spend,
+} from "@/lib/table-span";
 
 /**
  * Calls `visit` for every node in `cur` that isn't shared with `old`,
@@ -58,24 +66,78 @@ function changedDescendants(
   }
 }
 
+const cellSpans = (table: PMNode) =>
+  table.children.map((row) => row.children.map((cell) => cell.attrs));
+
+/** Whether any cell of `table` holds a span: one look at each cell. */
+const hasSpans = (table: PMNode) =>
+  table.children.some((row) =>
+    row.children.some(
+      (cell) => cell.attrs.colspan !== 1 || cell.attrs.rowspan !== 1,
+    ),
+  );
+
+const NOTHING: SpanBudget = { fill: 0, map: 0 };
+
+/** What the tables in each node (itself included) spend as they stand. */
+const costs = new WeakMap<PMNode, SpanBudget>();
+
 /**
- * Sets bounded spans (`boundTableSpans`) on every cell of `table`, at
- * `pos` in `tr`'s document, that holds others. A table without any span
- * (most) costs one look at each cell.
+ * What the tables in `node` spend of a budget (`spanCost`), cached by
+ * node: an unchanged node is the same object in the next state.
  */
-function boundTable(table: PMNode, pos: number, tr: () => Transaction) {
-  const rows = table.children.map((row) => row.children);
-  const spanned = rows.some((row) =>
-    row.some((cell) => cell.attrs.colspan !== 1 || cell.attrs.rowspan !== 1),
-  );
-  if (!spanned) return;
-  const bounded = boundTableSpans(
-    rows.map((row) => row.map((cell) => cell.attrs)),
-  );
+function costIn(node: PMNode): SpanBudget {
+  if (node.isTextblock || node.isLeaf) return NOTHING;
+  let cost = costs.get(node);
+  if (cost) return cost;
+  cost =
+    node.type.spec.tableRole === "table" && hasSpans(node)
+      ? spanCost(cellSpans(node))
+      : { fill: 0, map: 0 };
+  for (const child of node.children) {
+    const inner = costIn(child);
+    cost.fill += inner.fill;
+    cost.map += inner.map;
+  }
+  costs.set(node, cost);
+  return cost;
+}
+
+/**
+ * Charges `budget` with every table in `node` that isn't in `changed`: the
+ * tables an earlier pass bounded. Without it a later pass would bound a
+ * table again from a fresh budget, and y-tiptap hands back every table
+ * the guard bounded, as Yjs holds it, on each remote change, while the
+ * tables it left alone stay the same objects: each change would widen one
+ * more table.
+ */
+function chargeUnchanged(
+  node: PMNode,
+  changed: ReadonlySet<PMNode>,
+  budget: SpanBudget,
+) {
+  if (!changed.has(node)) spend(budget, costIn(node));
+  else
+    for (const child of node.children)
+      if (!child.isTextblock && !child.isLeaf)
+        chargeUnchanged(child, changed, budget);
+}
+
+/**
+ * Sets bounded spans (`boundTableSpans`, spending `budget`) on every cell
+ * of `table`, at `pos` in `tr`'s document, that holds others.
+ */
+function boundTable(
+  table: PMNode,
+  pos: number,
+  tr: () => Transaction,
+  budget: SpanBudget,
+) {
+  const bounded = boundTableSpans(cellSpans(table), budget);
   let cellPos = pos + 1;
-  for (const [r, row] of rows.entries()) {
+  for (const [r, row] of table.children.entries()) {
     cellPos += 1;
-    for (const [i, cell] of row.entries()) {
+    for (const [i, cell] of row.children.entries()) {
       const { colspan, rowspan } = bounded[r][i];
       if (cell.attrs.colspan !== colspan || cell.attrs.rowspan !== rowspan)
         // Same size, so later positions stay valid.
@@ -92,7 +154,10 @@ function boundTable(table: PMNode, pos: number, tr: () => Transaction) {
 
 /**
  * The transaction that bounds the spans of every changed table in
- * `newState`, or null when all are in range.
+ * `newState`, nested ones too, or null when all are in range. They share
+ * one budget with the whole document: the tables left alone are charged
+ * first, then the changed ones spend the rest in document order. A table
+ * without any span (most) costs one look at each cell.
  */
 function clampChangedSpans(
   transactions: readonly Transaction[],
@@ -100,18 +165,27 @@ function clampChangedSpans(
   newState: EditorState,
 ): Transaction | null {
   if (!transactions.some((tr) => tr.docChanged)) return null;
+  const changed = new Set<PMNode>([newState.doc]);
+  const tables: [PMNode, number][] = [];
+  changedDescendants(oldState.doc, newState.doc, 0, (node, pos) => {
+    // Text blocks and leaves hold no tables.
+    if (node.isTextblock || node.isLeaf) return false;
+    changed.add(node);
+    if (node.type.spec.tableRole === "table" && hasSpans(node))
+      tables.push([node, pos]);
+    // A cell may hold a nested table.
+    return true;
+  });
+  if (tables.length === 0) return null;
+
   let clamp: Transaction | null = null;
   const tr = () => {
     clamp ??= newState.tr;
     return clamp;
   };
-  changedDescendants(oldState.doc, newState.doc, 0, (node, pos) => {
-    // Text blocks and leaves hold no tables.
-    if (node.isTextblock || node.isLeaf) return false;
-    if (node.type.spec.tableRole === "table") boundTable(node, pos, tr);
-    // A cell may hold a nested table.
-    return true;
-  });
+  const budget = spanBudget();
+  chargeUnchanged(newState.doc, changed, budget);
+  for (const [table, pos] of tables) boundTable(table, pos, tr, budget);
   if (!clamp) return null;
   const result = clamp as Transaction;
   // From Yjs: shown here without writing back and kept out of undo. After

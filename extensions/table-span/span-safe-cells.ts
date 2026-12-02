@@ -3,8 +3,10 @@
  * HTML is parsed (#397; `lib/table-span.ts`): paste, and the import's
  * schema parse, which uses the headless schema. A cell's spans depend on
  * its whole table (its width and height), so the first cell parsed
- * bounds every cell of its `<table>` at once. Without collaboration
- * imports, so the import worker's schema stays small.
+ * bounds every cell of its `<table>` at once. Every table of one parse
+ * shares one budget (`spanBudget`): the tables under one root node, in
+ * one task. Without collaboration imports, so the import worker's schema
+ * stays small.
  */
 import { TableCell, TableHeader } from "@tiptap/extension-table";
 
@@ -14,10 +16,35 @@ import {
   MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWSPAN,
   normalizeSpan,
+  type SpanBudget,
+  spanBudget,
 } from "@/lib/table-span";
 
 /** Each parsed cell's bounded spans, filled a table at a time. */
 const bounded = new WeakMap<Element, CellSpans>();
+
+/**
+ * One budget per parse: per root node (a paste's or an import's detached
+ * container), dropped when the task's synchronous parse is over, so a
+ * later parse of a live document starts afresh.
+ */
+let budgets: Map<Node, SpanBudget> | null = null;
+
+function budgetFor(table: Element): SpanBudget {
+  if (!budgets) {
+    budgets = new Map();
+    queueMicrotask(() => {
+      budgets = null;
+    });
+  }
+  const root = table.getRootNode();
+  let budget = budgets.get(root);
+  if (!budget) {
+    budget = spanBudget();
+    budgets.set(root, budget);
+  }
+  return budget;
+}
 
 const isCell = (element: Element) =>
   element.localName === "td" || element.localName === "th";
@@ -46,7 +73,7 @@ function spansOf(cell: HTMLElement): CellSpans {
         rowspan: td.getAttribute("rowspan"),
       })),
     );
-    for (const [r, row] of boundTableSpans(raw).entries())
+    for (const [r, row] of boundTableSpans(raw, budgetFor(table)).entries())
       for (const [i, cellSpans] of row.entries())
         bounded.set(rows[r][i], cellSpans);
     spans = bounded.get(cell);

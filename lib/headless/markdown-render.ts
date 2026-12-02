@@ -24,7 +24,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 
 import { isOurScheme } from "@/lib/links/scheme";
 import { headingSlugs } from "@/lib/links/slugs";
-import { boundTableSpans } from "@/lib/table-span";
+import { boundTableSpans, boundTablesInJSON } from "@/lib/table-span";
 
 import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
@@ -89,7 +89,8 @@ const emptyCell = (type: string | undefined): JSONContent => ({
  * the places a merged cell covered hold empty cells. The stock renderer
  * pads short rows at their end, so a cell spanning rows would shift the
  * cells below it left. Spans are read bounded (`boundTableSpans`), so a
- * huge one can't unmerge into millions of cells.
+ * huge one can't unmerge into millions of cells; `markdownBody` bounds
+ * every table from one budget first, which this keeps unchanged.
  */
 export function unmergeTable(table: JSONContent): JSONContent {
   const rows = table.content ?? [];
@@ -340,10 +341,10 @@ export function markdownBody(
   doc: PMNode,
   serialize: (json: JSONContent) => string,
 ): string {
-  return serialize(prepareForMarkdown(doc.toJSON() as JSONContent)).replace(
-    /\n+$/,
-    "",
-  );
+  // Every table's spans from one budget (#397); `unmergeTable` then reads
+  // them unchanged.
+  const json = boundTablesInJSON(doc.toJSON() as JSONContent);
+  return serialize(prepareForMarkdown(json)).replace(/\n+$/, "");
 }
 
 /** Front matter (title, tags, created and modified dates), then `body`. */

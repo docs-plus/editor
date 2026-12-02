@@ -1,13 +1,27 @@
 /**
- * Table cell spans, bounded per table (#397). prosemirror-tables maps a
+ * Table cell spans, bounded per pass (#397). prosemirror-tables maps a
  * table into `width × height` entries, `fixTables` fills every short row
  * out to the table's width with real cells, and Tiptap's table view draws
  * one `<col>` per column, so spans alone could freeze the tab: a
- * `colspan="5000000"` took 13 s, and a row of 100 cells with colspan 1,000
- * (10 KB) or one wide cell above 100 one-cell rows (12 KB, 100,001 cells
- * filled in) cost as much again. Every reader of a table's spans (the
- * parse, `TableSpanGuard`, HTML export, previews and Markdown export) goes
+ * `colspan="5000000"` took 13 s, and a few KB of wide cells above short
+ * rows, repeated over 100 tables or nested in each other, filled in
+ * 900,000 cells. Every reader of a table's spans (the parse,
+ * `TableSpanGuard`, HTML export, previews and Markdown export) goes
  * through `boundTableSpans`, so they all agree.
+ *
+ * Two budgets, shared by every table one pass bounds (one paste or
+ * parse, one `boundTablesInJSON`, and in the editor the whole document:
+ * `TableSpanGuard` charges the tables it leaves alone first):
+ * - **Fill** (`TABLE_FILL_BUDGET`): the cells `fixTables` will add.
+ * - **Span map** (`TABLE_SPAN_MAP_BUDGET`): the map entries spans add
+ *   beyond each cell's own one, which also bounds the `<col>`s spans add.
+ *
+ * A table that fits both keeps its natural width and every span: an
+ * honest merged table (every row reaching the table's width) adds no fill
+ * and comes back unchanged. One that doesn't is narrowed until it fits
+ * what is left, and once the budgets are spent it is no wider than its
+ * widest row's cell count. A table's own cells never count against
+ * either budget, so content always fits.
  *
  * Dependency-free: the editor chunk, the headless schema, the import
  * worker and the exports all read it.
@@ -20,13 +34,32 @@ export const MAX_TABLE_COLUMNS = 1000;
 export const MAX_TABLE_ROWSPAN = 65534;
 
 /**
- * The most map entries (`width × height`) spans may give a table: about
- * 100 ms of `fixTables` fill in Chromium at worst, and a 40 KB map. A
- * table's own cells always fit (the bound never drops below its widest
- * row's cell count), so it only binds where spans make a table wider than
- * its cells do, which a well-formed table never needs.
+ * The most cells `fixTables` may add to the tables one pass bounds:
+ * about 200 ms of fill in Chromium (9,900 cells pasted in 209 ms).
  */
-export const TABLE_SPAN_AREA_BUDGET = 10_000;
+export const TABLE_FILL_BUDGET = 10_000;
+
+/**
+ * The most map entries spans may add, beyond each cell's own one, to the
+ * tables one pass bounds; it also caps the `<col>`s spans add. Measured
+ * in Chromium: 300 one-row colspan-1,000 tables (250,300 `<col>`s) paste
+ * in about 150 ms, and prosemirror-tables' map (a plain array rebuilt on
+ * each change to its table) costs about 1 ms per 100,000 entries. Honest
+ * merges sit far below it, so it never cuts them: a 200-row Gantt chart
+ * with merged months and a merged bar on every row adds about 640, and a
+ * document at the 2 MB size cap (about 60,000 cells) merged 2 × 2
+ * throughout adds about 180,000.
+ */
+export const TABLE_SPAN_MAP_BUDGET = 250_000;
+
+/** What is left of one pass's budgets; `boundTableSpans` spends it. */
+export type SpanBudget = { fill: number; map: number };
+
+/** A fresh budget, for one pass. */
+export const spanBudget = (): SpanBudget => ({
+  fill: TABLE_FILL_BUDGET,
+  map: TABLE_SPAN_MAP_BUDGET,
+});
 
 /**
  * `value` as a span: a whole number from 1 to `max`. Anything that isn't a
@@ -52,73 +85,135 @@ export type CellSpans = { colspan: number; rowspan: number };
  * Each cell's spans in a table given as rows of cells, bounded so that:
  * every row is at most `MAX_TABLE_COLUMNS` wide (a colspan takes only the
  * columns left in its row, one kept for each later cell), every rowspan
- * ends at the last row, no cell overlaps another, and the table maps to
- * at most `TABLE_SPAN_AREA_BUDGET` entries, or its own cells' area if
- * that is larger. A well-formed table within those comes back unchanged.
+ * ends at the last row, no cell overlaps another, and the table spends at
+ * most what is left of `budget` (see the module comment), which it
+ * spends. A table without spans spends nothing and comes back as is.
  * `O(rows × width)`, the cost of the table plugin's own map.
  */
 export function boundTableSpans(
   rows: readonly (readonly RawSpans[])[],
+  budget: SpanBudget = spanBudget(),
 ): CellSpans[][] {
+  const height = rows.length;
+  let spanned = false;
   let cells = 0;
-  for (const row of rows) cells = Math.max(cells, row.length);
-  const width = Math.max(
-    cells,
-    Math.min(
-      MAX_TABLE_COLUMNS,
-      Math.floor(TABLE_SPAN_AREA_BUDGET / Math.max(rows.length, 1)),
-    ),
+  let widest = 0;
+  let widestSum = 0;
+  let rowspanColumns = 0;
+  const table = rows.map((row, r) => {
+    cells += row.length;
+    widest = Math.max(widest, row.length);
+    let sum = 0;
+    const out = row.map((cell): CellSpans => {
+      const colspan = normalizeSpan(cell.colspan, MAX_TABLE_COLUMNS);
+      const rowspan = Math.min(
+        normalizeSpan(cell.rowspan, MAX_TABLE_ROWSPAN),
+        height - r,
+      );
+      if (colspan > 1 || rowspan > 1) spanned = true;
+      if (rowspan > 1) rowspanColumns += colspan;
+      sum += colspan;
+      return { colspan, rowspan };
+    });
+    widestSum = Math.max(widestSum, sum);
+    return out;
+  });
+  if (!spanned) return table;
+
+  // No row is wider than its own colspans plus every rowspan above it.
+  const cap = Math.max(
+    widest,
+    Math.min(MAX_TABLE_COLUMNS, widestSum + rowspanColumns),
   );
-  // Rowspans can push a later row's cells past the width; dropping them
-  // always fits, since each row then needs only its own cells.
-  return placeCells(rows, width, true) ?? placeCells(rows, width, false);
+  let placed = placeCells(table, cap);
+  const fill = (p: Placed) => p.width * height - p.area;
+  const map = (p: Placed) => p.area - cells;
+  if (fill(placed) > budget.fill || map(placed) > budget.map) {
+    // At this width the whole map, less the table's own cells, fits what
+    // is left of both budgets.
+    const room = Math.min(budget.fill, budget.map) + cells;
+    placed = placeCells(
+      table,
+      Math.max(widest, Math.min(placed.width, Math.floor(room / height))),
+    );
+  }
+  spend(budget, { fill: fill(placed), map: map(placed) });
+  return placed.spans;
 }
 
-function placeCells(
-  rows: readonly (readonly RawSpans[])[],
-  width: number,
-  keepRowspans: true,
-): CellSpans[][] | null;
-function placeCells(
-  rows: readonly (readonly RawSpans[])[],
-  width: number,
-  keepRowspans: false,
-): CellSpans[][];
-function placeCells(
-  rows: readonly (readonly RawSpans[])[],
+/**
+ * What a table spends of a budget as it stands (nothing without spans),
+ * for tables that have already been bounded.
+ */
+export function spanCost(rows: readonly (readonly RawSpans[])[]): SpanBudget {
+  const left = {
+    fill: Number.MAX_SAFE_INTEGER,
+    map: Number.MAX_SAFE_INTEGER,
+  };
+  boundTableSpans(rows, left);
+  return {
+    fill: Number.MAX_SAFE_INTEGER - left.fill,
+    map: Number.MAX_SAFE_INTEGER - left.map,
+  };
+}
+
+/** Takes `cost` from what is left of `budget`. */
+export function spend(budget: SpanBudget, cost: SpanBudget): void {
+  budget.fill = Math.max(0, budget.fill - cost.fill);
+  budget.map = Math.max(0, budget.map - cost.map);
+}
+
+type Placed = {
+  spans: CellSpans[][];
+  /** The table plugin's width: its widest row, rowspans from above counted. */
+  width: number;
+  /** The map entries the cells cover. */
+  area: number;
+};
+
+/**
+ * `table` placed in at most `width` columns, as the table plugin maps it.
+ * Rowspans can push a later row's cells past the width; dropping them
+ * always fits when `width` is at least the widest row's cell count, since
+ * each row then needs only its own cells.
+ */
+function placeCells(table: readonly CellSpans[][], width: number): Placed {
+  return place(table, width, true) ?? (place(table, width, false) as Placed);
+}
+
+function place(
+  table: readonly CellSpans[][],
   width: number,
   keepRowspans: boolean,
-): CellSpans[][] | null {
+): Placed | null {
   /** The row each column is free again from, past a rowspan above. */
   const freeFrom = new Uint32Array(width);
-  const out: CellSpans[][] = [];
-  for (let r = 0; r < rows.length; r += 1) {
-    const row = rows[r];
+  const spans: CellSpans[][] = [];
+  let used = 0;
+  let area = 0;
+  for (let r = 0; r < table.length; r += 1) {
+    const row = table[r];
     const placed: CellSpans[] = [];
     let col = 0;
     for (let i = 0; i < row.length; i += 1) {
       while (col < width && freeFrom[col] > r) col += 1;
       const later = row.length - 1 - i;
       if (col + later >= width) return null;
-      const limit = Math.min(
-        normalizeSpan(row[i].colspan, MAX_TABLE_COLUMNS),
-        width - col - later,
-      );
+      const limit = Math.min(row[i].colspan, width - col - later);
       let colspan = 1;
       while (colspan < limit && freeFrom[col + colspan] <= r) colspan += 1;
-      const rowspan = keepRowspans
-        ? Math.min(
-            normalizeSpan(row[i].rowspan, MAX_TABLE_ROWSPAN),
-            rows.length - r,
-          )
-        : 1;
+      const rowspan = keepRowspans ? row[i].rowspan : 1;
       if (rowspan > 1) freeFrom.fill(r + rowspan, col, col + colspan);
       placed.push({ colspan, rowspan });
+      area += colspan * rowspan;
       col += colspan;
     }
-    out.push(placed);
+    // A rowspan's columns past a later row's last cell end no further
+    // right than in the rowspan's own row.
+    used = Math.max(used, col);
+    spans.push(placed);
   }
-  return out;
+  return { spans, width: used, area };
 }
 
 /** ProseMirror JSON, as far as tables are concerned. */
@@ -129,19 +224,29 @@ type JsonNode = {
 };
 
 /**
- * `node` with every table's spans bounded (`boundTableSpans`), for
- * readers that render stored JSON without the editor (HTML export, the
- * desktop's previews): a span from Yjs is never written back clamped by
- * a read-only window or a remote change. Returns `node` itself, and
- * shares every unchanged subtree, when nothing is out of range.
+ * `node` with every table's spans bounded (`boundTableSpans`), all of
+ * them from one budget, for readers that render stored JSON without the
+ * editor (HTML and Markdown export, the desktop's previews): a span from
+ * Yjs is never written back clamped by a read-only window or a remote
+ * change. Returns `node` itself, and shares every unchanged subtree, when
+ * nothing is out of range.
  */
 export function boundTablesInJSON<T extends JsonNode>(node: T): T {
+  return boundJSON(node, spanBudget());
+}
+
+function boundJSON<T extends JsonNode>(node: T, budget: SpanBudget): T {
   const content = node.content;
   if (!content) return node;
+  // A table before the tables nested in its cells: document order.
   const bounded =
-    node.type === "table" ? boundTableSpans(content.map(rowCells)) : null;
+    node.type === "table"
+      ? boundTableSpans(content.map(rowCells), budget)
+      : null;
   const next = mapShared(content, (child, r) =>
-    bounded ? withRowSpans(child, bounded[r]) : boundTablesInJSON(child),
+    bounded
+      ? withRowSpans(child, bounded[r], budget)
+      : boundJSON(child, budget),
   );
   return next === content ? node : { ...node, content: next };
 }
@@ -150,11 +255,15 @@ const rowCells = (row: JsonNode): RawSpans[] =>
   (row.content ?? []).map((cell) => cell.attrs ?? {});
 
 /** A table row with `spans` on its cells, and the tables inside them bounded. */
-function withRowSpans(row: JsonNode, spans: readonly CellSpans[]): JsonNode {
+function withRowSpans(
+  row: JsonNode,
+  spans: readonly CellSpans[],
+  budget: SpanBudget,
+): JsonNode {
   const cells = row.content;
   if (!cells) return row;
   const next = mapShared(cells, (cell, i) => {
-    const inner = boundTablesInJSON(cell);
+    const inner = boundJSON(cell, budget);
     const { colspan, rowspan } = spans[i];
     const attrs = inner.attrs ?? {};
     return (attrs.colspan ?? 1) === colspan && (attrs.rowspan ?? 1) === rowspan

@@ -3,8 +3,10 @@
  * the tab for 13 s (prosemirror-tables maps `width × height`, `fixTables`
  * fills every short row out to the width, and the table view draws a
  * `<col>` per column). `boundTableSpans` caps a table's width at 1,000
- * columns, each rowspan at the rows left and the map at 10,000 entries
- * (or the table's own cells' area). Parse bounds paste and import;
+ * columns and each rowspan at the rows left, and every table of one pass
+ * shares two budgets: 10,000 cells of `fixTables` fill and 250,000 map
+ * entries added by spans. Honest merged tables come back unchanged.
+ * Parse bounds paste and import;
  * `TableSpanGuard` bounds what arrives through Yjs or `setContent`,
  * without writing to Yjs from a remote change or a read-only window; HTML
  * export, previews and Markdown export bound stored JSON. Values over the
@@ -38,7 +40,9 @@ import {
   MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWSPAN,
   normalizeSpan,
-  TABLE_SPAN_AREA_BUDGET,
+  spanBudget,
+  TABLE_FILL_BUDGET,
+  TABLE_SPAN_MAP_BUDGET,
 } from "@/lib/table-span";
 import { budget, fastestOf } from "@/tests/helpers/time-budget";
 
@@ -157,12 +161,43 @@ function firstTable(doc: PMNode): PMNode {
   return found;
 }
 
-/** The table maps within the bounds, with no overlapping cells. */
-function expectBounded(table: PMNode) {
-  const map = TableMap.get(table);
-  expect(map.width).toBeLessThanOrEqual(MAX_TABLE_COLUMNS);
-  expect(map.width * map.height).toBeLessThanOrEqual(TABLE_SPAN_AREA_BUDGET);
-  expect((map.problems ?? []).filter((p) => p.type !== "missing")).toEqual([]);
+/**
+ * Every table in `node` (itself included), summed: the map entries
+ * `fixTables` would fill, the entries spans add beyond each cell's own
+ * one, the cells, and the widest table.
+ */
+function tableStats(node: PMNode) {
+  const stats = { fill: 0, spanMap: 0, cells: 0, width: 0, tables: 0 };
+  const visit = (n: PMNode) => {
+    if (n.type.spec.tableRole !== "table") return true;
+    const map = TableMap.get(n);
+    let cells = 0;
+    n.forEach((row) => {
+      cells += row.childCount;
+    });
+    const missing = map.map.filter((pos) => pos === 0).length;
+    stats.fill += missing;
+    stats.spanMap += map.map.length - missing - cells;
+    stats.cells += cells;
+    stats.width = Math.max(stats.width, map.width);
+    stats.tables += 1;
+    expect((map.problems ?? []).filter((p) => p.type !== "missing")).toEqual(
+      [],
+    );
+    return true;
+  };
+  visit(node);
+  node.descendants(visit);
+  return stats;
+}
+
+/** Every table in `node` maps within one pass's bounds, without overlaps. */
+function expectBounded(node: PMNode) {
+  const stats = tableStats(node);
+  expect(stats.width).toBeLessThanOrEqual(MAX_TABLE_COLUMNS);
+  expect(stats.fill).toBeLessThanOrEqual(TABLE_FILL_BUDGET);
+  expect(stats.spanMap).toBeLessThanOrEqual(TABLE_SPAN_MAP_BUDGET);
+  return stats;
 }
 
 const headlessParse = (html: string) => {
@@ -366,7 +401,9 @@ describe("exports and previews read stored spans bounded", () => {
         (sum, row) => sum + (row.content?.length ?? 0),
         0,
       );
-      expect(cells).toBeLessThanOrEqual(TABLE_SPAN_AREA_BUDGET);
+      expect(cells).toBeLessThanOrEqual(
+        TABLE_FILL_BUDGET + TABLE_SPAN_MAP_BUDGET,
+      );
     }
     const markdown = exportMarkdown(jsonToYDoc(docWith(huge())), {
       tags: [],
@@ -379,6 +416,277 @@ describe("exports and previews read stored spans bounded", () => {
         .find((l) => l.startsWith("|"))
         ?.split("|").length,
     ).toBeLessThanOrEqual(MAX_TABLE_COLUMNS + 2);
+  });
+});
+
+/** A table to build as JSON or HTML: rows of cells, a cell maybe holding a table. */
+type CellSpec = { colspan?: number; rowspan?: number; inner?: TableSpec };
+type TableSpec = CellSpec[][];
+
+const specAttrs = ({ colspan, rowspan }: CellSpec) => ({
+  ...(colspan ? { colspan } : {}),
+  ...(rowspan ? { rowspan } : {}),
+});
+
+function specJSON(spec: TableSpec): JSONContent {
+  return table(
+    ...spec.map((row) =>
+      row.map((c) =>
+        c.inner
+          ? {
+              type: "tableCell",
+              attrs: specAttrs(c),
+              content: [specJSON(c.inner)],
+            }
+          : cell("tableCell", specAttrs(c)),
+      ),
+    ),
+  );
+}
+
+function specHTML(spec: TableSpec): string {
+  const td = (c: CellSpec) =>
+    `<td${c.colspan ? ` colspan="${c.colspan}"` : ""}${c.rowspan ? ` rowspan="${c.rowspan}"` : ""}>${c.inner ? specHTML(c.inner) : "x"}</td>`;
+  return `<table>${spec.map((row) => `<tr>${row.map(td).join("")}</tr>`).join("")}</table>`;
+}
+
+/** Each cell's `[colspan, rowspan]` as `spec` writes them, nested tables after their cell. */
+function specSpans(spec: TableSpec): number[][] {
+  return spec.flatMap((row) =>
+    row.flatMap((c) => [
+      [c.colspan ?? 1, c.rowspan ?? 1],
+      ...(c.inner ? specSpans(c.inner) : []),
+    ]),
+  );
+}
+
+/**
+ * The second review's unit (#407): a colspan-1,000 cell above 9 one-cell
+ * rows, which `fixTables` fills out with 8,991 cells. Within one table's
+ * budget, so only a budget shared by the pass stops many of them.
+ */
+const fillTable = (inner?: TableSpec): TableSpec => [
+  [{ colspan: WIDE, inner }],
+  ...filled(9, () => [{}]),
+];
+
+const MANY: { name: string; tables: () => TableSpec[] }[] = [
+  { name: "100 tables", tables: () => filled(100, () => fillTable()) },
+  {
+    name: "15 inner tables in one table's cells",
+    tables: () => [[filled(15, () => ({ inner: fillTable() }))]],
+  },
+  {
+    name: "15 tables nested in each other",
+    tables: () => {
+      let spec = fillTable();
+      for (let i = 1; i < 15; i += 1) spec = fillTable(spec);
+      return [spec];
+    },
+  },
+];
+
+/**
+ * A Gantt chart: a header row of months (4 columns each) and a merged
+ * 4-column bar on every task row, so every row has a merge and reaches
+ * the table's `1 + 4 × months` columns.
+ */
+const gantt = (rows: number, months: number): TableSpec => {
+  const days = 4 * months;
+  return [
+    [{}, ...filled(months, () => ({ colspan: 4 }))],
+    ...Array.from({ length: rows - 1 }, (_, r) => {
+      const start = (r * 3) % (days - 3);
+      return [
+        {},
+        ...filled(start, () => ({})),
+        { colspan: 4 },
+        ...filled(days - start - 4, () => ({})),
+      ];
+    }),
+  ];
+};
+
+/** A sheet with one merged pair on every row. */
+const sheet = (rows: number, columns: number): TableSpec =>
+  Array.from({ length: rows }, (_, r) => {
+    const at = r % (columns - 1);
+    return [
+      ...filled(at, () => ({})),
+      { colspan: 2 },
+      ...filled(columns - at - 2, () => ({})),
+    ];
+  });
+
+/**
+ * Honest merged tables, each wider than the old 10,000-entry area bound
+ * allowed for its rows, with a merge and a rowspan; and one with every
+ * kind of merge.
+ */
+const HONEST: { name: string; spec: () => TableSpec }[] = [
+  { name: "a 200 × 53 Gantt chart", spec: () => gantt(200, 13) },
+  { name: "a 101 × 101 Gantt chart", spec: () => gantt(101, 25) },
+  { name: "a 30 × 401 Gantt chart", spec: () => gantt(30, 100) },
+  {
+    name: "a 150 × 80 sheet with a merged pair per row",
+    spec: () => sheet(150, 80),
+  },
+  {
+    name: "a 120 × 90 sheet with a 3 × 3 merge per 3 rows",
+    spec: () =>
+      Array.from({ length: 120 }, (_, r) =>
+        r % 3 === 0
+          ? [{ colspan: 3, rowspan: 3 }, ...filled(87, () => ({}))]
+          : filled(87, () => ({})),
+      ),
+  },
+];
+
+const docOf = (...specs: TableSpec[]) => docWith(...specs.map(specJSON));
+const allSpans = (...specs: TableSpec[]) => specs.flatMap(specSpans);
+
+describe("one budget per pass", () => {
+  it("a budget is spent across calls", () => {
+    const budget = spanBudget();
+    const raw = () => fillTable().map((row) => row.map(specAttrs));
+    expect(boundTableSpans(raw(), budget)[0][0].colspan).toBe(WIDE);
+    expect(budget.fill).toBe(TABLE_FILL_BUDGET - 8991);
+    // What is left holds a 101-column table, then less, then one column.
+    const widths = filled(
+      5,
+      () => boundTableSpans(raw(), budget)[0][0].colspan,
+    );
+    expect(widths).toEqual([101, 11, 2, 2, 1]);
+    expect(budget.fill).toBeGreaterThanOrEqual(0);
+    expect(boundTableSpans(raw(), budget)[0][0].colspan).toBe(1);
+  });
+
+  it("a table without spans spends nothing", () => {
+    const budget = spanBudget();
+    boundTableSpans(
+      filled(200, () => filled(50, () => ({}))),
+      budget,
+    );
+    expect(budget).toEqual(spanBudget());
+  });
+
+  it("the 5,000-row, 1,000-column map is caught by the span map budget", () => {
+    const budget = spanBudget();
+    const [[top]] = boundTableSpans(
+      [[{ colspan: WIDE, rowspan: 5000 }], ...filled(5000, () => [])],
+      budget,
+    );
+    expect(top.colspan * top.rowspan).toBeLessThanOrEqual(
+      TABLE_SPAN_MAP_BUDGET,
+    );
+  });
+
+  it("bounding a pass's tables again, one at a time, changes nothing", () => {
+    // Seeded pseudo-random tables, so a failure reproduces.
+    let seed = 397;
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    for (let round = 0; round < 40; round += 1) {
+      const tables = filled(1 + rand(6), () =>
+        filled(1 + rand(40), () =>
+          filled(rand(6), () => ({
+            colspan: rand(3) ? 1 + rand(4) : 1 + rand(2000),
+            rowspan: rand(4) ? 1 : 1 + rand(60),
+          })),
+        ),
+      );
+      const budget = spanBudget();
+      const once = tables.map((t) => boundTableSpans(t, budget));
+      for (const bounded of once)
+        expect(boundTableSpans(bounded)).toEqual(bounded);
+    }
+  });
+
+  for (const shape of MANY) {
+    it(`${shape.name} spend one budget, as JSON and as HTML, at once`, () => {
+      const json = docOf(...shape.tables());
+      const html = shape.tables().map(specHTML).join("");
+      const limit = budget(150);
+      const ms = fastestOf(() => {
+        const start = performance.now();
+        boundTablesInJSON(json);
+        headlessParse(html);
+        return performance.now() - start;
+      }, limit);
+      expect(ms).toBeLessThan(limit);
+      const fromJSON = expectBounded(
+        getHeadlessSchema().nodeFromJSON(boundTablesInJSON(json)),
+      );
+      const fromHTML = expectBounded(headlessParse(html));
+      expect(fromHTML.tables).toBe(fromJSON.tables);
+      expect(fromHTML.fill).toBe(fromJSON.fill);
+    });
+  }
+
+  it("two pastes don't share a budget", () => {
+    const html = specHTML(fillTable());
+    expect(tableStats(headlessParse(html)).fill).toBe(8991);
+    expect(tableStats(headlessParse(html)).fill).toBe(8991);
+  });
+
+  it("exports spend one budget", () => {
+    const json = docOf(...MANY[0].tables());
+    const html = documentToHtml(json, "Spans");
+    // Unbounded: 100 tables × 1,000 columns.
+    expect(html.match(/<col\b/g)?.length ?? 0).toBeLessThan(1500);
+    const markdown = exportMarkdown(jsonToYDoc(json), {
+      tags: [],
+      createdAt: null,
+      modifiedAt: null,
+    });
+    // Each table on a full grid, under an empty header row Markdown
+    // adds: about 1,100,000 cells unbounded, about 13,000 bounded.
+    const cells = markdown
+      .split("\n")
+      .filter((line) => line.startsWith("|") && !line.startsWith("| -"))
+      .reduce((sum, line) => sum + line.split("|").length - 2, 0);
+    expect(cells).toBeLessThan(20_000);
+  });
+});
+
+describe("honest merged tables come back unchanged", () => {
+  for (const shape of HONEST) {
+    it(`${shape.name}: parse, JSON and exports`, () => {
+      const spec = shape.spec();
+      const expected = specSpans(spec);
+      // Old bound: the widest row's cell count, below this table's width.
+      expect(Math.max(...spec.map((row) => row.length))).toBeLessThan(
+        Math.max(
+          ...spec.map((row) => row.reduce((w, c) => w + (c.colspan ?? 1), 0)),
+        ),
+      );
+      const parsed = headlessParse(specHTML(spec));
+      expect(spans(parsed as never)).toEqual(expected);
+      expect(tableStats(parsed).fill).toBe(0);
+
+      const json = docOf(spec);
+      expect(boundTablesInJSON(json)).toBe(json);
+      const html = documentToHtml(json, "Honest");
+      expect(html.match(/colspan="(\d+)"/g)?.length ?? 0).toBe(
+        expected.filter(([c]) => c > 1).length,
+      );
+      const grid = unmergeTable(specJSON(spec));
+      const width = TableMap.get(parsed.child(1)).width;
+      expect(
+        (grid.content ?? []).every((row) => row.content?.length === width),
+      ).toBe(true);
+    });
+  }
+
+  it("all of them in one document fit one budget", () => {
+    const specs = HONEST.map((shape) => shape.spec());
+    const json = docOf(...specs);
+    expect(boundTablesInJSON(json)).toBe(json);
+    expect(spans(headlessParse(specs.map(specHTML).join("")) as never)).toEqual(
+      allSpans(...specs),
+    );
   });
 });
 
@@ -503,9 +811,9 @@ describe("TableSpanGuard", () => {
     if (!state) throw new Error("no editor");
     const table = firstTable(state.doc);
     expectBounded(table);
-    // `fixTables` filled the short rows: no more cells than map entries.
+    // `fixTables` filled the short rows: at most the fill budget.
     expect(spans(table as never).length).toBeLessThanOrEqual(
-      TABLE_SPAN_AREA_BUDGET,
+      101 + TABLE_FILL_BUDGET,
     );
     expect(TableMap.get(table).problems).toBeFalsy();
   });
@@ -580,5 +888,85 @@ describe("TableSpanGuard", () => {
       [1, 1],
     ]);
     expect(updates).toHaveLength(0);
+  });
+
+  for (const shape of MANY) {
+    it(`${shape.name}, stored, open within one budget, read-only and writable`, async () => {
+      const tables = shape.tables();
+      const ydoc = seeded(docOf(...tables));
+      const start = performance.now();
+      const updates = await open(ydoc, () => false);
+      expect(performance.now() - start).toBeLessThan(budget(1500));
+      const state = editor?.state;
+      if (!state) throw new Error("no editor");
+      expectBounded(state.doc);
+      expect(updates).toHaveLength(0);
+      editor?.destroy();
+      awareness?.destroy();
+
+      // Writable: `fixTables` adds at most the fill budget's cells.
+      const writable = seeded(docOf(...tables));
+      const opened = performance.now();
+      await open(writable);
+      expect(performance.now() - opened).toBeLessThan(budget(3000));
+      const after = editor?.state;
+      if (!after) throw new Error("no editor");
+      const sourceCells = allSpans(...tables).length;
+      expect(tableStats(after.doc).cells).toBeLessThanOrEqual(
+        sourceCells + TABLE_FILL_BUDGET,
+      );
+    });
+  }
+
+  for (const shape of HONEST) {
+    it(`${shape.name}, stored, opens unchanged and writes nothing, even after an edit`, async () => {
+      const spec = shape.spec();
+      const ydoc = seeded(docOf(spec));
+      const tableXml = () =>
+        ydoc
+          .getXmlFragment("default")
+          .toString()
+          .match(/<table>.*<\/table>/)?.[0];
+      const before = tableXml();
+      const updates = await open(ydoc);
+      expect(spans(editor?.state.doc as never)).toEqual(specSpans(spec));
+      expect(updates).toHaveLength(0);
+      // A keystroke writes the keystroke, not the table.
+      editor?.commands.insertContentAt(1, "My ");
+      expect(ydoc.getXmlFragment("default").toString()).toContain("My Title");
+      expect(tableXml()).toBe(before);
+    });
+  }
+
+  it("a read-only window re-bounds stored tables on each remote change, cheaply", async () => {
+    // y-tiptap's cache holds each table as Yjs has it, so every remote
+    // change replaces the bounded tables and the guard bounds them again.
+    const ydoc = seeded(docOf(...filled(50, () => fillTable())));
+    await open(ydoc, () => false);
+    let rebounds = 0;
+    editor?.on("transaction", ({ appendedTransactions }) => {
+      rebounds += appendedTransactions.filter((tr) => tr.docChanged).length;
+    });
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(ydoc));
+    const title = (remote.getXmlFragment("default").get(0) as Y.XmlElement).get(
+      0,
+    ) as Y.XmlText;
+    const times: number[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const sv = Y.encodeStateVector(ydoc);
+      title.insert(0, "a");
+      const update = Y.encodeStateAsUpdate(remote, sv);
+      const start = performance.now();
+      Y.applyUpdate(ydoc, update);
+      times.push(performance.now() - start);
+    }
+    times.sort((a, b) => a - b);
+    const median = times[5];
+    console.info(
+      `remote change, 50 bounded tables, read-only: median ${median.toFixed(1)} ms, ${rebounds} re-bounds`,
+    );
+    expect(median).toBeLessThan(budget(150));
+    expectBounded(editor?.state.doc as PMNode);
   });
 });
