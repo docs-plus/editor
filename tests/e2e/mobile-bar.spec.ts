@@ -1023,7 +1023,6 @@ test.describe("selection cells (PR E, spec §4.7)", () => {
     ).toBe(true);
   });
 
-  // Quarantined (#380): Save stays disabled after the Note tap under load.
   test("the Aa sheet's Your formats apply with a preview, and Save opens the save view", async ({
     page,
   }) => {
