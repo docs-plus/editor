@@ -25,11 +25,11 @@ since the previous tag.
   whose right origin is a map entry. An item whose key isn't known yet (its
   origin is pending) is held as before, because honest text typed before a
   sync step 2 looks the same. When an update would release it into a map
-  key, Hocus takes out only that struct's own clocks before applying the
-  update (`map_entry_collected`): it cuts them from the pending structs
-  when the update writes for the same client id (its sender most likely
-  owns the id the forger took, and their next clocks stay free), and
-  otherwise turns them into a GC. Honest pending structs below it, even
+  key, Hocus takes it out before applying the update
+  (`map_entry_collected`): when the update writes for the same client id
+  (its sender most likely owns the id the forger took), it cuts that
+  client's pending structs from the entry on, so their next clocks stay
+  free; otherwise it turns the entry's own clocks into a GC. Honest pending structs below it, even
   under the same client id, still land. The releasing update is refused
   only when it re-sends a copy of the planted struct above clocks the
   server hasn't integrated yet, which only a device copy synced before

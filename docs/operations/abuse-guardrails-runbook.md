@@ -234,9 +234,10 @@ Search logs for these JSON event names:
   clocks first: `dropped` clocks cut from the pending structs of a client
   id the update writes for (the forger took that id, and cutting keeps its
   owner's next clocks free), `collected` clocks turned into a GC on the
-  server and every client otherwise. Pending structs hanging off it go
-  with it; honest pending structs below it, even under the same client id,
-  land with the update). The entry's key wasn't known when it arrived, so
+  server and every client otherwise. After a GC, pending structs hanging
+  off it become GCs too; after a cut they stay pending and are checked
+  again when the owner's next write releases them. Honest pending structs
+  below it, even under the same client id, land with the update). The entry's key wasn't known when it arrived, so
   it was held, not refused; honest text typed before a sync step 2 looks
   the same then. Unchecked, the key's value
   differed between the live document and a fresh load of its stored state
