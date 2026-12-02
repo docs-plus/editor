@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### One shared ICU formatter for the palette, "/" menu and word count (#404)
+
+#### Changed
+
+- **The plural formatter loads once:** the palette, the "/" menu and the
+  word count each carried their own copy of the ICU formatter (about
+  1.86 KB gz each). Its engine is now `lib/i18n/message-format.ts`, one
+  lazy chunk (2,054 B gz) they share, fetched with `import()` from
+  `lib/i18n/format.ts` as a surface's chunk evaluates. The palette and
+  "/" hosts, the phone Insert sheet and the word count wait for
+  `loadFormatter()` before their first render, so a status line never
+  shows a raw plural; a failed fetch is retried by the next open (the
+  word count says so, with Retry). The extractor refuses imports of the
+  engine outside `lib/i18n`, so no chunk takes a copy again.
+- **Budgets lowered, about 1 KB of headroom each:** production builds
+  measure the palette's first Alt+/ at 21,745 B gz (from 23,252 B; A7
+  budget 23 → 22.25 KB) and the "/" menu's group at 8,376 B (from 9,786 B;
+  10 → 9.25 KB). Both tests count the shared engine apart and check it
+  ships once. The editor chunk group grows 27 B gz (the two hosts' waits;
+  ledger 11,748 → 11,775 B).
+
 ### Admin socket: created with its final mode
 
 #### Fixed

@@ -380,8 +380,17 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   transaction redraws over it and before a key acts on it. Clean
  *   builds, no flags, on `main` at ed9f1b6: +25,466 → +25,710 B
  *   (403,354 → 403,598 B gz). 11,504 + 244 = 11,748.
+ * - One shared ICU formatter (#404, `perf/shared-i18n-format-404`):
+ *   +27 B. The engine (`lib/i18n/message-format.ts`) is one lazy chunk
+ *   the palette, "/" menu and word count share; the palette and "/" hosts
+ *   (eager) wait for its `loadFormatter()` before their first render.
+ *   Clean builds, no flags, on `main` at 37e9b8d: +25,709 → +25,736 B
+ *   (403,597 → 403,624 B gz). A top-level `await` in `format.ts` instead
+ *   needed no host change but measured +812 B: Turbopack hoists the
+ *   editor chunk's modules differently once the graph has an async
+ *   module. 11,748 + 27 = 11,775.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_748;
+export const EDITOR_CHUNK_LEDGER_BYTES = 11_775;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

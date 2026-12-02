@@ -18,6 +18,7 @@ const reachable = (entry: string) => reachableFrom(ROOT, entry);
 
 const FORBIDDEN = [
   /^lib\/i18n\/format\.ts$/,
+  /^lib\/i18n\/message-format\.ts$/,
   /^lib\/i18n\/intl\.ts$/,
   /^lib\/i18n\/locale\.ts$/,
   /^locales\//,
@@ -81,7 +82,10 @@ describe("the eager i18n modules", () => {
 
   it("would flag a graph that reaches the formatter (positive control)", () => {
     expect(offendersIn(reachable("scripts/i18n/check.ts"))).toEqual(
-      expect.arrayContaining(["lib/i18n/format.ts", "scripts/i18n/check.ts"]),
+      expect.arrayContaining([
+        "lib/i18n/message-format.ts",
+        "scripts/i18n/check.ts",
+      ]),
     );
   });
 });

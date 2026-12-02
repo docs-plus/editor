@@ -111,9 +111,10 @@ jobs:
           bun playwright test --project=pwa --trace retain-on-failure
 
       # Contract A7: the palette chunk plus cmdk that the first Alt+/ loads
-      # stays within 23 KB gz. Only a production build measures it. Its own
-      # output folder: Playwright empties the folder it writes to, which
-      # deleted the pwa step's traces whenever both failed.
+      # stays within 22.25 KB gz (the shared ICU engine counted apart). Only
+      # a production build measures it. Its own output folder: Playwright
+      # empties the folder it writes to, which deleted the pwa step's traces
+      # whenever both failed.
       - name: Palette budget
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: >-
@@ -122,8 +123,8 @@ jobs:
           --grep "palette budget" --trace retain-on-failure
           --output test-results/palette-budget
 
-      # The "/" menu chunk and the group its loader fetches stay within 10 KB
-      # gz (tests/e2e/slash-menu.spec.ts), measured on the same build.
+      # The "/" menu chunk and the group its loader fetches stay within
+      # 9.25 KB gz (tests/e2e/slash-menu.spec.ts), measured on the same build.
       - name: Slash menu budget
         if: ${{ !cancelled() && steps.servers.outcome == 'success' }}
         run: >-

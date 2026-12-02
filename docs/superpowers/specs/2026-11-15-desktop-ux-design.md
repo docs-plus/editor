@@ -436,7 +436,7 @@ The editor already has a cmdk **action palette on Alt+/** (fallback Alt+Shift+Z)
 | ⌘K | Linear, Slack and Raycast muscle memory | **⌘K is Link** (`inline.ts:208`, and the hyperlink extension binds `Mod-k`), as in Docs, Word and Notion. Moving it breaks a far more common habit. |
 | ⌘P | Obsidian's palette key | The HIG reserves ⌘P for Print, which plan §15 defers but doesn't cancel |
 
-The palette's budget rule (A7, 23 KB gz since 2026-12-02) applies to the web chunk. On desktop the app-command group loads with the desktop chrome, not the editor chunk.
+The palette's budget rule (A7, 22.25 KB gz since 2026-12-02) applies to the web chunk. On desktop the app-command group loads with the desktop chrome, not the editor chunk.
 
 ### 4.5 Sidebar behaviour
 

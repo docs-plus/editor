@@ -5,7 +5,13 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { expectNoSeriousA11yViolations, setTheme } from "./helpers/a11y";
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
-import { CHUNK_MARKERS, interceptChunk } from "./helpers/lazy-chunk";
+import {
+  CHUNK_MARKERS,
+  FORMATTER_ENGINE_MARKER,
+  FORMATTER_ENGINE_MAX_GZ,
+  holdChunk,
+  interceptChunk,
+} from "./helpers/lazy-chunk";
 import { getPlaywrightModifierKey } from "./helpers/playwright-modifier-key";
 
 /**
@@ -26,8 +32,11 @@ const MENU = "[data-slash-menu]";
  * decision of 2026-11-22): 6,999 B at `f3f33b1` grew to 9,786 B with the
  * ICU formatter its plural announcement needs (`lib/i18n/format.ts`,
  * 1,862 B), the keyboard-inset store it follows (911 B) and its i18n keys.
+ * Lowered to 9.25 KB on 2026-12-02 (#404): the formatter's engine is one
+ * chunk the lazy surfaces share, outside this group, and the menu
+ * measured 8,376 B (from 9,786 B), about 1 KB under.
  */
-const SLASH_BUDGET_BYTES = 10 * 1024;
+const SLASH_BUDGET_BYTES = 9.25 * 1024;
 const SCREENS = process.env.SLASH_SCREENS_DIR;
 
 type EditorWindow = Window & {
@@ -783,6 +792,31 @@ test.describe("slash menu", () => {
     await expect(status).toHaveText("No matching blocks");
     await page.keyboard.press("Escape");
     await expect(status).toBeEmpty();
+  });
+
+  test("opens once the shared ICU formatter is in, announcing a formatted plural (#404)", async ({
+    page,
+  }) => {
+    const early: string[] = [];
+    page.on("console", (message) => {
+      if (message.text().includes("before loadFormatter")) {
+        early.push(message.text());
+      }
+    });
+    const formatter = await holdChunk(page, FORMATTER_ENGINE_MARKER);
+    await openDoc(page);
+    const status = page.locator("[data-slash-status]");
+    await typeAtEnd(page, "/");
+    // The menu's chunk may be in (idle preload); the formatter is not.
+    await page.waitForTimeout(500);
+    await expect(menu(page)).toHaveCount(0);
+    await expect(status).toBeEmpty();
+
+    formatter.release();
+    await formatter.restore();
+    await expect(menu(page)).toBeVisible();
+    await expect(status).toHaveText(/^Block menu, \d+ options\.$/);
+    expect(early).toEqual([]);
   });
 
   test("Enter before the chunk lands is a newline", async ({ page }) => {
@@ -1634,7 +1668,7 @@ test.describe("RTL rows", () => {
 test.describe("slash budget", () => {
   test.skip(process.env.SLASH_BUDGET !== "1", "production build only");
 
-  test("the slash chunk is at most 10 KB gz", async ({ page }) => {
+  test("the slash chunk is at most 9.25 KB gz", async ({ page }) => {
     const bodies = new Map<string, Buffer>();
     const pending: Promise<void>[] = [];
     page.on("response", (response) => {
@@ -1678,12 +1712,24 @@ test.describe("slash budget", () => {
       gz: gzipSync(bodies.get(path) ?? Buffer.alloc(0)).length,
     }));
     const total = sizes.reduce((sum, entry) => sum + entry.gz, 0);
+    // The ICU engine the menu waited for: one copy, in its own small
+    // chunk outside the group (#404).
+    const engines = [...bodies].filter(([, body]) =>
+      body.includes(FORMATTER_ENGINE_MARKER),
+    );
+    expect(engines).toHaveLength(1);
+    const [enginePath, engineBody] = engines[0];
+    const engineGz = gzipSync(engineBody).length;
     console.log(
       "slash chunks (gzip bytes):",
       JSON.stringify(sizes),
       "total",
       total,
+      "shared ICU engine",
+      engineGz,
     );
+    expect(group).not.toContain(enginePath);
+    expect(engineGz).toBeLessThanOrEqual(FORMATTER_ENGINE_MAX_GZ);
     expect(sizes.every((entry) => entry.gz > 0)).toBe(true);
     expect(total).toBeLessThanOrEqual(SLASH_BUDGET_BYTES);
   });

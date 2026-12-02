@@ -25,7 +25,9 @@ import type { SurfaceProps } from "./types";
  * The palette chunk (cmdk included), after the E engine it reads through
  * `getV11Engine()` (usually there already: editors load it on create).
  * Without the engine it still opens, and E's rows run once it lands. It
- * renders once its CSS applies, so Safari never shows it unstyled.
+ * renders once its CSS applies, so Safari never shows it unstyled, and
+ * once the ICU formatter is in, so its status line never shows a raw
+ * plural.
  */
 // Every action's label and reason shows here.
 const importPalette = lazyWithMessages(
@@ -37,7 +39,9 @@ const loadPalette = () =>
     .catch(() => undefined)
     .then(importPalette)
     .then((module) =>
-      stylesApplied().then(() => ({ default: module.CommandPalette })),
+      Promise.all([module.loadFormatter(), stylesApplied()]).then(() => ({
+        default: module.CommandPalette,
+      })),
     );
 
 /** Loaded on the first open only. */
