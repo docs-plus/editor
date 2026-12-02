@@ -1,4 +1,4 @@
-import { Extension, isMacOS } from "@tiptap/core";
+import { Extension, isMacOS, type KeyboardShortcutCommand } from "@tiptap/core";
 import { type Selection as PmSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
@@ -102,7 +102,7 @@ export const LineBoundaryKeys = Extension.create<{ macOS: boolean }>({
     return { macOS: isMacOS() };
   },
 
-  addKeyboardShortcuts() {
+  addKeyboardShortcuts(): Record<string, KeyboardShortcutCommand> {
     if (!this.options.macOS) return {};
     const to = (alter: Alter, direction: Direction) => () =>
       moveToLineBoundary(this.editor.view, alter, direction);
