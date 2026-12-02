@@ -27,13 +27,16 @@ const importSlashMenu = lazyWithMessages(
   () => import("./slash/slash-menu"),
 );
 const loadSlashMenu = () =>
-  (loading ??= importSlashMenu().then(
-    (module) => (loaded = module),
-    (error: unknown) => {
-      loading = null;
-      throw error;
-    },
-  ));
+  (loading ??= importSlashMenu()
+    // The ICU formatter its announcements need, before the first render.
+    .then((module) => module.loadFormatter().then(() => module))
+    .then(
+      (module) => (loaded = module),
+      (error: unknown) => {
+        loading = null;
+        throw error;
+      },
+    ));
 
 const CLOSED: SlashState = { open: false };
 

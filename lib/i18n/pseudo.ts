@@ -12,7 +12,7 @@
  * Only text runs change: placeholders, ICU syntax and tags stay intact.
  * Lazy and dev-only: never in the editor chunk.
  */
-import { type MessageNode, parseMessage } from "@/lib/i18n/format";
+import { type MessageNode, parseMessage } from "@/lib/i18n/message-format";
 
 export type PseudoLocale = "en-XA" | "ar-XB";
 

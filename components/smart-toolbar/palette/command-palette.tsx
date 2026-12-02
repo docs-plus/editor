@@ -38,7 +38,7 @@ import {
   loadV11Engine,
 } from "@/lib/editor-actions/v11-actions";
 import { computeContext } from "@/lib/editor-context/snapshot";
-import { t } from "@/lib/i18n/format";
+import { loadFormatter, t } from "@/lib/i18n/format";
 import { requestTemplateAction } from "@/lib/templates/events";
 import "./command-palette.scss";
 import { isMac } from "@/lib/shortcuts";
@@ -297,6 +297,12 @@ function PaletteRow({
     </CommandItem>
   );
 }
+
+/**
+ * The ICU engine this chunk's plurals need (#404: one chunk the lazy
+ * surfaces share); the host waits for it before the first render.
+ */
+export { loadFormatter };
 
 export function CommandPalette({
   editor,

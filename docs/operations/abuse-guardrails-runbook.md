@@ -148,12 +148,24 @@ Search logs for these JSON event names:
   `lib/schema-names.ts`, put non-element content at the top of a document
   (`#text`), referenced its own client's future clock (`#forward-reference`,
   only a forged update does that), re-sent part of a struct the server has with another parent
-  or key (`#overlap`, only a forged update does that), or could not be
+  or key (`#overlap`, only a forged update does that), wrote a map entry or
+  element attribute Yjs never writes: one with a right origin, an item whose
+  right origin is one, or one holding more than one live value
+  (`#forged-map-entry`, #399: a forged update, with one exception below), or could not be
   decoded, with `names: []` (this includes an update with two struct blocks
   for one client, which only a forged update has); that document's
   connection is closed with `4422` `schema_rejected`, while the socket and its
   other documents stay open). Alert at more than a handful per hour or any
   multi-IP burst after a deploy; see the [schema rollout runbook](schema-rollout-runbook.md).
+  The `#forged-map-entry` exception: someone plants a forged entry at
+  another person's own next clocks (their client id is visible in
+  awareness), and that person's device copy still holds it from a sync
+  made before sync step 2 left pending structs out. Their reconnect then
+  re-sends it above clocks of theirs the server hasn't integrated (the
+  edit it carries, or earlier edits the server still holds pending) and is
+  refused, because collecting it would take those clocks too. The logged
+  `ip` is the victim's, not the forger's; it stops once that copy reloads
+  from the server or expires (14 days).
 - `ws_update_overlap` (an update rewrote clocks the server holds for its
   client, integrated or still pending, with another placement or content,
   or ran past a collected clock; closed with `4423` `update_overlap`).
@@ -214,7 +226,26 @@ Search logs for these JSON event names:
   Unrepaired, deleting the entry's parent made Yjs throw while collecting it
   and stop emitting updates for the document, so nothing was broadcast or
   stored until it unloaded. Logged once per document per minute, with
-  `held` counting the rest. Any line is a client forging updates.
+  `held` counting the rest. Any line is a client forging updates. Since
+  #399 the guard refuses such entries, so a line means a document stored
+  before that held one.
+- `map_entry_collected` (an accepted update released a pending struct that
+  would land as a forged map entry, and Hocus took out that struct's own
+  clocks first: `dropped` clocks cut from the pending structs of a client
+  id the update writes for (the forger took that id, and cutting keeps its
+  owner's next clocks free), `collected` clocks turned into a GC on the
+  server and every client otherwise. After a GC, pending structs hanging
+  off it become GCs too; after a cut they stay pending and are checked
+  again when the owner's next write releases them. Honest pending structs
+  below it, even under the same client id, land with the update). The entry's key wasn't known when it arrived, so
+  it was held, not refused; honest text typed before a sync step 2 looks
+  the same then. Unchecked, the key's value
+  differed between the live document and a fresh load of its stored state
+  until the document unloaded. Logged once per document per minute, with
+  `held` counting the rest. Any line means someone forged an update, but
+  the logged `ip` is not theirs: it is the connection whose update released
+  the struct, usually an honest person whose next clock it was anchored on.
+  Look for the forger among the document's earlier connections.
 - `ws_comment_rate` (a connection passed `HOCUS_COMMENT_THREADS_PER_MINUTE`
   or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
   `4429` `comment_rate`). A connection's first sync step 2 is exempt, so

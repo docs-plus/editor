@@ -88,8 +88,8 @@ describe("updates overlapping pending structs", () => {
         const live = server.getMap("comments")._map.get("k") as Y.Item;
         const A = pendingForever({
           kind: "item",
+          // A list run: a run under a key is refused on its own (#399).
           parent: { client: NOBODY, clock: 3 },
-          parentSub: "x",
           content: { k: "any", vals: [{ v: 1 }, "forged"] },
         });
         // An "unchanged" re-write of Alice's value, anchored on it.
@@ -409,6 +409,7 @@ describe("fresh clients match the live document", () => {
       "fragment",
       "comments",
       "prosemirror",
+      "viewer",
     ] as const)
       expect(stats.checks[check]).toBe(0);
     // The fuzz reaches the cases it is for.
@@ -432,5 +433,24 @@ describe("fresh clients match the live document", () => {
     expect(stats.first).toBeNull();
     expect(stats.applyThrows).toBe(0);
     expect(stats.accepted).toBeGreaterThan(8000);
+  }, 60_000);
+
+  it("over fuzzed sequences aimed at map entries (#399)", async () => {
+    // Items in, before and across keys' chains, pending on a late client
+    // that sets values: a forged entry, written or released from pending,
+    // must never leave a key's value apart for fresh clients.
+    const restore = quiet();
+    const stats = emptyFuzzStats();
+    try {
+      for (let seed = 1; seed <= 1500; seed++)
+        await runOverlapEpisode(seed, stats, { deletes: true, maps: true });
+    } finally {
+      restore();
+    }
+    expect(stats.first).toBeNull();
+    expect(stats.applyThrows).toBe(0);
+    expect(stats.checks.same).toBe(stats.sent);
+    expect(stats.pendingSteps).toBeGreaterThan(5000);
+    expect(stats.accepted).toBeGreaterThan(5000);
   }, 60_000);
 });

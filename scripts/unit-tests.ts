@@ -25,6 +25,7 @@ export const SERIAL_FILES = [
   "tests/unit/extensions/markdown-linear.test.ts",
   "tests/unit/extensions/markdown-paste.test.ts",
   "tests/unit/extensions/paste-rule-budget.test.ts",
+  "tests/unit/extensions/table-span.test.ts",
   "tests/unit/helpers/spawn-hocus.test.ts",
   "tests/unit/lib/archive/zip-pacing.test.ts",
   "tests/unit/lib/import/convert-client.test.ts",
@@ -39,6 +40,7 @@ export const SERIAL_FILES = [
   "tests/unit/lib/security/comments-validator.test.ts",
   "tests/unit/lib/security/doc-roots.test.ts",
   "tests/unit/lib/security/hocus-document-guard.test.ts",
+  "tests/unit/lib/security/map-entry-shape.test.ts",
   "tests/unit/lib/security/map-entry-split.test.ts",
 ] as const;
 

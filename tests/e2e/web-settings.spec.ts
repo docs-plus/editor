@@ -168,9 +168,9 @@ test.describe("web Settings dialog", () => {
     await expect(
       appearance.getByRole("radio", { name: "System" }),
     ).toBeChecked();
-    await expect(
-      page.getByText("General settings reset in this browser."),
-    ).toBeVisible();
+    await expect(page.locator("[data-status-pill]")).toContainText(
+      "General settings reset in this browser.",
+    );
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(html(page)).toHaveAttribute("data-motion", "reduce");
     await expect(html(page)).toHaveClass(/\bdark\b/);

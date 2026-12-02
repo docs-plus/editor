@@ -171,15 +171,19 @@ const b = 1; // then t(more)
       "lib/x/relative.ts": `import { t } from "../i18n/t-core";\nt("library.c", "C");\n`,
       "lib/x/barrel.ts": `export { t } from "@/lib/i18n/format";\n`,
       "lib/x/dynamic.ts": `const m = await import("@/lib/i18n/format");\n`,
+      "lib/x/engine.ts": `import { formatMessage } from "@/lib/i18n/message-format";\n`,
     });
     const { errors } = extractMessages(root, { actions: [] });
-    expect(errors).toHaveLength(5);
+    expect(errors).toHaveLength(6);
     const text = errors.join("\n");
     expect(text).toContain("components/alias.tsx:1: renames t");
     expect(text).toContain("components/star.tsx:1: import *");
     expect(text).toContain("lib/x/relative.ts:1: imports ../i18n/t-core");
     expect(text).toContain("lib/x/barrel.ts:1: re-exports");
     expect(text).toContain("lib/x/dynamic.ts:1: dynamic import");
+    expect(text).toContain(
+      "lib/x/engine.ts:1: imports @/lib/i18n/message-format",
+    );
   });
 
   it("allows other names and type-only imports from the i18n modules", () => {

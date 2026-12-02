@@ -134,7 +134,7 @@ Hosted runners are noisy, so there are two kinds of check:
 | Web library sidebar from IndexedDB, 1,000 documents | web library §10 | ≤ 600 ms × 1.5 | — |
 | Comments open (300 threads, 2,000 blocks) | comments §8 | ≤ 50 ms total, no slice over 8 ms (unit timing, informational on PR) | gated nightly |
 | Image insert (10 photos of 12 MP) while typing | image store §8 | within the `perf` budget | — |
-| Bundles | chunk script, `SLASH_BUDGET`, `PALETTE_BUDGET` | editor allowance, comments lazy ≤ 14 KB (reported), palette 23 KB, slash 10 KB (both raised 2026-12-02) | — |
+| Bundles | chunk script, `SLASH_BUDGET`, `PALETTE_BUDGET` | editor allowance, comments lazy ≤ 14 KB (reported), palette 22.25 KB, slash 9.25 KB (raised to 23 and 10 KB, then lowered on 2026-12-02 once the ICU engine became one shared chunk, #404) | — |
 
 **Trend file.** Each nightly run writes `test-reports/perf-trend-<date>.json`, uploaded as an artifact for 90 days. `scripts/perf-trend.ts` prints the last 14 nights. A rise of more than 15% over the 7-night median opens an issue, even if the gate passed.
 

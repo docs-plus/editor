@@ -24,6 +24,8 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 
 import { isOurScheme } from "@/lib/links/scheme";
 import { headingSlugs } from "@/lib/links/slugs";
+import { boundTableSpans } from "@/lib/table-span";
+import { boundTablesInJSON } from "@/lib/table-span-json";
 
 import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
@@ -87,10 +89,15 @@ const emptyCell = (type: string | undefined): JSONContent => ({
  * The table on a full grid: every cell spans one row and one column, and
  * the places a merged cell covered hold empty cells. The stock renderer
  * pads short rows at their end, so a cell spanning rows would shift the
- * cells below it left.
+ * cells below it left. Spans are read bounded (`boundTableSpans`), so a
+ * huge one can't unmerge into millions of cells; `markdownBody` bounds
+ * every table from one budget first, which this keeps unchanged.
  */
 export function unmergeTable(table: JSONContent): JSONContent {
   const rows = table.content ?? [];
+  const spans = boundTableSpans(
+    rows.map((row) => (row.content ?? []).map((cell) => cell.attrs ?? {})),
+  );
   const covered = rows.map(() => new Map<number, string | undefined>());
   const content = rows.map((row, r) => {
     const cells: JSONContent[] = [];
@@ -101,10 +108,9 @@ export function unmergeTable(table: JSONContent): JSONContent {
         col += 1;
       }
     };
-    for (const cell of row.content ?? []) {
+    for (const [i, cell] of (row.content ?? []).entries()) {
       fillCovered();
-      const colspan = Math.max(1, Number(cell.attrs?.colspan) || 1);
-      const rowspan = Math.max(1, Number(cell.attrs?.rowspan) || 1);
+      const { colspan, rowspan } = spans[r][i];
       cells.push({ ...cell, attrs: { ...cell.attrs, colspan: 1, rowspan: 1 } });
       for (let c = 1; c < colspan; c += 1) cells.push(emptyCell(cell.type));
       for (
@@ -336,10 +342,10 @@ export function markdownBody(
   doc: PMNode,
   serialize: (json: JSONContent) => string,
 ): string {
-  return serialize(prepareForMarkdown(doc.toJSON() as JSONContent)).replace(
-    /\n+$/,
-    "",
-  );
+  // Every table's spans from one budget (#397); `unmergeTable` then reads
+  // them unchanged.
+  const json = boundTablesInJSON(doc.toJSON() as JSONContent);
+  return serialize(prepareForMarkdown(json)).replace(/\n+$/, "");
 }
 
 /** Front matter (title, tags, created and modified dates), then `body`. */

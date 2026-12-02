@@ -24,6 +24,16 @@ export const CSS_CHUNK_URLS = {
   colorPanel: "color-panel_scss",
 } as const;
 
+/**
+ * Text only the ICU formatter's engine (`lib/i18n/message-format.ts`)
+ * contains, which survives minification: one of its parse errors. The
+ * engine is one small chunk the lazy surfaces share (#404), so the budget
+ * tests count it apart and check that it ships once.
+ */
+export const FORMATTER_ENGINE_MARKER = "offset is not supported";
+/** The engine chunk's ceiling (gzip): 2,054 B on 2026-12-02. */
+export const FORMATTER_ENGINE_MAX_GZ = 2.5 * 1024;
+
 const CHUNKS = "**/_next/static/chunks/**";
 
 /**

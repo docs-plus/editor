@@ -235,6 +235,61 @@ function integrableEnds(
 }
 
 /**
+ * Hops through an update's own items, as Yjs will integrate them (see
+ * {@link createRootResolver}). Built once per update and shared by the
+ * resolvers, so the integrable run is computed once.
+ */
+export type UpdateLookup = {
+  /** The server's state for `client` (0 without a document). */
+  serverState: (client: number) => number;
+  /**
+   * The update's item holding `id`, for a hop: `undefined` when the hop
+   * must use the server's document (below its state, or not in the
+   * update), {@link UNTRUSTED} when the update's copy may not integrate as
+   * sent.
+   */
+  findInUpdate: (id: Y.ID) => Y.Item | typeof UNTRUSTED | undefined;
+  /** The clock up to which Yjs integrates `client`'s structs now. */
+  integrableEnd: (client: number) => number;
+};
+
+export function createUpdateLookup(
+  structs: UpdateStructs,
+  document: Y.Doc | undefined,
+): UpdateLookup {
+  const serverState = (client: number) =>
+    document ? Y.getState(document.store, client) : 0;
+  const byClient = new Map<number, Y.Item[]>();
+  for (const struct of structs) {
+    if (!(struct instanceof Y.Item)) continue;
+    const items = byClient.get(struct.id.client) ?? [];
+    items.push(struct);
+    byClient.set(struct.id.client, items);
+  }
+  /** Per client, the end of the run of structs Yjs integrates now. */
+  const trustedEnd = integrableEnds(structs, serverState);
+  const findInUpdate = (id: Y.ID): Y.Item | typeof UNTRUSTED | undefined => {
+    if (id.clock < serverState(id.client)) return undefined;
+    const items = byClient.get(id.client);
+    if (!items) return undefined;
+    let low = 0;
+    let high = items.length - 1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      const item = items[middle];
+      if (id.clock < item.id.clock) high = middle - 1;
+      else if (id.clock >= item.id.clock + item.length) low = middle + 1;
+      else
+        return id.clock < (trustedEnd.get(id.client) ?? 0) ? item : UNTRUSTED;
+    }
+    return undefined;
+  };
+  const integrableEnd = (client: number) =>
+    trustedEnd.get(client) ?? serverState(client);
+  return { serverState, findInUpdate, integrableEnd };
+}
+
+/**
  * Finds where each item of an update lands. An item encodes its parent only
  * when it has no origin; otherwise it inherits the parent (and map key) of
  * its left (or right) origin. A parent encoded as an item id is a nested
@@ -262,41 +317,10 @@ export function createRootResolver(
   structs: UpdateStructs,
   document: Y.Doc | undefined,
   rootOfType: TypeRootLookup,
+  lookup: UpdateLookup = createUpdateLookup(structs, document),
 ): (item: Y.Item) => Placement {
-  const serverState = (client: number) =>
-    document ? Y.getState(document.store, client) : 0;
-  const byClient = new Map<number, Y.Item[]>();
-  for (const struct of structs) {
-    if (!(struct instanceof Y.Item)) continue;
-    const items = byClient.get(struct.id.client) ?? [];
-    items.push(struct);
-    byClient.set(struct.id.client, items);
-  }
-  /** Per client, the end of the run of structs Yjs integrates now. */
-  const trustedEnd = integrableEnds(structs, serverState);
+  const { serverState, findInUpdate } = lookup;
   const memo = new Map<Y.Item, Placement>();
-
-  /**
-   * The update's item holding `id`, for a hop: `undefined` when the hop
-   * must use the server's document (below its state, or not in the update),
-   * {@link UNTRUSTED} when the update's copy may not integrate as sent.
-   */
-  function findInUpdate(id: Y.ID): Y.Item | typeof UNTRUSTED | undefined {
-    if (id.clock < serverState(id.client)) return undefined;
-    const items = byClient.get(id.client);
-    if (!items) return undefined;
-    let low = 0;
-    let high = items.length - 1;
-    while (low <= high) {
-      const middle = (low + high) >> 1;
-      const item = items[middle];
-      if (id.clock < item.id.clock) high = middle - 1;
-      else if (id.clock >= item.id.clock + item.length) low = middle + 1;
-      else
-        return id.clock < (trustedEnd.get(id.client) ?? 0) ? item : UNTRUSTED;
-    }
-    return undefined;
-  }
 
   /**
    * The placement of an item next to `id` (its origin) or, with `inside`,
@@ -425,6 +449,88 @@ export function createRootResolver(
     }
     return memo.get(item) ?? placement;
   }
+}
+
+/** The map keys of an update's items and of the ids they point at. */
+export type MapKeyResolver = {
+  /**
+   * The key `item` lands under: a `Y.Map` entry or an element attribute,
+   * at any depth (`null`: a list item, or nowhere; `undefined`: not known
+   * yet).
+   */
+  keyOf: (item: Y.Item) => string | null | undefined;
+  /** The key of the item holding `id`, as {@link MapKeyResolver.keyOf}. */
+  keyAt: (id: Y.ID) => string | null | undefined;
+};
+
+/**
+ * Resolves map keys for an update. Yjs gives an item with an origin its
+ * left (or right) origin's key, so the key is read along origin chains
+ * only, with the same hops as {@link createRootResolver}: through the
+ * update's integrable structs, else from the server's document, and
+ * unknown through a struct that may stay pending or an id nobody has
+ * sent.
+ *
+ * Iterative and memoised, so a hostile chain costs one walk.
+ */
+export function createMapKeyResolver(
+  document: Y.Doc | undefined,
+  { findInUpdate }: UpdateLookup,
+): MapKeyResolver {
+  const memo = new Map<Y.Item, string | null | undefined>();
+  const keyInDocument = (id: Y.ID): string | null | undefined => {
+    if (!document) return undefined;
+    let found: Y.AbstractStruct;
+    try {
+      found = Y.getItem(document.store, id);
+    } catch {
+      return undefined;
+    }
+    // Yjs discards an item whose origin was garbage collected.
+    return found instanceof Y.Item ? found.parentSub : null;
+  };
+  const keyOf = (item: Y.Item): string | null | undefined => {
+    const chain: Y.Item[] = [];
+    const seen = new Set<Y.Item>();
+    let current = item;
+    let key: string | null | undefined;
+    for (;;) {
+      if (memo.has(current)) {
+        key = memo.get(current);
+        break;
+      }
+      if (seen.has(current)) {
+        key = undefined;
+        break;
+      }
+      seen.add(current);
+      chain.push(current);
+      // Encoded only without an origin, with the key it lands under.
+      if (current.parent !== null) {
+        key = current.parentSub;
+        break;
+      }
+      const origin = current.origin ?? current.rightOrigin;
+      const next = origin ? findInUpdate(origin) : UNTRUSTED;
+      if (next === UNTRUSTED) {
+        key = undefined;
+        break;
+      }
+      if (next === undefined) {
+        key = keyInDocument(origin as Y.ID);
+        break;
+      }
+      current = next;
+    }
+    for (const visited of chain) memo.set(visited, key);
+    return key;
+  };
+  const keyAt = (id: Y.ID): string | null | undefined => {
+    const holder = findInUpdate(id);
+    if (holder === UNTRUSTED) return undefined;
+    return holder === undefined ? keyInDocument(id) : keyOf(holder);
+  };
+  return { keyOf, keyAt };
 }
 
 /**

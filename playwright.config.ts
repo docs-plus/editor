@@ -87,6 +87,7 @@ export default defineConfig({
         // (P2.10+): Safari must still save it.
         "**/library-download-images.spec.ts",
         "**/web-import-engine.spec.ts",
+        "**/line-boundary-keys.spec.ts",
       ],
       testIgnore: ["**/toolbar-perf.spec.ts"],
       use: {

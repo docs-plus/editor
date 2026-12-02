@@ -9,6 +9,223 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: two notice checks read the status pill only
+
+#### Fixed
+
+- `palette-prefs.spec.ts` and `web-settings.spec.ts` looked for a notice
+  ("Text size 18 px", "General settings reset in this browser.") anywhere
+  on the page. `announce()` also fills its screen-reader region 100 ms
+  later, so when the lazy pill drew after that the text matched twice
+  and Playwright's strict mode failed (the merge queue run of #416). Both
+  now read `[data-status-pill]`, as the document specs do.
+
+### Fix: Home and End act on the current line on a Mac too (#401)
+
+#### Fixed
+
+- **Shift+Home on the last line selected back into an empty title
+  (#401):** macOS browsers apply the system's text bindings, where
+  Shift+Home and Shift+End select to the start or end of the whole
+  document and Home and End only scroll. With an empty title the
+  document starts inside the title, so the selection reached into it.
+  Neither the title-first schema nor the placeholder nor
+  `AdoptPendingSelection` caused it; Windows and Linux already moved by
+  line. The eager `LineBoundaryKeys` extension
+  (`extensions/line-boundary-keys/`) now runs Home, End, Shift+Home and
+  Shift+End through the browser's own visual-line move
+  (`Selection.modify(…, "lineboundary")`, soft wraps and right-to-left
+  included) on macOS and hands the result to ProseMirror inside the
+  keydown; Windows and Linux keep the browser's own keys, which already
+  act on the line. Shift+Home then Shift+End keeps the selection's anchor
+  (macOS extends from the selection's edge), and the moved caret scrolls
+  into view as the native key does. A node or table-cell selection, an
+  IME composition and a browser without `Selection.modify` keep the
+  browser's key. ⌘↑ and ⌘↓ still go to the document's start and end. A
+  head put at a soft wrap some other way (Shift+→, Shift+click) is not
+  known to be on the earlier line, so Shift+Home from it stays on the
+  next one. Editor chunk: +431 B gz.
+
+#### Tests
+
+- `line-boundary-keys.spec.ts` (Chromium and WebKit): the #401 document,
+  Home and End, soft wraps, Shift-key sequences at a soft wrap, the
+  anchor kept over Shift+Home then Shift+End, a scrolled-away caret
+  brought back into view, a collaborator typing above the selection and
+  earlier in the same line between Shift+End and Shift+Home, Shift+Home
+  after End then ⌘← and Shift+↓ (macOS only), and the title; unit twin
+  `tests/unit/extensions/line-boundary-keys.test.ts` (adds the anchor,
+  scroll, collaborator, moved-selection and local-edit cases).
+- slash-menu's closed-menu Home and End test now expects the editor to
+  take both keys on macOS (it pinned them as unprevented, which still
+  holds elsewhere).
+
+### Tables: a huge colspan or rowspan no longer freezes the tab (#397)
+
+#### Fixed
+
+- **Table spans are bounded** (`boundTableSpans`, `lib/table-span.ts`):
+  a table is at most 1,000 columns wide (a colspan takes only the columns
+  left in its row) and each rowspan ends at the last row. Every table of
+  one pass (a paste or import, an export, and in the editor the whole
+  document) shares two budgets: 10,000 cells that `fixTables` fills into
+  short rows, and 250,000 map entries that spans add beyond each cell's
+  own. Each table first spends an allowance of its own (one filled cell
+  per row, four map entries per cell) and draws on the shared budgets
+  only past it, so an honest merged table (a Gantt chart with merged
+  months, a sheet with a merged pair on every row) never touches them:
+  it comes back unchanged, and every client shows it the same whatever
+  arrived first. A table past its allowance that fits what is left keeps
+  every span; one that doesn't is narrowed to what is left, down to what
+  its allowance holds and at least its widest row's cell count. Pasting
+  `<td colspan="5000000">` held Chromium's main thread for 13 s: Tiptap's
+  table view drew a `<col>` per column, prosemirror-tables maps `width ×
+  height` entries, and `fixTables` fills every short row out to the
+  table's width, so 100 small tables of one wide cell above 9 short rows
+  (23 KB) filled in 900,000 cells. Paste and the Markdown and Word import
+  bound each `<table>` where its cells are parsed (`SpanSafeTableCell`,
+  `SpanSafeTableHeader`, in the editor's and the headless schema);
+  `TableSpanGuard` bounds a table that arrives any other way (a stored
+  document, a device copy, a collaborator's raw Yjs write, `setContent`)
+  before the table plugin maps it, charging the tables it leaves alone
+  first so a later change can't widen one, and rebuilding the changed
+  tables in one replace step (a stored table of 5,000 narrowed rows took
+  3.1 s to open and 2.4 s per remote keystroke with a step per cell; it
+  now opens about as fast as the same table without spans and takes
+  10 to 100 ms per remote keystroke). y-tiptap hands a narrowed table
+  back raw on every remote change, so the guard keeps each raw table's
+  last bound and gives the same node back when the table meets the same
+  budget; a new node each time made prosemirror-tables map it again,
+  quadratic in rows under a rowspan (a colspan-999 cell spanning 19,500
+  rows took 1.7 to 2 s per remote keystroke; now about 25 ms at 14,000
+  rows). A change from Yjs is shown
+  bounded without writing to Yjs, so it also works in a read-only
+  window, and a writable window saves it with its next edit; a bound
+  after a local change joins that change's undo step. HTML export, the
+  desktop's previews (version history, daily copies, templates) and
+  Markdown export read stored spans through the same bound. The parse
+  reads each `<table>` once per parse (a later parse of a live document
+  bounds it afresh, so a cell ProseMirror drew again keeps its spans),
+  and a cell outside its table's rows (a DOM the HTML parser didn't fix
+  up) spans nothing.
+- **Editor chunk:** +1,984 B gz (403,597 → 405,581 B, clean builds).
+  Measured together with #404's 27 B and #401's 431 B in the batch that
+  merged them, the group grows 2,451 B (→ 406,048 B), and the ledger
+  rises to 14,199 B.
+
+### Forged map entries no longer split the live document from its stored state (#399)
+
+#### Security
+
+- **A forged attribute could read differently live and after a reload:** an
+  update could write a heading's `level` (or any element attribute or map
+  value) in a shape Yjs never writes: an item holding two values, or one
+  carrying a right origin. Yjs orders a key's items by arrival, so with
+  such an item in the chain the live document on Hocus and a fresh load of
+  its stored state disagreed on the value until the document unloaded:
+  seed 29703 of the overlap fuzz kept `level="forged"` live, while every
+  client joining later saw no `level`. The guard now refuses an update
+  writing one (`schema_rejected`, `#forged-map-entry`), including any item
+  whose right origin is a map entry. An item whose key isn't known yet (its
+  origin is pending) is held as before, because honest text typed before a
+  sync step 2 looks the same. When an update would release it into a map
+  key, Hocus takes it out before applying the update
+  (`map_entry_collected`): when the update writes for the same client id
+  (its sender most likely owns the id the forger took), it cuts that
+  client's pending structs from the entry on, so their next clocks stay
+  free; otherwise it turns the entry's own clocks into a GC. Honest pending structs below it, even
+  under the same client id, still land. The releasing update is refused
+  only when it re-sends a copy of the planted struct above clocks the
+  server hasn't integrated yet, which only a device copy synced before
+  this change can hold (below). The split repair from #398 stays, for
+  documents stored before this.
+- **Sync step 2 no longer hands clients the server's pending structs:**
+  Yjs's `encodeStateAsUpdate` includes them, so a client used to hold a
+  struct an attacker anchored on its next clock and integrate it before the
+  server decided anything, then show a value nobody else saw. Hocus now
+  answers sync step 1 with only what it has integrated (and its pending
+  deletes); clients get pending structs in the broadcast once they
+  integrate. The stored state still keeps them. A sync step 2 Hocus
+  encoded just before the guard took a pending struct out is encoded
+  again before it is sent. One gap remains: a device copy synced before
+  this change can still hold such a struct, show the forged value until it
+  reloads, and, if the struct sits above clocks of that person's that the
+  server hasn't integrated (their own next clocks, or edits of theirs the
+  server still holds pending), have its reconnect refused with
+  `#forged-map-entry` logged under the victim's IP (see the abuse
+  runbook).
+- **The guard's checks stay linear:** the map entry check copied and sorted
+  the update's delete set for every entry (a 533 KB frame took 6.3 s
+  against 20 ms in Yjs; about a minute at the 2 MiB cap), and the overlap
+  check compared every struct with every pending struct of its client
+  (0.7 s for 20,000). Both now sort once and binary-search.
+
+#### Tests
+
+- `map-entry-shape.test.ts` replays seed 29703, a right-origin entry and
+  one released from pending in plain Yjs (where live and fresh disagree)
+  and through the guard, and runs honest sets, undo and redo, re-sends,
+  text typed before a sync step 2 and a reconnect over a struct planted on
+  the sender's next clock (both shapes) through it. It also covers the
+  releasing client's race, the remaining gap for old device copies, and
+  the cost of both checks (`SERIAL_FILES`).
+- `sync-step2-pending.test.ts` checks the sync step 2 Hocuspocus sends
+  through a real `Hocuspocus` instance.
+- The overlap fuzz has a `maps` mode aimed at map keys' chains, 1,500 seeds
+  in the unit suite, and now also checks two clients fed every broadcast
+  (one synced at the start, one before each step) against the server.
+  Outside the suite, 100,000 seeds with deletes, 50,000 with maps and
+  30,000 plain ran with no failure, and after the review fixes, with the
+  client checks, 35,000 with deletes, 36,500 with maps and 33,000 plain.
+  The schema soaks also fail on `map_entry_collected`.
+
+### Import: a table whose rows fit only without the repeated header imports (#405)
+
+#### Fixed
+
+- **One more pack without header repeats when a slice can't hold its
+  rows:** `packFragments` and `sliceTable` already packed once more with
+  no repeated headers when the slices passed the 2 MiB cap or the
+  fragment limit, but not when a slice after the first couldn't hold one
+  group of joined rows with the header repeated (a 30 KiB header over a
+  110 KiB rowspan group), so the file was refused as too large. That
+  case now takes the same single retry (`HEADER_MISFIT` in
+  `lib/import/html-handoff.ts`); still at most one retry per file, and
+  every cap keeps its value. A group too large with the header in the
+  first slice is still refused.
+
+### One shared ICU formatter for the palette, "/" menu and word count (#404)
+
+#### Changed
+
+- **The plural formatter loads once:** the palette, the "/" menu and the
+  word count each carried their own copy of the ICU formatter (about
+  1.86 KB gz each). Its engine is now `lib/i18n/message-format.ts`, one
+  lazy chunk (2,054 B gz) they share, fetched with `import()` from
+  `lib/i18n/format.ts` as a surface's chunk evaluates. The palette and
+  "/" hosts, the phone Insert sheet and the word count wait for
+  `loadFormatter()` before their first render, so a status line never
+  shows a raw plural; a failed fetch is retried by the next open (the
+  word count says so, with Retry). The extractor refuses imports of the
+  engine outside `lib/i18n`, so no chunk takes a copy again.
+- **Budgets lowered, about 1 KB of headroom each:** production builds
+  measure the palette's first Alt+/ at 21,745 B gz (from 23,252 B; A7
+  budget 23 → 22.25 KB) and the "/" menu's group at 8,376 B (from 9,786 B;
+  10 → 9.25 KB). Both tests count the shared engine apart and check it
+  ships once. The editor chunk group grows 27 B gz (the two hosts' waits;
+  ledger 11,748 → 11,775 B).
+
+### Admin socket: created with its final mode
+
+#### Fixed
+
+- **The Hocus admin socket is created as 0600 (`lib/security/hocus-admin.ts`).**
+  The umask was 0o077, so the socket appeared as 0700 and became 0600
+  only after the `chmod` that follows `Bun.serve`. It was owner-only
+  throughout, but the share-admin unit test read the mode in that gap and
+  failed on CI now and then (seen on #409). The umask is now 0o177, so
+  the mode never changes; the `chmod` stays as a backstop.
+
 ### Import: long Word tables are sliced by rows instead of refused
 
 #### Changed

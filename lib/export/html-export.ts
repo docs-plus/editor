@@ -24,15 +24,17 @@ import { DOMSerializer } from "@tiptap/pm/model";
 
 import { inertHtmlPage } from "@/lib/export/html-page";
 import { getHeadlessSchema } from "@/lib/headless/headless-schema";
+import { boundTablesInJSON } from "@/lib/table-span-json";
 
 /**
  * The document in `json` as a complete HTML page titled `title`. `dir` and
  * `lang` are left to each block (`dir="auto"`), as in the editor. The page
- * around it is `html-page.ts`'s.
+ * around it is `html-page.ts`'s. Table spans are bounded first (#397):
+ * `json` is stored content, which the editor clamps only on screen.
  */
 export function documentToHtml(json: JSONContent, title: string): string {
   const schema = getHeadlessSchema();
-  const node = schema.nodeFromJSON(json);
+  const node = schema.nodeFromJSON(boundTablesInJSON(json));
   const page = document.implementation.createHTMLDocument("");
   const fragment = DOMSerializer.fromSchema(schema).serializeFragment(
     node.content,

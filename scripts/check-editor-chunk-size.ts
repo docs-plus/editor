@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 11,748 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 14,199 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -50,8 +50,11 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * line), then wave 4 batch E's measured 558 B (its PRs' lines below sum
  * to 490 B; see the `integrate/wave4-e` reconciliation line), and the
  * menu key replay's 87 B (wave 4 flaky cleanup), and the click and key
- * selection fix's 244 B (#382, #387), for 11,748 B; if spike M18
- * confirms it, this becomes 11,828 B
+ * selection fix's 244 B (#382, #387), and `integrate/batch-c`'s measured
+ * 2,451 B (the table span bound's 1,984 B (#397), the shared ICU
+ * formatter's 27 B (#404) and the line keys' 431 B (#401) below sum to
+ * 2,442 B; see the `integrate/batch-c` reconciliation line), for
+ * 14,199 B; if spike M18 confirms it, this becomes 14,279 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -380,8 +383,43 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   transaction redraws over it and before a key acts on it. Clean
  *   builds, no flags, on `main` at ed9f1b6: +25,466 → +25,710 B
  *   (403,354 → 403,598 B gz). 11,504 + 244 = 11,748.
+ * - One shared ICU formatter (#404, `perf/shared-i18n-format-404`):
+ *   +27 B. The engine (`lib/i18n/message-format.ts`) is one lazy chunk
+ *   the palette, "/" menu and word count share; the palette and "/" hosts
+ *   (eager) wait for its `loadFormatter()` before their first render.
+ *   Clean builds, no flags, on `main` at 37e9b8d: +25,709 → +25,736 B
+ *   (403,597 → 403,624 B gz). A top-level `await` in `format.ts` instead
+ *   needed no host change but measured +812 B: Turbopack hoists the
+ *   editor chunk's modules differently once the graph has an async
+ *   module. 11,748 + 27 = 11,775.
+ * - Table span bound (#397, `fix/table-span-clamp-397`): +1,984 B.
+ *   `SpanSafeTableCell`/`SpanSafeTableHeader` replace TableKit's cells
+ *   (each `<table>`'s spans bounded on parse) and `TableSpanGuard`
+ *   (eager: it must bound a stored or remote table before the table
+ *   plugin maps it) joins the editor, both through `boundTableSpans`
+ *   (`lib/table-span.ts`), which shares one budget across a pass's
+ *   tables past each table's own allowance; the guard charges the tables
+ *   it leaves alone (a cost cached per node) so a later pass can't widen
+ *   them, rebuilds the changed ones in one replace step, and gives a raw
+ *   table that meets the same budget its last bound back (y-tiptap hands
+ *   a narrowed table back raw on each remote change).
+ *   `boundTablesInJSON` (exports, previews) sits in
+ *   `lib/table-span-json.ts` so the group never holds it (a marker
+ *   string in it lands only in lazy chunks). Clean
+ *   builds, no flags, on `main` at 37e9b8d: +25,709 → +27,693 B
+ *   (403,597 → 405,581 B gz). 11,748 + 1,984 = 13,732.
+ * - Home and End on the visual line (#401, `fix/shift-home-title-401`):
+ *   +431 B. `LineBoundaryKeys` (eager: a keymap) runs Home, End and their
+ *   Shift forms through `Selection.modify(…, "lineboundary")`, since macOS
+ *   selects to the document's start or end; keeps the anchor on Shift and
+ *   scrolls the caret into view. Clean builds, no flags, on `main` at
+ *   37e9b8d: +25,709 → +26,140 B. 11,748 + 431 = 12,179.
+ * - `integrate/batch-c` (#407, #408, #409, #410, #411, #412): the #404,
+ *   #397 and #401 lines above sum to 2,442 B; together they measure
+ *   2,451 B. Clean builds, no flags, on `main` at 37e9b8d: +25,709 →
+ *   +28,160 B (403,597 → 406,048 B gz). 11,748 + 2,451 = 14,199.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 11_748;
+export const EDITOR_CHUNK_LEDGER_BYTES = 14_199;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

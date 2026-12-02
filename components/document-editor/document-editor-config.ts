@@ -57,6 +57,7 @@ import {
 import { HeadingFold, headingFoldPluginKey } from "@/extensions/heading-fold";
 import { HeadingScale } from "@/extensions/heading-scale";
 import { HyperMultimediaKit } from "@/extensions/hyper-multimedia/hyper-multimedia-kit";
+import { LineBoundaryKeys } from "@/extensions/line-boundary-keys/line-boundary-keys";
 import {
   createLinearMarked,
   LinearTable,
@@ -74,6 +75,11 @@ import { RepeatFormatting } from "@/extensions/repeat-formatting";
 import { SlashTrigger } from "@/extensions/slash-trigger/slash-trigger";
 import { SmartTypography } from "@/extensions/smart-typography/smart-typography";
 import { FastTableOfContents } from "@/extensions/table-of-contents";
+import {
+  SpanSafeTableCell,
+  SpanSafeTableHeader,
+  TableSpanGuard,
+} from "@/extensions/table-span";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
@@ -375,6 +381,8 @@ export function buildDocumentEditorExtensions({
     // a click and its `selectionchange` would put the old caret back (#382),
     // and a key would act on the old selection (#387). Priority 100,000.
     AdoptPendingSelection,
+    // Home and End act on the visual line, also on macOS (#401).
+    LineBoundaryKeys,
     WriteGate.configure({ canWrite }),
     // Comment highlights and Find hits declare their layers here (rule 6).
     // Comments map their set through edits (comments design §8).
@@ -414,7 +422,10 @@ export function buildDocumentEditorExtensions({
         images?.onError ?? ((error) => console.error("Upload failed:", error)),
     }),
     LinearTable.configure({ resizable: true }),
-    TableKit.configure({ table: false }),
+    TableKit.configure({ table: false, tableCell: false, tableHeader: false }),
+    SpanSafeTableCell,
+    SpanSafeTableHeader,
+    TableSpanGuard,
     Markdown.configure({ marked: createLinearMarked() }),
     // After every existing mark, so their ranks stay put (spec §3).
     TextColor,

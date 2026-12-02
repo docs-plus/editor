@@ -39,10 +39,13 @@ const loadInsertSheetBody = lazyWithMessages(
     Promise.all([
       import("./insert-sheet-body"),
       import("../slash/slash-menu"),
-    ]).then(([body, slash]) => {
-      body.setSlashHelpers(slash);
-      return body;
-    }),
+    ]).then(([body, slash]) =>
+      // The "/" helpers format plurals: the ICU formatter first.
+      slash.loadFormatter().then(() => {
+        body.setSlashHelpers(slash);
+        return body;
+      }),
+    ),
 );
 const preloadInsertSheetBody = () => {
   loadInsertSheetBody().catch(() => undefined);
