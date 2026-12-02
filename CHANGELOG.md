@@ -19,10 +19,14 @@ since the previous tag.
   one pass (a paste or import, an export, and in the editor the whole
   document) shares two budgets: 10,000 cells that `fixTables` fills into
   short rows, and 250,000 map entries that spans add beyond each cell's
-  own. A table that fits keeps its natural width and every span, so an
-  honest merged table (a Gantt chart with merged months, a sheet with a
-  merged pair on every row) comes back unchanged; one that doesn't is
-  narrowed to what is left, down to its widest row's cell count. Pasting
+  own. Each table first spends an allowance of its own (one filled cell
+  per row, four map entries per cell) and draws on the shared budgets
+  only past it, so an honest merged table (a Gantt chart with merged
+  months, a sheet with a merged pair on every row) never touches them:
+  it comes back unchanged, and every client shows it the same whatever
+  arrived first. A table past its allowance that fits what is left keeps
+  every span; one that doesn't is narrowed to what is left, down to what
+  its allowance holds and at least its widest row's cell count. Pasting
   `<td colspan="5000000">` held Chromium's main thread for 13 s: Tiptap's
   table view drew a `<col>` per column, prosemirror-tables maps `width ×
   height` entries, and `fixTables` fills every short row out to the
@@ -33,14 +37,19 @@ since the previous tag.
   `TableSpanGuard` bounds a table that arrives any other way (a stored
   document, a device copy, a collaborator's raw Yjs write, `setContent`)
   before the table plugin maps it, charging the tables it leaves alone
-  first so a later change can't widen one. A change from Yjs is shown
+  first so a later change can't widen one, and rebuilding the changed
+  tables in one replace step (a stored table of 5,000 narrowed rows took
+  3.1 s to open and 2.4 s per remote keystroke with a step per cell; it
+  now takes 1.3 s with page load and under 20 ms). A change from Yjs is shown
   bounded without writing to Yjs, so it also works in a read-only
   window, and a writable window saves it with its next edit; a bound
   after a local change joins that change's undo step. HTML export, the
   desktop's previews (version history, daily copies, templates) and
-  Markdown export read stored spans through the same bound.
-- **Editor chunk:** +1,840 B gz (403,597 → 405,437 B, clean builds); the
-  ledger rises by the same amount, to 13,588 B.
+  Markdown export read stored spans through the same bound. The parse
+  reads each `<table>` once, and a cell outside its table's rows (a DOM
+  the HTML parser didn't fix up) spans nothing.
+- **Editor chunk:** +1,836 B gz (403,597 → 405,433 B, clean builds); the
+  ledger rises by the same amount, to 13,584 B.
 
 ### Import: long Word tables are sliced by rows instead of refused
 
