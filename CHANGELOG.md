@@ -24,22 +24,47 @@ since the previous tag.
   writing one (`schema_rejected`, `#forged-map-entry`), including any item
   whose right origin is a map entry. An item whose key isn't known yet (its
   origin is pending) is held as before, because honest text typed before a
-  sync step 2 looks the same; when an update would release it into a map
-  key, Hocus turns it into a GC first (`map_entry_collected`), so the
-  server, every client and the stored state skip it. Honest clients write
-  every value as one item with no right origin and are never refused. The
-  split repair from #398 stays, for documents stored before this.
+  sync step 2 looks the same. When an update would release it into a map
+  key, Hocus turns it into a GC first, or, when it was planted at the
+  sender's own next clocks, drops it, so the sender's edit lands
+  (`map_entry_collected`). The releasing update is never refused for it,
+  even when it re-sends the planted struct. The split repair from #398
+  stays, for documents stored before this.
+- **Sync step 2 no longer hands clients the server's pending structs:**
+  Yjs's `encodeStateAsUpdate` includes them, so a client used to hold a
+  struct an attacker anchored on its next clock and integrate it before the
+  server decided anything, then show a value nobody else saw. Hocus now
+  answers sync step 1 with only what it has integrated (and its pending
+  deletes); clients get pending structs in the broadcast once they
+  integrate. The stored state still keeps them. One gap remains: a device
+  copy synced before this change can still hold such a struct, show the
+  forged value until it reloads, and, if the struct sits at that person's
+  own next clocks, have its reconnect refused with `#forged-map-entry`
+  logged under the victim's IP (see the abuse runbook).
+- **The guard's checks stay linear:** the map entry check copied and sorted
+  the update's delete set for every entry (a 533 KB frame took 6.3 s
+  against 20 ms in Yjs; about a minute at the 2 MiB cap), and the overlap
+  check compared every struct with every pending struct of its client
+  (0.7 s for 20,000). Both now sort once and binary-search.
 
 #### Tests
 
 - `map-entry-shape.test.ts` replays seed 29703, a right-origin entry and
   one released from pending in plain Yjs (where live and fresh disagree)
-  and through the guard, and runs honest sets, undo and redo, re-sends and
-  text typed before a sync step 2 through it.
+  and through the guard, and runs honest sets, undo and redo, re-sends,
+  text typed before a sync step 2 and a reconnect over a struct planted on
+  the sender's next clock (both shapes) through it. It also covers the
+  releasing client's race, the remaining gap for old device copies, and
+  the cost of both checks (`SERIAL_FILES`).
+- `sync-step2-pending.test.ts` checks the sync step 2 Hocuspocus sends
+  through a real `Hocuspocus` instance.
 - The overlap fuzz has a `maps` mode aimed at map keys' chains, 1,500 seeds
-  in the unit suite; 100,000 seeds with deletes, 50,000 with maps and
-  30,000 plain ran with no failure. The schema soaks also fail on
-  `map_entry_collected`.
+  in the unit suite, and now also checks two clients fed every broadcast
+  (one synced at the start, one before each step) against the server.
+  Outside the suite, 100,000 seeds with deletes, 50,000 with maps and
+  30,000 plain ran with no failure, and after the review fixes, with the
+  client checks, 35,000 with deletes, 36,500 with maps and 33,000 plain.
+  The schema soaks also fail on `map_entry_collected`.
 
 ### Import: long Word tables are sliced by rows instead of refused
 
