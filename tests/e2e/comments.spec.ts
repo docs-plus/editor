@@ -1060,6 +1060,10 @@ test.describe("comments UI: phones", () => {
       .getByRole("region", { name: "Selection" })
       .locator('[data-action-id="repeat.copy"]')
       .tap();
+    // Select once the sheet has closed, as a person does: a sheet that
+    // unmounted with focus inside once left the bar thinking it held
+    // focus, so it never swapped to the selection cells.
+    await expect(page.locator("[data-format-sheet]")).toHaveCount(0);
     // Armed: selecting other text keeps the brush in its cell, not 💬.
     await selectText(page, "some words");
     const brush = page.locator(

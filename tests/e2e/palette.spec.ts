@@ -11,6 +11,7 @@ import {
 } from "./helpers/a11y";
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
 import { CHUNK_MARKERS, interceptChunk } from "./helpers/lazy-chunk";
+import { PALETTE_FIRST_OPEN_MS } from "./helpers/palette";
 
 /**
  * PR E (v1.1): the Alt+/ palette, Repeat formatting, Your formats and the
@@ -26,6 +27,13 @@ const PALETTE = "[data-command-palette]";
  */
 const PALETTE_BUDGET_BYTES = 20 * 1024;
 const repeatKey = process.platform === "darwin" ? "Meta+Alt+KeyV" : "F4";
+/** Alt+/, then the palette's search focused, its chunks loaded. */
+async function openPalette(page: Page): Promise<void> {
+  await page.keyboard.press("Alt+Slash");
+  await expect(page.getByPlaceholder("Search actions…")).toBeFocused({
+    timeout: PALETTE_FIRST_OPEN_MS,
+  });
+}
 
 type EditorWindow = Window & {
   __tiptap_editor?: {
@@ -85,8 +93,7 @@ const selection = (page: Page) =>
   });
 
 async function runFromPalette(page: Page, query: string): Promise<void> {
-  await page.keyboard.press("Alt+Slash");
-  await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+  await openPalette(page);
   await page.keyboard.type(query);
   await page.keyboard.press("Enter");
   await expect(page.locator(PALETTE)).toHaveCount(0);
@@ -94,8 +101,7 @@ async function runFromPalette(page: Page, query: string): Promise<void> {
 
 /** Opens the palette's Save view from the list, once the search has focus. */
 async function openSaveView(page: Page): Promise<void> {
-  await page.keyboard.press("Alt+Slash");
-  await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+  await openPalette(page);
   await page.keyboard.type("save selection as format");
   await page
     .locator(`${PALETTE} [cmdk-item][data-action-id="formats.save"]`)

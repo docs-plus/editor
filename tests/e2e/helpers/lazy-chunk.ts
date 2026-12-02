@@ -32,7 +32,10 @@ const CHUNKS = "**/_next/static/chunks/**";
  * body is the only stable way to find one. Returns a function that removes
  * the route once the handlers in flight have finished: unrouting under one
  * lets Playwright continue its request, and the handler's own fulfil then
- * throws "Route is already handled".
+ * throws "Route is already handled". A chunk requested while it waits (the
+ * idle preloads fetch at any time) passes straight on, and is waited for
+ * too: a handler still fetching when the test ends fails it ("Test ended",
+ * "Response has been disposed").
  */
 export async function interceptChunk(
   page: Page,
@@ -40,7 +43,15 @@ export async function interceptChunk(
   onMatch: (route: Route, response: APIResponse) => Promise<void>,
 ): Promise<() => Promise<void>> {
   const inFlight = new Set<Promise<void>>();
+  let restoring = false;
+  const settle = async () => {
+    while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+  };
   const handle = async (route: Route) => {
+    if (restoring) {
+      await route.fallback();
+      return;
+    }
     const response = await route.fetch();
     if ((await response.text()).includes(marker)) {
       await onMatch(route, response);
@@ -55,8 +66,10 @@ export async function interceptChunk(
   };
   await page.route(CHUNKS, handler);
   return async () => {
-    while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+    restoring = true;
+    await settle();
     await page.unroute(CHUNKS, handler);
+    await settle();
   };
 }
 

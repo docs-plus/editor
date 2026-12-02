@@ -110,13 +110,50 @@ const keyInit = (event: KeyboardEvent): KeyboardEventInit => ({
   cancelable: true,
 });
 
+/** How long the replay waits for the menu to take focus, at most. */
+const MENU_FOCUS_WAIT_MS = 1_000;
+
+/** The open menu that holds focus, if any. */
+const focusedOpenMenu = () =>
+  document.activeElement?.closest('[role="menu"]:not([data-closed])') ?? null;
+
+/** Focus is still in `menu`, and `menu` is still open. */
+const stillIn = (menu: Element) =>
+  !menu.hasAttribute("data-closed") && menu.contains(document.activeElement);
+
 /**
- * Keys pressed while the chunk loaded, sent to whatever has focus once the
- * menu has put it on its first item, one at a time, as if typed there.
+ * The open menu focus reaches within {@link MENU_FOCUS_WAIT_MS}, or null.
+ * On a busy page the popup's render and Base UI's focus on its first item
+ * can take several frames.
  */
-async function replay(keys: KeyboardEventInit[]) {
+function menuFocused(): Promise<Element | null> {
+  const started = performance.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      const menu = focusedOpenMenu();
+      if (menu) resolve(menu);
+      else if (performance.now() - started > MENU_FOCUS_WAIT_MS) resolve(null);
+      else requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
+}
+
+/**
+ * Keys pressed while the chunk loaded, sent one at a time, as if typed
+ * there, to the open menu once it has focus on its first item: sent
+ * sooner, a key would land on the trigger and be lost. Only ever into
+ * the menu: when it never takes focus, or focus leaves it (a held Enter
+ * picked an item, a click went to the document), the rest are dropped,
+ * never typed into the editor (where ↓ ↓ Enter would split a paragraph).
+ */
+export async function replayHeldKeys(keys: KeyboardEventInit[]) {
+  const menu = await menuFocused();
+  if (!menu) return;
   for (const init of keys) {
     await afterFocusMoves();
+    // Not another menu opened meanwhile either: only the one it found.
+    if (!stillIn(menu)) return;
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", init));
   }
 }
@@ -197,7 +234,7 @@ export function useMenuGate(onOpenChange: (open: boolean) => void) {
           if (cancel.current !== stop) return;
           stop();
           onOpenChange(true);
-          if (held.length > 0) void replay(held);
+          if (held.length > 0) void replayHeldKeys(held);
         },
         () => {
           if (cancel.current !== stop) return;

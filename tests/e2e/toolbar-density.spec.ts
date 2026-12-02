@@ -9,6 +9,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { openToolbarTestDoc } from "./helpers/a11y";
+import { paletteFocus } from "./helpers/palette";
 
 const row = (page: Page) =>
   page.locator('[role="toolbar"][data-variant="fixed"]');
@@ -259,7 +260,9 @@ test.describe("simplified toolbar", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openToolbarTestDoc(page);
     await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await expect(page.getByPlaceholder("Search actions…")).toBeFocused(
+      paletteFocus,
+    );
     await page.keyboard.type("fewer tools");
     await expect(
       page.locator('[cmdk-item][data-action-id="view.simpleToolbar"]').first(),
@@ -280,7 +283,9 @@ test.describe("simplified toolbar", () => {
     await expect(page.locator(".tiptap")).toBeFocused();
 
     await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await expect(page.getByPlaceholder("Search actions…")).toBeFocused(
+      paletteFocus,
+    );
     await page.keyboard.type("Simplified toolbar");
     await page.keyboard.press("Enter");
     await expect(row(page)).toHaveAttribute("data-toolbar-density", "simple");

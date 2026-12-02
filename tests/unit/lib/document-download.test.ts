@@ -251,11 +251,14 @@ describe("Download with images (P2.10+)", () => {
   it("finds the store through the media kit, and reads each image once", async () => {
     const { editor: target, hex, gone, store } = await libraryEditor();
     expect(imageRefs(target)).toEqual([hex, gone]);
+    // Counted on the download's own store handle: the editor's image views
+    // read the same store as they render, which a slow runner can overlap
+    // with the download.
     const reads: string[] = [];
-    const real = store.get.bind(store);
-    store.get = async (digest) => {
+    const counting = Object.create(store) as MemoryBlobStore;
+    counting.get = async (digest) => {
       reads.push(digest);
-      return real(digest);
+      return store.get(digest);
     };
     for (const kind of ["tinydoc", "md"] as const) {
       reads.length = 0;
@@ -263,7 +266,7 @@ describe("Download with images (P2.10+)", () => {
         target,
         kind,
         imageRefs(target),
-        scopeOf(store),
+        scopeOf(counting),
       );
       expect(reads).toEqual([hex, gone]);
     }

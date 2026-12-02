@@ -658,10 +658,18 @@ test.describe("accessibility", () => {
       await f6ToSidebar(page);
       await page.keyboard.press("*");
       // Scans what has focus: the page, or the open dialog alone (the page
-      // behind it is inert). Waits for enter animations to finish.
+      // behind it is inert). Waits for enter animations to finish and the
+      // dialog to be fully opaque: on CI WebKit axe once read Quick Open's
+      // text about half faded in (dark, 2.09:1), a contrast it never has.
       const scan = async () => {
-        await page.waitForFunction(() =>
-          document.getAnimations().every((a) => a.playState !== "running"),
+        await page.waitForFunction(
+          () =>
+            document
+              .getAnimations()
+              .every((a) => !a.pending && a.playState !== "running") &&
+            [...document.querySelectorAll('[role="dialog"]')].every(
+              (dialog) => getComputedStyle(dialog).opacity === "1",
+            ),
         );
         const dialog = await page.getByRole("dialog").count();
         const builder = new AxeBuilder({ page }).withTags([

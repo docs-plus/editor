@@ -6,6 +6,8 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
+import { paletteFocus } from "./helpers/palette";
+
 const LIGHT = "#fafafa";
 const DARK = "#171717";
 const KEY = "tinydocy-theme";
@@ -175,7 +177,9 @@ test.describe("System theme", () => {
 
     await page.locator(".tiptap").first().click();
     await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await expect(page.getByPlaceholder("Search actions…")).toBeFocused(
+      paletteFocus,
+    );
     await page.keyboard.type("Switch theme");
     await page.keyboard.press("Enter");
 

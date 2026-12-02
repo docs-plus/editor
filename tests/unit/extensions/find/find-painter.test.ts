@@ -40,12 +40,17 @@ const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 /**
  * Painting is chunked across frames, and a loaded runner paints fewer
- * ranges a frame: waits frame by frame until `name` holds `count` ranges,
- * or `cap` frames have passed (the assertion after it then fails).
+ * ranges a frame: waits frame by frame until `name` holds `count` ranges
+ * over text, or `cap` frames have passed (the assertion after it then
+ * fails). A range whose text node a redraw replaced collapses until the
+ * painter rebuilds it, so it doesn't count.
  */
 async function settled(name: string, count: number, cap = 60) {
   for (let i = 0; i < cap; i++) {
-    if ((registry.get(name)?.size ?? 0) >= count) return;
+    const live = [...(registry.get(name) ?? [])].filter(
+      (range) => !(range as Range).collapsed,
+    ).length;
+    if (live >= count) return;
     await frame();
   }
 }

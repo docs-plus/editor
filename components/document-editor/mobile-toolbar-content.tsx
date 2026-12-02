@@ -198,6 +198,9 @@ export function MobileToolbarContent({
     current: mode,
   });
   if (nextMode !== mode) setMode(nextMode);
+  // React bubbles focus from the bar's portalled menus and sheets through
+  // the bar, so focus in them counts as the bar's (a menu never swaps the
+  // cells out from under itself).
   const onBarFocus = useCallback(() => setFocusInBar(true), []);
   const onBarBlur = useCallback((event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget;
@@ -209,6 +212,22 @@ export function MobileToolbarContent({
     () => setDismissedKey(selectionKey),
     [selectionKey],
   );
+  /**
+   * After a sheet has closed: where focus is now. A sheet that unmounts
+   * with focus inside sends no blur React can deliver, so the bar would
+   * think it held focus and never swap to the selection cells again
+   * (#365). Read a frame after the close completes, once the sheet's
+   * `finalFocus` has run.
+   */
+  const sheetCheck = useRef(0);
+  const onSheetClosed = useCallback(() => {
+    cancelAnimationFrame(sheetCheck.current);
+    sheetCheck.current = requestAnimationFrame(() => {
+      const bar = barRef.current;
+      setFocusInBar(!!bar?.contains(document.activeElement));
+    });
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(sheetCheck.current), []);
 
   const setRefs = useCallback(
     (node: HTMLDivElement | null) => {
@@ -360,7 +379,13 @@ export function MobileToolbarContent({
         <>
           <ActionButton id="history.undo" editor={editor} variant="phone" />
           <ActionButton id="history.redo" editor={editor} variant="phone" />
-          <Sheet open={sheetOpen} onOpenChange={onSheetOpenChange}>
+          <Sheet
+            open={sheetOpen}
+            onOpenChange={onSheetOpenChange}
+            onOpenChangeComplete={(open) => {
+              if (!open) onSheetClosed();
+            }}
+          >
             <SheetTrigger
               render={
                 <ToolbarButton
@@ -415,6 +440,7 @@ export function MobileToolbarContent({
         editor={editor}
         open={insertOpen}
         onOpenChange={onInsertOpenChange}
+        onClosed={onSheetClosed}
         cell={mode !== "selection"}
         keyboardInset={inset}
       />

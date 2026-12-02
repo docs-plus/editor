@@ -9,6 +9,61 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: wave 4's flaky tests, and the app races behind four of them
+
+#### Fixed
+
+- **Phones: the selection cells never came back after an Aa sheet
+  action (#365):** focus inside the Aa or Insert sheet (a portal) reached
+  the bar's `onFocus` through React, and a sheet that unmounted with
+  focus inside sent no blur React could deliver, so the bar kept
+  thinking it held focus. After Paint format in the Aa sheet, selecting
+  text never showed the brush cell. Once a sheet has closed and handed
+  focus on, the bar now reads where focus really is; focus in its
+  portalled menus still counts as the bar's, so List never swaps the
+  cells out from under itself.
+- **Desktop: joining a share could seed an empty title beside the
+  shared one:** the session stored its schema stamp before asking main
+  whether the document was still waiting for its first sync, and main
+  tells a join by its empty storage. With a slow answer (Windows CI) the
+  stamp landed first, the editor seeded an empty document, and the
+  shared content arrived beside it, so the window stayed "Untitled". The
+  session now asks before it stores anything.
+- **Keys typed while a toolbar menu's chunk loads are no longer lost:**
+  they were replayed two frames after the open, which on a busy page
+  could be before the menu took focus. The replay now waits for focus in
+  the open menu (at most a second) and goes only into that menu: keys
+  are dropped if it never takes focus or focus leaves it, never typed
+  into the document, nor into another menu opened meanwhile. Editor
+  chunk +87 B gz, recorded in the ledger (11,504 B).
+- **Safari: Enter on a focused link card split the paragraph under it:**
+  WebKit sends a key aimed at the bare card to the editor that still
+  holds the selection. The card now cancels Enter, deletion and
+  character keys aimed at itself.
+
+#### Tests
+
+- `comments.spec.ts` #365 selects once the Aa sheet has closed (0/10
+  before the fix, 10/10 after); a new `mobile-bar.spec.ts` test opens
+  List under the bar's focus guard and keeps the menu open.
+- `document-surfaces.spec.ts` Markdown hint: each paste waits until it
+  has landed before the next (8/20 → 20/20 at 12 workers).
+- `palette.spec.ts`: the first Alt+/ waits up to 15 s for the palette's
+  lazy chunks (12/24 → 24/24 at 12 workers). The wait is shared
+  (`tests/e2e/helpers/palette.ts`) by the seven other specs that open the
+  palette, after `shortcut-sheet.spec.ts` failed the same way in the
+  merge queue.
+- `markdown-paste-size.spec.ts`: each pathological paste is timed as the
+  best of three, as `fastestOf` does.
+- `lazy-surfaces.spec.ts`: every chunk interception ends with no fetch
+  in flight, so one test's leftover fetch can't fail the next.
+- `library-sidebar.spec.ts` axe: scans dialogs only at full opacity.
+- The `library-webkit` and `library-firefox` projects skip
+  `library-links-sheet.spec.ts` (CDP touch, Chromium only).
+- `find-painter.test.ts`: the paint wait counts only ranges over text.
+  A range whose text node a redraw replaced collapses until the painter
+  rebuilds it, and counting it let the assertion run early on CI.
+
 ### Dependencies: tar 8 for desktop packaging
 
 - **`tar` 8.0.2** in `desktop/build` (was pinned to 7.5.21, through

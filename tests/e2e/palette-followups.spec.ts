@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
+import { paletteFocus } from "./helpers/palette";
 
 /**
  * Palette follow-ups from the a11y review of PR E: reduced motion, the
@@ -47,7 +48,7 @@ const selectionRange = (page: Page) =>
 
 async function openPalette(page: Page) {
   await page.keyboard.press("Alt+Slash");
-  await expect(search(page)).toBeFocused();
+  await expect(search(page)).toBeFocused(paletteFocus);
 }
 
 async function openSaveView(page: Page) {
@@ -83,7 +84,7 @@ test.describe("palette follow-ups", () => {
     await openSaveView(page);
     await page.keyboard.press("Escape");
     await expect(page.locator(PALETTE)).toBeVisible();
-    await expect(search(page)).toBeFocused();
+    await expect(search(page)).toBeFocused(paletteFocus);
     await expect(page.getByRole("listbox", { name: "Actions" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator(PALETTE)).toHaveCount(0);

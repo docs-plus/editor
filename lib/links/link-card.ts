@@ -544,6 +544,13 @@ function createMenu(
   };
 }
 
+/** A key that edits text where it lands: Enter, deletion or a character. */
+const editsText = (event: KeyboardEvent): boolean =>
+  event.key === "Enter" ||
+  event.key === "Backspace" ||
+  event.key === "Delete" ||
+  (event.key.length === 1 && !event.ctrlKey && !event.metaKey);
+
 /**
  * Builds the card. `handlers` decide what can run; the model decides what
  * shows (§4.5a States and actions).
@@ -655,6 +662,13 @@ export function createLinkCard(
   // menu (its own handler, which runs first and stops the key), then the
   // card.
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.target === card && editsText(event)) {
+      // The card itself has no action for the key, and WebKit would apply
+      // it to the editor, where the selection still is (Enter split the
+      // paragraph under a Not available card, §4.5a).
+      event.preventDefault();
+      return;
+    }
     if (event.key !== "Escape") return;
     if (document.querySelector(".floating-tooltip.visible")) {
       hideTooltip();
