@@ -349,6 +349,7 @@ describe("editor chunk boundary (P2.12)", () => {
       "lib/links/scheme.ts",
       "lib/links/slugs.ts",
       // Dependency-free: the export's table span limits (#397).
+      "lib/table-span-json.ts",
       "lib/table-span.ts",
       "lib/tinydoc/format.ts",
     ]);

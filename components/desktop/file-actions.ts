@@ -38,7 +38,7 @@ import {
 } from "@/lib/headless/markdown-export";
 import { t } from "@/lib/i18n/t-core";
 import type { DesktopFiles, ExportRequest } from "@/lib/platform/desktop-files";
-import { boundTablesInJSON } from "@/lib/table-span";
+import { boundTablesInJSON } from "@/lib/table-span-json";
 
 export { dayLabel, revealLabel } from "./file-words";
 

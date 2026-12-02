@@ -36,7 +36,6 @@ import { exportMarkdown } from "@/lib/headless/markdown-export";
 import { unmergeTable } from "@/lib/headless/markdown-render";
 import {
   boundTableSpans,
-  boundTablesInJSON,
   MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWSPAN,
   normalizeSpan,
@@ -45,6 +44,7 @@ import {
   TABLE_FILL_BUDGET,
   TABLE_SPAN_MAP_BUDGET,
 } from "@/lib/table-span";
+import { boundTablesInJSON } from "@/lib/table-span-json";
 import { budget, fastestOf } from "@/tests/helpers/time-budget";
 
 const HUGE = 20_000;

@@ -24,7 +24,7 @@ import { DOMSerializer } from "@tiptap/pm/model";
 
 import { inertHtmlPage } from "@/lib/export/html-page";
 import { getHeadlessSchema } from "@/lib/headless/headless-schema";
-import { boundTablesInJSON } from "@/lib/table-span";
+import { boundTablesInJSON } from "@/lib/table-span-json";
 
 /**
  * The document in `json` as a complete HTML page titled `title`. `dir` and

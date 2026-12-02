@@ -24,7 +24,8 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 
 import { isOurScheme } from "@/lib/links/scheme";
 import { headingSlugs } from "@/lib/links/slugs";
-import { boundTableSpans, boundTablesInJSON } from "@/lib/table-span";
+import { boundTableSpans } from "@/lib/table-span";
+import { boundTablesInJSON } from "@/lib/table-span-json";
 
 import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
