@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### A stopped daily copy leaves no journal behind (#223)
+
+#### Fixed
+
+- **Desktop:** a daily copy stopped mid-transaction (a quit that has to
+  terminate the copy thread, a crash, a kill) left SQLite's rollback
+  journal, `library-<date>.sqlite.partial-journal`, next to the partial
+  copy, and nothing ever deleted it: the quit's cleanup, a failed copy and
+  the next open's sweep looked only for `.partial`. Each now deletes the
+  partial and then its journal (retrying while Windows reports them busy),
+  and a copy no longer starts while today's partial or its journal is
+  still held: it waits for the next idle pass instead of writing into a
+  leftover file. Soak `T4-copy` and the stuck-copy quit test now fail on a
+  leftover journal too.
+
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
 #### Tests
