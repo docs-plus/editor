@@ -409,6 +409,7 @@ describe("fresh clients match the live document", () => {
       "fragment",
       "comments",
       "prosemirror",
+      "viewer",
     ] as const)
       expect(stats.checks[check]).toBe(0);
     // The fuzz reaches the cases it is for.

@@ -53,6 +53,7 @@ import { createHocusDeleteRoute } from "../lib/security/hocus-delete-route";
 import { DocumentGuard } from "../lib/security/hocus-document-guard";
 import { createHocusHttpRoutes } from "../lib/security/hocus-http-routes";
 import { buildHocusServerExtensions } from "../lib/security/hocus-server-extensions";
+import { withoutPendingSyncStep2 } from "../lib/security/sync-step2-pending";
 import { createWsGuardrails } from "../lib/security/ws-guardrails";
 import { createSocketGate } from "../lib/security/ws-socket-gate";
 import {
@@ -368,7 +369,11 @@ const server = Bun.serve<SocketData>({
     backpressureLimit: HOCUS_BACKPRESSURE_LIMIT_BYTES,
     closeOnBackpressureLimit: true,
     open(ws) {
-      ws.data.connection = hocuspocus.handleConnection(ws, ws.data.request);
+      // Sync step 2 leaves the server's pending structs out (#399 review).
+      const socket = withoutPendingSyncStep2(ws, (name) =>
+        hocuspocus.documents.get(name),
+      );
+      ws.data.connection = hocuspocus.handleConnection(socket, ws.data.request);
       // Sockets that never authenticate would otherwise stay open forever.
       ws.data.authTimer = setTimeout(() => {
         logAbuseEvent("ws_auth_timeout", { ip: ws.data.ip });
