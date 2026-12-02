@@ -60,6 +60,9 @@ since the previous tag.
 - `library-sidebar.spec.ts` axe: scans dialogs only at full opacity.
 - The `library-webkit` and `library-firefox` projects skip
   `library-links-sheet.spec.ts` (CDP touch, Chromium only).
+- `find-painter.test.ts`: the paint wait counts only ranges over text.
+  A range whose text node a redraw replaced collapses until the painter
+  rebuilds it, and counting it let the assertion run early on CI.
 
 ### Dependencies: tar 8 for desktop packaging
 
