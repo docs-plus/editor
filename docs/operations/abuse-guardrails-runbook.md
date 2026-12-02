@@ -161,9 +161,11 @@ Search logs for these JSON event names:
   another person's own next clocks (their client id is visible in
   awareness), and that person's device copy still holds it from a sync
   made before sync step 2 left pending structs out. Their reconnect then
-  re-sends it next to their own edit and is refused, so the logged `ip` is
-  the victim's, not the forger's; it stops once that copy reloads from the
-  server or expires (14 days).
+  re-sends it above clocks of theirs the server hasn't integrated (the
+  edit it carries, or earlier edits the server still holds pending) and is
+  refused, because collecting it would take those clocks too. The logged
+  `ip` is the victim's, not the forger's; it stops once that copy reloads
+  from the server or expires (14 days).
 - `ws_update_overlap` (an update rewrote clocks the server holds for its
   client, integrated or still pending, with another placement or content,
   or ran past a collected clock; closed with `4423` `update_overlap`).
@@ -228,12 +230,15 @@ Search logs for these JSON event names:
   #399 the guard refuses such entries, so a line means a document stored
   before that held one.
 - `map_entry_collected` (an accepted update released a pending struct that
-  would land as a forged map entry, and Hocus removed it first: `collected`
-  clocks turned into a GC on the server and every client, `dropped` clocks
-  of a struct planted at the sender's own next clocks taken out of the
-  pending structs, so the sender's own edit lands). The entry's key wasn't
-  known when it arrived, so it was held, not refused; honest text typed
-  before a sync step 2 looks the same then. Unchecked, the key's value
+  would land as a forged map entry, and Hocus took out that struct's own
+  clocks first: `dropped` clocks cut from the pending structs of a client
+  id the update writes for (the forger took that id, and cutting keeps its
+  owner's next clocks free), `collected` clocks turned into a GC on the
+  server and every client otherwise. Pending structs hanging off it go
+  with it; honest pending structs below it, even under the same client id,
+  land with the update). The entry's key wasn't known when it arrived, so
+  it was held, not refused; honest text typed before a sync step 2 looks
+  the same then. Unchecked, the key's value
   differed between the live document and a fresh load of its stored state
   until the document unloaded. Logged once per document per minute, with
   `held` counting the rest. Any line means someone forged an update, but

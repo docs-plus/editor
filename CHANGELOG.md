@@ -25,22 +25,31 @@ since the previous tag.
   whose right origin is a map entry. An item whose key isn't known yet (its
   origin is pending) is held as before, because honest text typed before a
   sync step 2 looks the same. When an update would release it into a map
-  key, Hocus turns it into a GC first, or, when it was planted at the
-  sender's own next clocks, drops it, so the sender's edit lands
-  (`map_entry_collected`). The releasing update is never refused for it,
-  even when it re-sends the planted struct. The split repair from #398
-  stays, for documents stored before this.
+  key, Hocus takes out only that struct's own clocks before applying the
+  update (`map_entry_collected`): it cuts them from the pending structs
+  when the update writes for the same client id (its sender most likely
+  owns the id the forger took, and their next clocks stay free), and
+  otherwise turns them into a GC. Honest pending structs below it, even
+  under the same client id, still land. The releasing update is refused
+  only when it re-sends a copy of the planted struct above clocks the
+  server hasn't integrated yet, which only a device copy synced before
+  this change can hold (below). The split repair from #398 stays, for
+  documents stored before this.
 - **Sync step 2 no longer hands clients the server's pending structs:**
   Yjs's `encodeStateAsUpdate` includes them, so a client used to hold a
   struct an attacker anchored on its next clock and integrate it before the
   server decided anything, then show a value nobody else saw. Hocus now
   answers sync step 1 with only what it has integrated (and its pending
   deletes); clients get pending structs in the broadcast once they
-  integrate. The stored state still keeps them. One gap remains: a device
-  copy synced before this change can still hold such a struct, show the
-  forged value until it reloads, and, if the struct sits at that person's
-  own next clocks, have its reconnect refused with `#forged-map-entry`
-  logged under the victim's IP (see the abuse runbook).
+  integrate. The stored state still keeps them. A sync step 2 Hocus
+  encoded just before the guard took a pending struct out is encoded
+  again before it is sent. One gap remains: a device copy synced before
+  this change can still hold such a struct, show the forged value until it
+  reloads, and, if the struct sits above clocks of that person's that the
+  server hasn't integrated (their own next clocks, or edits of theirs the
+  server still holds pending), have its reconnect refused with
+  `#forged-map-entry` logged under the victim's IP (see the abuse
+  runbook).
 - **The guard's checks stay linear:** the map entry check copied and sorted
   the update's delete set for every entry (a 533 KB frame took 6.3 s
   against 20 ms in Yjs; about a minute at the 2 MiB cap), and the overlap
