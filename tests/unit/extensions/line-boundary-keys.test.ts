@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import { Editor, type Extension } from "@tiptap/core";
-import { NodeSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { StarterKit } from "@tiptap/starter-kit";
 
 import { LineBoundaryKeys } from "@/extensions/line-boundary-keys/line-boundary-keys";
@@ -71,7 +71,7 @@ function create(): Editor {
     extensions: [
       StarterKit.configure({ undoRedo: false }),
       AdoptPendingSelection,
-      LineBoundaryKeys,
+      LineBoundaryKeys.configure({ macOS: true }),
     ] as Extension[],
     content: "<h1>Title</h1><p>floor check</p>",
   });
@@ -119,6 +119,60 @@ describe("LineBoundaryKeys (#401)", () => {
     expect(press(e, "End", true)).toBe(true);
     expect(e.state.selection.anchor).toBe(13);
     expect(e.state.selection.head).toBe(19);
+  });
+
+  it("steps back a character before Shift+Home from a line end", () => {
+    const e = create();
+    const calls = stubLineBoundary(e);
+    press(e, "End", true);
+    press(e, "Home", true);
+    expect(calls).toEqual([
+      ["extend", "forward", "lineboundary"],
+      ["move", "backward", "character"],
+      ["move", "backward", "lineboundary"],
+    ]);
+    expect(e.state.selection.anchor).toBe(13);
+    expect(e.state.selection.head).toBe(8);
+  });
+
+  it("still steps back after a collaborator's edit replaced the selection", () => {
+    const e = create();
+    const calls = stubLineBoundary(e);
+    press(e, "End", true);
+    const { anchor, head } = e.state.selection;
+    // y-tiptap restores an equal selection as a new object.
+    e.view.dispatch(
+      e.state.tr.setSelection(TextSelection.create(e.state.doc, anchor, head)),
+    );
+    press(e, "Home", true);
+    expect(calls).toContainEqual(["move", "backward", "character"]);
+  });
+
+  it("doesn't step back once the selection moved elsewhere", () => {
+    const e = create();
+    const calls = stubLineBoundary(e);
+    press(e, "End", true);
+    e.commands.setTextSelection({ from: 13, to: 18 });
+    press(e, "Home", true);
+    expect(calls).not.toContainEqual(["move", "backward", "character"]);
+  });
+
+  it("leaves the keys native outside macOS", () => {
+    const element = document.createElement("div");
+    document.body.append(element);
+    cleanups.push(() => element.remove());
+    editor = new Editor({
+      element,
+      extensions: [
+        StarterKit.configure({ undoRedo: false }),
+        LineBoundaryKeys.configure({ macOS: false }),
+      ] as Extension[],
+      content: "<p>floor check</p>",
+    });
+    editor.view.dom.focus();
+    const calls = stubLineBoundary(editor);
+    expect(press(editor, "Home", true)).toBe(false);
+    expect(calls).toEqual([]);
   });
 
   it("scrolls the moved selection into view", () => {

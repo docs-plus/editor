@@ -5,9 +5,10 @@
  * title is inside the title, and Home only scrolled. On Linux and Windows
  * the browser already moved by line; these tests hold on every platform.
  * Selections are read right after each key, with no wait: the extension
- * hands the moved selection to ProseMirror inside the keydown. The anchor
- * cases fail on the old code only on a Mac host: elsewhere the browser's
- * own extend never swaps the anchor.
+ * hands the moved selection to ProseMirror inside the keydown. The
+ * extension handles the keys only on macOS; on Linux and Windows these
+ * tests pin the browser's own keys, so they fail without the fix only on
+ * a Mac host.
  */
 import { expect, type Page, test } from "@playwright/test";
 
@@ -214,6 +215,35 @@ test.describe("Home and End keys (#401)", () => {
     await caretAt(page, start + 5);
     await page.keyboard.press("Shift+End");
     expect(await selection(page)).toMatchObject({ head: wrap });
+    await page.keyboard.press("Shift+Home");
+    expect(await selection(page)).toMatchObject({
+      anchor: start + 5,
+      head: start,
+    });
+  });
+
+  test("Shift+Home after an edit elsewhere still leaves the wrap's line", async ({
+    page,
+  }) => {
+    await open(page, "Title", [paragraph(LONG), paragraph("after")]);
+    const start = 8;
+    await caretAt(page, start + 5);
+    await page.keyboard.press("Shift+End");
+    const wrap = (await selection(page)).head;
+    // An edit in the next paragraph (as a collaborator's would) replaces
+    // the selection object without moving it.
+    await page.evaluate(
+      (at) => {
+        const editor = window.__tiptap_editor;
+        if (!editor) throw new Error("no editor");
+        editor.view.dispatch(editor.state.tr.insertText("X", at));
+      },
+      start + LONG.length + 2,
+    );
+    expect(await selection(page)).toMatchObject({
+      anchor: start + 5,
+      head: wrap,
+    });
     await page.keyboard.press("Shift+Home");
     expect(await selection(page)).toMatchObject({
       anchor: start + 5,

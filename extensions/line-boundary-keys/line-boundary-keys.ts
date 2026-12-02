@@ -1,4 +1,4 @@
-import { Extension } from "@tiptap/core";
+import { Extension, isMacOS } from "@tiptap/core";
 import { type Selection as PmSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
@@ -12,7 +12,11 @@ type Direction = "backward" | "forward";
  * end of a line, which at a soft wrap is the same position as the next
  * line's start. The DOM keeps that caret's affinity, but a collapse loses
  * it, so a backward move toward the anchor from there steps back a
- * character first.
+ * character first. Compared by position: a collaborator's edit elsewhere
+ * replaces the selection object (y-tiptap restores it) but not the DOM's.
+ * A head put at a wrap some other way (Shift+→, Shift+click) is not known
+ * here, and Shift+Home from it stays on the next line: a limit of the
+ * macOS path, where the native key selected to the document's start.
  */
 const atLineEnd = new WeakMap<EditorView, PmSelection>();
 
@@ -52,7 +56,7 @@ export function moveToLineBoundary(
     selection.collapse(selection.focusNode, selection.focusOffset);
     if (
       direction === "backward" &&
-      atLineEnd.get(view) === current &&
+      atLineEnd.get(view)?.eq(current) &&
       current.$head.nodeBefore?.isText
     ) {
       selection.modify("move", "backward", "character");
@@ -69,7 +73,7 @@ export function moveToLineBoundary(
     }
   } else {
     // A caret, or a focus moving away from the anchor: the focus is the
-    // edge every platform moves, with its line affinity intact.
+    // edge macOS moves, with its line affinity intact.
     selection.modify(alter, direction, "lineboundary");
   }
   adoptPendingSelection(view);
@@ -82,18 +86,24 @@ export function moveToLineBoundary(
 }
 
 /**
- * Home and End act on the current visual line on every platform (#401).
- * Windows and Linux browsers already do; macOS applies the Cocoa bindings,
- * where Home and End only scroll and Shift+Home / Shift+End select to the
- * start or end of the whole document: from the last line of a document
- * with an empty title, Shift+Home selected back into the title. ⌘←/⌘→ and
- * ⌘↑/⌘↓ (and Ctrl+Home/End elsewhere) keep their line and document moves.
- * Runs only on these four keys; every other key costs a keymap lookup.
+ * Home and End act on the current visual line on macOS too (#401).
+ * Windows and Linux browsers already do, so the keys stay native there;
+ * macOS applies the Cocoa bindings, where Home and End only scroll and
+ * Shift+Home / Shift+End select to the start or end of the whole
+ * document: from the last line of a document with an empty title,
+ * Shift+Home selected back into the title. ⌘←/⌘→ and ⌘↑/⌘↓ keep their
+ * line and document moves. Runs only on these four keys; every other key
+ * costs a keymap lookup.
  */
-export const LineBoundaryKeys = Extension.create({
+export const LineBoundaryKeys = Extension.create<{ macOS: boolean }>({
   name: "lineBoundaryKeys",
 
+  addOptions() {
+    return { macOS: isMacOS() };
+  },
+
   addKeyboardShortcuts() {
+    if (!this.options.macOS) return {};
     const to = (alter: Alter, direction: Direction) => () =>
       moveToLineBoundary(this.editor.view, alter, direction);
     return {
