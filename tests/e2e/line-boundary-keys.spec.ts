@@ -4,11 +4,10 @@
  * Shift+Home selected to the start of the document, which with an empty
  * title is inside the title, and Home only scrolled. On Linux and Windows
  * the browser already moved by line; these tests hold on every platform.
- * Selections are read right after each key, with no wait: the extension
- * hands the moved selection to ProseMirror inside the keydown. The
- * extension handles the keys only on macOS; on Linux and Windows these
- * tests pin the browser's own keys, so they fail without the fix only on
- * a Mac host.
+ * The extension handles the keys only on macOS (and hands the moved
+ * selection to ProseMirror inside the keydown); on Linux and Windows these
+ * tests pin the browser's own keys, so selections are read after two
+ * frames, and they fail without the fix only on a Mac host.
  */
 import { expect, type Page, test } from "@playwright/test";
 
@@ -42,15 +41,38 @@ async function open(page: Page, title: string, body: object[]) {
   });
 }
 
-/** ProseMirror's selection, and the text it covers. */
+/**
+ * ProseMirror's selection, and the text it covers, after two frames: off
+ * macOS the browser's own keys move the DOM caret and ProseMirror reads
+ * it on the asynchronous `selectionchange`.
+ */
 const selection = (page: Page) =>
-  page.evaluate(() => {
-    const editor = window.__tiptap_editor;
-    if (!editor) throw new Error("no editor");
-    const { doc, selection } = editor.state;
-    const { from, to, anchor, head } = selection;
-    return { from, to, anchor, head, text: doc.textBetween(from, to) };
-  });
+  page.evaluate(
+    () =>
+      new Promise<{
+        from: number;
+        to: number;
+        anchor: number;
+        head: number;
+        text: string;
+      }>((resolve, reject) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const editor = window.__tiptap_editor;
+            if (!editor) return reject(new Error("no editor"));
+            const { doc, selection } = editor.state;
+            const { from, to, anchor, head } = selection;
+            resolve({
+              from,
+              to,
+              anchor,
+              head,
+              text: doc.textBetween(from, to),
+            });
+          }),
+        ),
+      ),
+  );
 
 /**
  * Puts the caret at `pos` and focuses the editor. Tiptap's `focus()` sets
@@ -222,33 +244,63 @@ test.describe("Home and End keys (#401)", () => {
     });
   });
 
-  test("Shift+Home after an edit elsewhere still leaves the wrap's line", async ({
-    page,
+  test("Shift+Home after a collaborator types above still leaves the wrap's line", async ({
+    browser,
   }) => {
-    await open(page, "Title", [paragraph(LONG), paragraph("after")]);
-    const start = 8;
-    await caretAt(page, start + 5);
-    await page.keyboard.press("Shift+End");
-    const wrap = (await selection(page)).head;
-    // An edit in the next paragraph (as a collaborator's would) replaces
-    // the selection object without moving it.
-    await page.evaluate(
-      (at) => {
-        const editor = window.__tiptap_editor;
-        if (!editor) throw new Error("no editor");
-        editor.view.dispatch(editor.state.tr.insertText("X", at));
-      },
-      start + LONG.length + 2,
-    );
-    expect(await selection(page)).toMatchObject({
-      anchor: start + 5,
-      head: wrap,
-    });
-    await page.keyboard.press("Shift+Home");
-    expect(await selection(page)).toMatchObject({
-      anchor: start + 5,
-      head: start,
-    });
+    const docId = `line-keys-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const contextA = await browser.newContext();
+    const contextB = await browser.newContext();
+    try {
+      const pageA = await contextA.newPage();
+      const pageB = await contextB.newPage();
+      await pageA.addInitScript(
+        `window.__HOCUS_TOKEN = ${JSON.stringify(`a-${docId}`)}`,
+      );
+      await pageB.addInitScript(
+        `window.__HOCUS_TOKEN = ${JSON.stringify(`b-${docId}`)}`,
+      );
+      const editorA = new EditorPage(pageA);
+      await editorA.goto(docId);
+      await editorA.waitForSync();
+      await editorA.setContent({
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: "Title" }],
+          },
+          paragraph(LONG),
+        ],
+      });
+      const editorB = new EditorPage(pageB);
+      await editorB.goto(docId);
+      await editorB.waitForSync();
+      await expect(pageB.locator(".tiptap")).toContainText(LONG.slice(0, 40));
+
+      const start = 8;
+      await caretAt(pageA, start + 5);
+      await pageA.keyboard.press("Shift+End");
+      const wrap = (await selection(pageA)).head;
+
+      // B types in the title, above A's selection: A's positions shift by
+      // one and y-tiptap restores the selection as a new object.
+      await pageB.evaluate(() =>
+        window.__tiptap_editor?.commands.insertContentAt(6, "X"),
+      );
+      await expect
+        .poll(async () => (await selection(pageA)).head)
+        .toBe(wrap + 1);
+
+      await pageA.keyboard.press("Shift+Home");
+      expect(await selection(pageA)).toMatchObject({
+        anchor: start + 6,
+        head: start + 1,
+      });
+    } finally {
+      await contextA.close();
+      await contextB.close();
+    }
   });
 
   test("Shift+Home in the title stays in the title", async ({ page }) => {

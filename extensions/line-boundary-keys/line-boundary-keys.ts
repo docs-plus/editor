@@ -8,17 +8,37 @@ type Alter = "move" | "extend";
 type Direction = "backward" | "forward";
 
 /**
- * The selection a forward line move left, per view: its head sits at the
- * end of a line, which at a soft wrap is the same position as the next
- * line's start. The DOM keeps that caret's affinity, but a collapse loses
- * it, so a backward move toward the anchor from there steps back a
- * character first. Compared by position: a collaborator's edit elsewhere
- * replaces the selection object (y-tiptap restores it) but not the DOM's.
+ * Where a forward line move left the head, per view: at the end of a
+ * line, which at a soft wrap is the same position as the next line's
+ * start. The DOM keeps that caret's affinity, but a collapse loses it, so
+ * a backward move toward the anchor from there steps back a character
+ * first. Both the DOM focus and the selection are kept: a collaborator's
+ * edit above shifts the positions but not the DOM focus, and one in the
+ * same text node shifts the DOM offset but restores an equal selection.
  * A head put at a wrap some other way (Shift+→, Shift+click) is not known
  * here, and Shift+Home from it stays on the next line: a limit of the
  * macOS path, where the native key selected to the document's start.
  */
-const atLineEnd = new WeakMap<EditorView, PmSelection>();
+interface LineEnd {
+  node: Node | null;
+  offset: number;
+  selection: PmSelection;
+}
+
+const atLineEnd = new WeakMap<EditorView, LineEnd>();
+
+function isAtLineEnd(
+  view: EditorView,
+  dom: globalThis.Selection,
+  current: PmSelection,
+): boolean {
+  const end = atLineEnd.get(view);
+  if (!end || !current.$head.nodeBefore?.isText) return false;
+  return (
+    (end.node === dom.focusNode && end.offset === dom.focusOffset) ||
+    end.selection.eq(current)
+  );
+}
 
 /**
  * Moves the caret (or the selection's head) to the start or end of the
@@ -53,14 +73,10 @@ export function moveToLineBoundary(
     // focus back toward the anchor would grow the other side or swap the
     // anchor. Move the focus alone, then put the anchor back.
     const { anchorNode, anchorOffset } = selection;
+    const stepBack =
+      direction === "backward" && isAtLineEnd(view, selection, current);
     selection.collapse(selection.focusNode, selection.focusOffset);
-    if (
-      direction === "backward" &&
-      atLineEnd.get(view)?.eq(current) &&
-      current.$head.nodeBefore?.isText
-    ) {
-      selection.modify("move", "backward", "character");
-    }
+    if (stepBack) selection.modify("move", "backward", "character");
     selection.modify("move", direction, "lineboundary");
     const { focusNode, focusOffset } = selection;
     if (focusNode) {
@@ -80,8 +96,15 @@ export function moveToLineBoundary(
   // A handled key skips ProseMirror's "key" selection origin, so the read
   // selection would not scroll; the native key brings the caret into view.
   if (view.state !== before) view.dispatch(view.state.tr.scrollIntoView());
-  if (direction === "forward") atLineEnd.set(view, view.state.selection);
-  else atLineEnd.delete(view);
+  if (direction === "forward") {
+    atLineEnd.set(view, {
+      node: selection.focusNode,
+      offset: selection.focusOffset,
+      selection: view.state.selection,
+    });
+  } else {
+    atLineEnd.delete(view);
+  }
   return true;
 }
 
@@ -93,7 +116,8 @@ export function moveToLineBoundary(
  * document: from the last line of a document with an empty title,
  * Shift+Home selected back into the title. ⌘←/⌘→ and ⌘↑/⌘↓ keep their
  * line and document moves. Runs only on these four keys; every other key
- * costs a keymap lookup.
+ * costs a keymap lookup. iPadOS Safari reports a Mac platform, so an iPad
+ * with a hardware keyboard gets the same line keys.
  */
 export const LineBoundaryKeys = Extension.create<{ macOS: boolean }>({
   name: "lineBoundaryKeys",
