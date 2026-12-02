@@ -151,10 +151,19 @@ const MISSING = 600;
 /** A client sent now and then: releases what waits on it. */
 const LATE = 601;
 
+export type EpisodeOptions = {
+  /**
+   * Also send delete sets over random server clocks, so the server
+   * collects structs (children of deleted types) and splits items.
+   */
+  deletes?: boolean;
+};
+
 /** One episode; returns when a check fails or the steps run out. */
 export async function runOverlapEpisode(
   seed: number,
   stats: FuzzStats,
+  { deletes = false }: EpisodeOptions = {},
 ): Promise<void> {
   const random = mulberry32(seed);
   const chance = (p: number) => random() < p;
@@ -232,13 +241,14 @@ export async function runOverlapEpisode(
     accepted.push(update);
     try {
       Y.applyUpdate(server, update);
-    } catch {
+    } catch (error) {
       stats.applyThrows++;
+      stats.first ??= `seed ${seed}: apply threw ${String(error).slice(0, 80)}`;
     }
     return true;
   };
 
-  const steps = between(4, 14);
+  const steps = between(4, deletes ? 24 : 14);
   for (let step = 0; step < steps; step++) {
     const roll = random();
     if (roll < 0.12) {
@@ -262,7 +272,17 @@ export async function runOverlapEpisode(
         await send(encodeUpdate([{ client: LATE, clock: lateClock, structs }]))
       )
         lateClock += count;
-    } else if (roll < 0.2 && accepted.length > 0) {
+    } else if (deletes && roll < 0.3) {
+      // A delete of one or two clocks anywhere: types, map entries, halves.
+      const id = existingId();
+      if (id)
+        await send(
+          encodeUpdate(
+            [],
+            [{ client: id.client, ranges: [[id.clock, between(1, 2)]] }],
+          ),
+        );
+    } else if (roll < (deletes ? 0.38 : 0.2) && accepted.length > 0) {
       // A re-send of accepted updates, whole or merged.
       await send(
         chance(0.5)

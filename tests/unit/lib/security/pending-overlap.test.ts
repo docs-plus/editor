@@ -416,4 +416,21 @@ describe("fresh clients match the live document", () => {
     expect(stats.accepted).toBeGreaterThan(5000);
     expect(stats.refused).toBeGreaterThan(3000);
   }, 60_000);
+
+  it("over fuzzed sequences with deletes, without a live apply throwing", async () => {
+    // Deletes make the server collect children of deleted types and split
+    // items: a struct re-sent over a collected run (#378) or a split map
+    // entry under a deleted type must never throw inside applyUpdate.
+    const restore = quiet();
+    const stats = emptyFuzzStats();
+    try {
+      for (let seed = 1; seed <= 1500; seed++)
+        await runOverlapEpisode(seed, stats, { deletes: true });
+    } finally {
+      restore();
+    }
+    expect(stats.first).toBeNull();
+    expect(stats.applyThrows).toBe(0);
+    expect(stats.accepted).toBeGreaterThan(8000);
+  }, 60_000);
 });
