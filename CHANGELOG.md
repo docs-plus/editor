@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: a re-send over a collected struct (#378), and a split map entry that wedged a document
+
+#### Security
+
+- **A split map entry could stop a document syncing for everyone:** an
+  update could write an element attribute or map value as one item of
+  length 2, and a delete of one half then split it, leaving the left half
+  live. Deleting the parent element afterwards made Yjs throw while
+  collecting it, and Yjs then never ran a transaction's cleanup again for
+  that document. Hocus stopped broadcasting and storing every change, from
+  anyone, until the document unloaded. Hocus now deletes the live half in
+  the transaction that split it, so the broadcast carries the delete and
+  every copy converges. That is what a fresh load of the stored state
+  already gave. Honest clients write every entry as one item, so they never
+  trigger this. Each repair logs `map_entry_split_repaired` (see the
+  abuse runbook), and the schema soaks fail on it.
+- **#378, an item re-sent over a collected struct:** it threw inside the
+  live `applyUpdate` (`o.origin`). The guard's overlap rule already refuses
+  it with `update_overlap` before the apply; this PR adds the deterministic
+  regression test, and tests that an honest client's re-send after a
+  reconnect still converges.
+
+#### Tests
+
+- The overlap fuzz can also send deletes (`runOverlapEpisode(seed, stats,
+  { deletes: true })`), so the server collects children of deleted types
+  and splits items. 1,500 seeds run in the unit suite with no live apply
+  throwing. Its guarded-server helpers are shared with the new tests.
+
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
 #### Tests
