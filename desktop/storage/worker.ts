@@ -21,7 +21,7 @@ import { parentPort, Worker, workerData } from "node:worker_threads";
 import {
   createCopyProgress,
   readCopyStep,
-  removeUntil,
+  removePartialUntil,
   stopCopyThread,
 } from "./copy-stop";
 import type { CopyWorkerData } from "./copy-worker";
@@ -137,7 +137,7 @@ function startCopy(open: Library, job: DailyCopyJob, copyWorkerPath: string) {
   // deletes its own partial, in `stopCopyThread`).
   thread.once("exit", () => {
     if (!stopping && copy?.thread !== thread)
-      void removeUntil(job.partial, performance.now() + 420);
+      void removePartialUntil(job.partial, performance.now() + 420);
   });
 }
 

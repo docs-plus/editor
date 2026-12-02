@@ -49,6 +49,7 @@ import {
   finishDailyCopy,
   listDailyCopies,
   localDate,
+  partialCopyFiles,
   planDailyCopy,
   sweepPartialCopies,
 } from "./daily-copy";
@@ -1157,7 +1158,8 @@ export class Library {
   failDailyCopy(job: DailyCopyJob, reason: string): void {
     if (job === this.copyJob) this.copyJob = null;
     try {
-      this.host.remove(job.partial);
+      // The database first; its journal only once the database is gone.
+      for (const file of partialCopyFiles(job.partial)) this.host.remove(file);
     } catch {
       // Still open in the copy thread (Windows); swept on the next open.
     }

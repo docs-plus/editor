@@ -6,7 +6,8 @@
  * library.
  *
  * Each copy is written to `<name>.partial` and renamed, so a kill mid-copy
- * never leaves a half file under a real name; the next open sweeps it.
+ * never leaves a half file under a real name; the next open sweeps it and
+ * its `-journal`, and no copy starts while either is still there.
  * Retention is by count, so a clock jump can't delete good copies early.
  *
  * The copy itself is `copy-library.ts`: batched, from one read-only snapshot,
@@ -67,11 +68,27 @@ export type DailyCopyJob = {
   target: string;
 };
 
-/** Deletes leftover `.partial` files (a killed copy). Best effort. */
+/**
+ * The files a copy in flight writes: the partial database and, while its
+ * transaction is open, SQLite's rollback journal next to it. A copy that is
+ * killed or terminated mid-transaction can leave both (#223).
+ */
+export function partialCopyFiles(partial: string): [string, string] {
+  return [partial, `${partial}-journal`];
+}
+
+const PARTIAL = /\.partial(-journal)?$/;
+
+/**
+ * Deletes leftover partial copies and their journals (a killed copy). Best
+ * effort; each database goes before its journal.
+ */
 export function sweepPartialCopies(host: StorageHost, dir: string) {
   const folder = host.join(dir, DAILY_DIR);
-  for (const file of host.list(folder)) {
-    if (!file.endsWith(".partial")) continue;
+  for (const file of host
+    .list(folder)
+    .filter((f) => PARTIAL.test(f))
+    .sort()) {
     try {
       host.remove(host.join(folder, file));
     } catch {
@@ -81,8 +98,9 @@ export function sweepPartialCopies(host: StorageHost, dir: string) {
 }
 
 /**
- * Today's copy job, or null when today's copy exists. `force` (Settings ›
- * Storage › Back up now) plans one anyway: it replaces today's copy.
+ * Today's copy job, or null when today's copy exists or a leftover of
+ * today's partial copy can't be deleted yet. `force` (Settings › Storage ›
+ * Back up now) plans one anyway: it replaces today's copy.
  */
 export function planDailyCopy(
   db: SqliteDriver,
@@ -98,6 +116,10 @@ export function planDailyCopy(
   host.mkdirp(folder);
   sweepPartialCopies(host, dir);
   const target = host.join(folder, dailyCopyName(date));
+  // A leftover still held on Windows (a crashed copy thread not yet let
+  // go of it): never copy into it. The next idle pass tries again.
+  if (partialCopyFiles(`${target}.partial`).some((file) => host.exists(file)))
+    return null;
   return {
     date,
     source,

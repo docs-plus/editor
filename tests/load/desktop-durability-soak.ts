@@ -1003,7 +1003,7 @@ async function caseQuitDuringCopy(runs: number): Promise<CaseResult> {
       failures.push(`run ${i}: shutdown took ${quitText} ms (budget 2 s)`);
     const partials = createNodeHost()
       .list(daily)
-      .filter((file) => file.endsWith(".partial"));
+      .filter((file) => file.includes(".partial")); // and its -journal
     if (partials.length > 0)
       failures.push(
         `run ${i}: partial copy left behind: ${partials.join(", ")}`,
