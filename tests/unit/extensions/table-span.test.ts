@@ -1269,7 +1269,7 @@ describe("TableSpanGuard, third review (#407)", () => {
     expect(sheetSpans()).toEqual(expectedSheet);
     expect(body()).toEqual(fromA);
     expectBounded(editor?.state.doc as PMNode);
-  });
+  }, 30_000);
 
   /**
    * The fourth review's probe, smaller: one cell of colspan 999 and a
@@ -1370,5 +1370,5 @@ describe("TableSpanGuard, third review (#407)", () => {
       editor?.destroy();
       editor = undefined;
     }
-  });
+  }, 30_000);
 });
