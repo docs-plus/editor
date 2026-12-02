@@ -219,12 +219,15 @@ export function MobileToolbarContent({
    * (#365). Read a frame after the close completes, once the sheet's
    * `finalFocus` has run.
    */
+  const sheetCheck = useRef(0);
   const onSheetClosed = useCallback(() => {
-    requestAnimationFrame(() => {
+    cancelAnimationFrame(sheetCheck.current);
+    sheetCheck.current = requestAnimationFrame(() => {
       const bar = barRef.current;
       setFocusInBar(!!bar?.contains(document.activeElement));
     });
   }, []);
+  useEffect(() => () => cancelAnimationFrame(sheetCheck.current), []);
 
   const setRefs = useCallback(
     (node: HTMLDivElement | null) => {
