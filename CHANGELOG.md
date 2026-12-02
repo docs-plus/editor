@@ -9,6 +9,16 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: the schema guard's linear-time test uses the CI time budget
+
+#### Tests
+
+- `hocus-document-guard.test.ts` "resolves a long chain of blocks in
+  linear time" compared one raw timing with 250 ms and failed `main`'s CI
+  at 253.8 ms. It now times the best of three against `budget(150)`
+  (450 ms on CI), still far below the ~1.6 s a quadratic walk takes
+  there.
+
 ### Tests: wave 4's flaky tests, and the app races behind four of them
 
 #### Fixed
