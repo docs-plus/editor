@@ -34,8 +34,8 @@ since the previous tag.
   could be before the menu took focus. The replay now waits for focus in
   the open menu (at most a second) and goes only into that menu: keys
   are dropped if it never takes focus or focus leaves it, never typed
-  into the document. Editor chunk +75 B gz, recorded in the ledger
-  (11,492 B).
+  into the document, nor into another menu opened meanwhile. Editor
+  chunk +87 B gz, recorded in the ledger (11,504 B).
 - **Safari: Enter on a focused link card split the paragraph under it:**
   WebKit sends a key aimed at the bare card to the editor that still
   holds the selection. The card now cancels Enter, deletion and

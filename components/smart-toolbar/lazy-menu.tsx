@@ -113,20 +113,26 @@ const keyInit = (event: KeyboardEvent): KeyboardEventInit => ({
 /** How long the replay waits for the menu to take focus, at most. */
 const MENU_FOCUS_WAIT_MS = 1_000;
 
-const inOpenMenu = () =>
-  !!document.activeElement?.closest('[role="menu"]:not([data-closed])');
+/** The open menu that holds focus, if any. */
+const focusedOpenMenu = () =>
+  document.activeElement?.closest('[role="menu"]:not([data-closed])') ?? null;
+
+/** Focus is still in `menu`, and `menu` is still open. */
+const stillIn = (menu: Element) =>
+  !menu.hasAttribute("data-closed") && menu.contains(document.activeElement);
 
 /**
- * Whether focus reaches an open menu within {@link MENU_FOCUS_WAIT_MS}. On
- * a busy page the popup's render and Base UI's focus on its first item
+ * The open menu focus reaches within {@link MENU_FOCUS_WAIT_MS}, or null.
+ * On a busy page the popup's render and Base UI's focus on its first item
  * can take several frames.
  */
-function menuFocused(): Promise<boolean> {
+function menuFocused(): Promise<Element | null> {
   const started = performance.now();
   return new Promise((resolve) => {
     const check = () => {
-      if (inOpenMenu()) resolve(true);
-      else if (performance.now() - started > MENU_FOCUS_WAIT_MS) resolve(false);
+      const menu = focusedOpenMenu();
+      if (menu) resolve(menu);
+      else if (performance.now() - started > MENU_FOCUS_WAIT_MS) resolve(null);
       else requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
@@ -142,10 +148,12 @@ function menuFocused(): Promise<boolean> {
  * never typed into the editor (where ↓ ↓ Enter would split a paragraph).
  */
 export async function replayHeldKeys(keys: KeyboardEventInit[]) {
-  if (!(await menuFocused())) return;
+  const menu = await menuFocused();
+  if (!menu) return;
   for (const init of keys) {
     await afterFocusMoves();
-    if (!inOpenMenu()) return;
+    // Not another menu opened meanwhile either: only the one it found.
+    if (!stillIn(menu)) return;
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", init));
   }
 }

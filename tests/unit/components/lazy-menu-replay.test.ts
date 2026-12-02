@@ -56,4 +56,25 @@ describe("replayHeldKeys (keys held while the menu chunk loads)", () => {
     expect(item.keys).toEqual(["Enter"]);
     expect(editor.keys).toEqual([]);
   });
+
+  it("never sends them into another menu opened meanwhile", async () => {
+    const menu = (): HTMLElement => {
+      const element = document.createElement("div");
+      element.setAttribute("role", "menu");
+      document.body.append(element);
+      return element;
+    };
+    const first = menu();
+    const second = menu();
+    const firstItem = target("div", first);
+    const secondItem = target("div", second);
+    // The first key moves focus to another menu (a click on its trigger).
+    firstItem.element.addEventListener("keydown", () =>
+      secondItem.element.focus(),
+    );
+    firstItem.element.focus();
+    await replayHeldKeys([{ key: "ArrowDown" }, { key: "Enter" }]);
+    expect(firstItem.keys).toEqual(["ArrowDown"]);
+    expect(secondItem.keys).toEqual([]);
+  });
 });
