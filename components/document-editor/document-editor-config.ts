@@ -64,6 +64,7 @@ import {
   LinearUnderline,
 } from "@/extensions/markdown-linear";
 import { PasteRuleBudget } from "@/extensions/paste-rule-budget";
+import { AdoptPendingSelection } from "@/extensions/pending-selection/adopt-pending-selection";
 import {
   CaretBlockVisible,
   CollaborationRenderOnce,
@@ -370,6 +371,9 @@ export function buildDocumentEditorExtensions({
       render: renderCaret,
       selectionRender: renderCaretSelection,
     }),
+    // A collaborator's caret (or any decoration-only redraw) landing between
+    // a click and its `selectionchange` would put the old caret back (#382).
+    AdoptPendingSelection,
     WriteGate.configure({ canWrite }),
     // Comment highlights and Find hits declare their layers here (rule 6).
     // Comments map their set through edits (comments design §8).
