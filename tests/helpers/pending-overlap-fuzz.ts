@@ -157,13 +157,18 @@ export type EpisodeOptions = {
    * collects structs (children of deleted types) and splits items.
    */
   deletes?: boolean;
+  /**
+   * Aim most ids at map entries (element attributes and `comments` keys),
+   * so items land in, split and reorder keys' chains (#399).
+   */
+  maps?: boolean;
 };
 
 /** One episode; returns when a check fails or the steps run out. */
 export async function runOverlapEpisode(
   seed: number,
   stats: FuzzStats,
-  { deletes = false }: EpisodeOptions = {},
+  { deletes = false, maps = false }: EpisodeOptions = {},
 ): Promise<void> {
   const random = mulberry32(seed);
   const chance = (p: number) => random() < p;
@@ -186,7 +191,24 @@ export async function runOverlapEpisode(
   const accepted: Uint8Array[] = [];
   let lateClock = 0;
 
+  const mapEntryId = (): ID | null => {
+    const entries: Y.Item[] = [];
+    for (const structs of server.store.clients.values())
+      for (const struct of structs)
+        if (struct instanceof Y.Item && struct.parentSub !== null)
+          entries.push(struct);
+    if (entries.length === 0) return null;
+    const entry = pick(entries);
+    return {
+      client: entry.id.client,
+      clock: entry.id.clock + between(0, entry.length - 1),
+    };
+  };
   const existingId = (): ID | null => {
+    if (maps && chance(0.7)) {
+      const id = mapEntryId();
+      if (id) return id;
+    }
     const clients = [...server.store.clients.entries()].filter(
       ([, structs]) => structs.length > 0,
     );
@@ -206,6 +228,23 @@ export async function runOverlapEpisode(
   };
   const anchor = (client: number, clock: number) => {
     const roll = random();
+    if (maps && roll < 0.6) {
+      // Pending on the late client's next clocks, which may be map entries.
+      if (roll < 0.1)
+        return {
+          rightOrigin: { client: LATE, clock: lateClock + between(0, 1) },
+        };
+      const id = mapEntryId();
+      // Both origins, as text typed between two characters has.
+      if (id && roll < 0.2)
+        return {
+          origin: chance(0.5)
+            ? { client: LATE, clock: lateClock + between(0, 1) }
+            : (mapEntryId() ?? id),
+          rightOrigin: id,
+        };
+      if (id) return roll < 0.35 ? { origin: id } : { rightOrigin: id };
+    }
     if (roll < 0.15) return { parent: "default" };
     if (roll < 0.3)
       return { parent: "comments", parentSub: pick(["t:T", "k", "x"]) };
@@ -255,7 +294,15 @@ export async function runOverlapEpisode(
       // The late client's paragraphs: a chain at the top level.
       const count = between(1, 3);
       const structs: Struct[] = [];
-      for (let i = 0; i < count; i++) {
+      const entry = maps && chance(0.5) ? mapEntryId() : null;
+      if (entry)
+        // Or one value set on a key, releasing what waits on it.
+        structs.push({
+          kind: "item",
+          origin: entry,
+          content: { k: "any", vals: ["late"] },
+        });
+      for (let i = 0; i < (entry ? 0 : count); i++) {
         const clock = lateClock + i;
         const paragraph: Content = { k: "type", ref: 3, name: "paragraph" };
         structs.push(
@@ -271,7 +318,7 @@ export async function runOverlapEpisode(
       if (
         await send(encodeUpdate([{ client: LATE, clock: lateClock, structs }]))
       )
-        lateClock += count;
+        lateClock += structs.length;
     } else if (deletes && roll < 0.3) {
       // A delete of one or two clocks anywhere: types, map entries, halves.
       const id = existingId();

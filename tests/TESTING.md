@@ -165,6 +165,7 @@ Assert internal state of HeadingScale, HeadingFold, HeadingFilter, and HeadingDr
 
 - **Chaos fuzz:** 5000 random malformed operations (invalid positions, null content, out-of-range levels) — verifies the editor never crashes
 - **Schema fuzz:** 5000 random valid operations (insert heading, delete, split, join) — verifies invariants hold after each
+- **Guard overlap fuzz** (`tests/helpers/pending-overlap-fuzz.ts`, run by `pending-overlap.test.ts`): hand-encoded hostile updates (pending structs, overlaps, collected structs, re-sends, a late client releasing what waits on it) go through `DocumentGuard` into a server document, and after every step a fresh client loading its stored state must hold the same content. 1,500 seeds each: plain, `{ deletes: true }` (deletes over random clocks, so the server collects and splits items) and `{ deletes: true, maps: true }` (items aimed in, before and across map keys' chains, the late client setting values, #399). For a deeper run, loop `runOverlapEpisode` over more seeds in a scratch test: #399 ran 100,000 seeds with deletes, 50,000 with maps and 30,000 plain with no failure
 
 ### Web library storage (`tests/unit/lib/platform/web/library/`)
 
@@ -788,7 +789,8 @@ jobs). They need no browser and no Next.js: start Hocuspocus first
 `SOAK_HOCUS_LOG` pointing at the server's log, each also fails on any
 `ws_unknown_schema_name`, `ws_update_too_large`, `document_store_rejected`,
 `ws_throttle_ban`, `editor_root_swept`, `document_store_refused_unloadable`,
-`document_store_dropped_pending` or `map_entry_split_repaired` line written
+`document_store_dropped_pending`, `map_entry_split_repaired` or
+`map_entry_collected` line written
 during the run.
 
 ```bash

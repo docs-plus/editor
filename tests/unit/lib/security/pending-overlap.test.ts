@@ -433,4 +433,23 @@ describe("fresh clients match the live document", () => {
     expect(stats.applyThrows).toBe(0);
     expect(stats.accepted).toBeGreaterThan(8000);
   }, 60_000);
+
+  it("over fuzzed sequences aimed at map entries (#399)", async () => {
+    // Items in, before and across keys' chains, pending on a late client
+    // that sets values: a forged entry, written or released from pending,
+    // must never leave a key's value apart for fresh clients.
+    const restore = quiet();
+    const stats = emptyFuzzStats();
+    try {
+      for (let seed = 1; seed <= 1500; seed++)
+        await runOverlapEpisode(seed, stats, { deletes: true, maps: true });
+    } finally {
+      restore();
+    }
+    expect(stats.first).toBeNull();
+    expect(stats.applyThrows).toBe(0);
+    expect(stats.checks.same).toBe(stats.sent);
+    expect(stats.pendingSteps).toBeGreaterThan(5000);
+    expect(stats.accepted).toBeGreaterThan(5000);
+  }, 60_000);
 });
