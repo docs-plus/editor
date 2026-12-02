@@ -348,6 +348,8 @@ describe("editor chunk boundary (P2.12)", () => {
       // Dependency-free: tells a document link to drop (LK5).
       "lib/links/scheme.ts",
       "lib/links/slugs.ts",
+      // Dependency-free: the export's table span limits (#397).
+      "lib/table-span.ts",
       "lib/tinydoc/format.ts",
     ]);
   });

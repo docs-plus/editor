@@ -24,6 +24,11 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 
 import { isOurScheme } from "@/lib/links/scheme";
 import { headingSlugs } from "@/lib/links/slugs";
+import {
+  MAX_TABLE_COLSPAN,
+  MAX_TABLE_ROWSPAN,
+  normalizeSpan,
+} from "@/lib/table-span";
 
 import { documentTitle } from "./document-text";
 import { writeFrontMatter } from "./front-matter";
@@ -103,8 +108,8 @@ export function unmergeTable(table: JSONContent): JSONContent {
     };
     for (const cell of row.content ?? []) {
       fillCovered();
-      const colspan = Math.max(1, Number(cell.attrs?.colspan) || 1);
-      const rowspan = Math.max(1, Number(cell.attrs?.rowspan) || 1);
+      const colspan = normalizeSpan(cell.attrs?.colspan, MAX_TABLE_COLSPAN);
+      const rowspan = normalizeSpan(cell.attrs?.rowspan, MAX_TABLE_ROWSPAN);
       cells.push({ ...cell, attrs: { ...cell.attrs, colspan: 1, rowspan: 1 } });
       for (let c = 1; c < colspan; c += 1) cells.push(emptyCell(cell.type));
       for (

@@ -15,6 +15,7 @@
 import type { Token } from "marked";
 
 import { createLinearMarked } from "@/extensions/markdown-linear";
+import { MAX_TABLE_ROWSPAN } from "@/lib/table-span";
 
 import {
   MAX_DRAFT_HTML_CHARS,
@@ -651,9 +652,6 @@ function nonNegativeInteger(text: string): number | null {
   return negative && n !== 0 ? null : n;
 }
 
-/** The HTML table model's largest `rowspan`. */
-const MAX_ROWSPAN = 65534;
-
 /**
  * How many rows a cell's `rowspan` joins, as the HTML table model reads
  * it: 1 when it is absent or isn't a number, every row to the end of its
@@ -663,7 +661,7 @@ function rowSpan(html: string, from: number): number {
   const value = attributeValue(html, from, "rowspan");
   const n = value === null ? null : nonNegativeInteger(value);
   if (n === null) return 1;
-  return n === 0 ? Number.POSITIVE_INFINITY : Math.min(n, MAX_ROWSPAN);
+  return n === 0 ? Number.POSITIVE_INFINITY : Math.min(n, MAX_TABLE_ROWSPAN);
 }
 
 type TableRow = {

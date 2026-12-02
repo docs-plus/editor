@@ -21,6 +21,10 @@ import {
   LinearUnderline,
 } from "@/extensions/markdown-linear";
 import { FastTableOfContents } from "@/extensions/table-of-contents/fast-table-of-contents";
+import {
+  SpanSafeTableCell,
+  SpanSafeTableHeader,
+} from "@/extensions/table-span/span-safe-cells";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
@@ -227,7 +231,9 @@ export function buildHeadlessSchemaExtensions({
     FastTableOfContents,
     HeadlessImageUpload,
     HeadlessTable,
-    TableKit.configure({ table: false }),
+    TableKit.configure({ table: false, tableCell: false, tableHeader: false }),
+    SpanSafeTableCell,
+    SpanSafeTableHeader,
     TextColor,
     FontSize,
     // Library documents' smart chips (search-linking §4.2a): the host
