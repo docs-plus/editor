@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: Home and End act on the current line on a Mac too (#401)
+
+#### Fixed
+
+- **Shift+Home on the last line selected back into an empty title
+  (#401):** macOS browsers apply the system's text bindings, where
+  Shift+Home and Shift+End select to the start or end of the whole
+  document and Home and End only scroll. With an empty title the
+  document starts inside the title, so the selection reached into it.
+  Neither the title-first schema nor the placeholder nor
+  `AdoptPendingSelection` caused it; Windows and Linux already moved by
+  line. The eager `LineBoundaryKeys` extension
+  (`extensions/line-boundary-keys/`) now runs Home, End, Shift+Home and
+  Shift+End through the browser's own visual-line move
+  (`Selection.modify(…, "lineboundary")`, soft wraps and right-to-left
+  included) on every platform and hands the result to ProseMirror inside
+  the keydown. A node or table-cell selection, an IME composition and a
+  browser without `Selection.modify` keep the browser's key. ⌘↑ and ⌘↓
+  (Ctrl+Home and Ctrl+End elsewhere) still go to the document's start
+  and end. Editor chunk: +160 B gz.
+
+#### Tests
+
+- `line-boundary-keys.spec.ts` (Chromium and WebKit): the #401 document,
+  Home and End, soft wraps, and the title; unit twin
+  `tests/unit/extensions/line-boundary-keys.test.ts`.
+- slash-menu's closed-menu Home and End test now expects the editor to
+  take both keys (it pinned them as unprevented).
+
 ### Import: long Word tables are sliced by rows instead of refused
 
 #### Changed
