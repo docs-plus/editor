@@ -33,7 +33,7 @@ since the previous tag.
   browser's key. ⌘↑ and ⌘↓ still go to the document's start and end. A
   head put at a soft wrap some other way (Shift+→, Shift+click) is not
   known to be on the earlier line, so Shift+Home from it stays on the
-  next one. Editor chunk: +449 B gz.
+  next one. Editor chunk: +529 B gz.
 
 #### Tests
 
@@ -45,7 +45,8 @@ since the previous tag.
   `tests/unit/extensions/line-boundary-keys.test.ts` (adds the anchor and
   scroll cases).
 - slash-menu's closed-menu Home and End test now expects the editor to
-  take both keys (it pinned them as unprevented).
+  take both keys on macOS (it pinned them as unprevented, which still
+  holds elsewhere).
 
 ### Import: long Word tables are sliced by rows instead of refused
 
