@@ -40,6 +40,7 @@ import {
   MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWSPAN,
   normalizeSpan,
+  spanAllowance,
   spanBudget,
   TABLE_FILL_BUDGET,
   TABLE_SPAN_MAP_BUDGET,
@@ -164,10 +165,18 @@ function firstTable(doc: PMNode): PMNode {
 /**
  * Every table in `node` (itself included), summed: the map entries
  * `fixTables` would fill, the entries spans add beyond each cell's own
- * one, the cells, and the widest table.
+ * one, the cells, the tables' own allowances (`spanAllowance`), and the
+ * widest table.
  */
 function tableStats(node: PMNode) {
-  const stats = { fill: 0, spanMap: 0, cells: 0, width: 0, tables: 0 };
+  const stats = {
+    fill: 0,
+    spanMap: 0,
+    cells: 0,
+    width: 0,
+    tables: 0,
+    allowance: { fill: 0, map: 0 },
+  };
   const visit = (n: PMNode) => {
     if (n.type.spec.tableRole !== "table") return true;
     const map = TableMap.get(n);
@@ -179,6 +188,9 @@ function tableStats(node: PMNode) {
     stats.fill += missing;
     stats.spanMap += map.map.length - missing - cells;
     stats.cells += cells;
+    const own = spanAllowance(n.childCount, cells);
+    stats.allowance.fill += own.fill;
+    stats.allowance.map += own.map;
     stats.width = Math.max(stats.width, map.width);
     stats.tables += 1;
     expect((map.problems ?? []).filter((p) => p.type !== "missing")).toEqual(
@@ -191,12 +203,19 @@ function tableStats(node: PMNode) {
   return stats;
 }
 
-/** Every table in `node` maps within one pass's bounds, without overlaps. */
+/**
+ * Every table in `node` maps within one pass's bounds (the budgets plus
+ * each table's own allowance), without overlaps.
+ */
 function expectBounded(node: PMNode) {
   const stats = tableStats(node);
   expect(stats.width).toBeLessThanOrEqual(MAX_TABLE_COLUMNS);
-  expect(stats.fill).toBeLessThanOrEqual(TABLE_FILL_BUDGET);
-  expect(stats.spanMap).toBeLessThanOrEqual(TABLE_SPAN_MAP_BUDGET);
+  expect(stats.fill).toBeLessThanOrEqual(
+    TABLE_FILL_BUDGET + stats.allowance.fill,
+  );
+  expect(stats.spanMap).toBeLessThanOrEqual(
+    TABLE_SPAN_MAP_BUDGET + stats.allowance.map,
+  );
   return stats;
 }
 
@@ -546,19 +565,24 @@ const docOf = (...specs: TableSpec[]) => docWith(...specs.map(specJSON));
 const allSpans = (...specs: TableSpec[]) => specs.flatMap(specSpans);
 
 describe("one budget per pass", () => {
-  it("a budget is spent across calls", () => {
+  it("a budget is spent across calls, past each table's allowance", () => {
     const budget = spanBudget();
     const raw = () => fillTable().map((row) => row.map(specAttrs));
+    // Ten rows of one cell each: ten fill cells and 40 map entries free.
+    const own = spanAllowance(10, 10);
     expect(boundTableSpans(raw(), budget)[0][0].colspan).toBe(WIDE);
-    expect(budget.fill).toBe(TABLE_FILL_BUDGET - 8991);
-    // What is left holds a 101-column table, then less, then one column.
+    expect(budget.fill).toBe(TABLE_FILL_BUDGET - (8991 - own.fill));
+    // What is left holds a 103-column table, then less, then the widest
+    // that fits the table's own allowance: two columns, nine fill cells.
     const widths = filled(
       5,
       () => boundTableSpans(raw(), budget)[0][0].colspan,
     );
-    expect(widths).toEqual([101, 11, 2, 2, 1]);
+    expect(widths).toEqual([103, 13, 3, 2, 2]);
     expect(budget.fill).toBeGreaterThanOrEqual(0);
-    expect(boundTableSpans(raw(), budget)[0][0].colspan).toBe(1);
+    const left = { ...budget };
+    expect(boundTableSpans(raw(), budget)[0][0].colspan).toBe(2);
+    expect(budget).toEqual(left);
   });
 
   it("a table without spans spends nothing", () => {
@@ -904,7 +928,8 @@ describe("TableSpanGuard", () => {
       editor?.destroy();
       awareness?.destroy();
 
-      // Writable: `fixTables` adds at most the fill budget's cells.
+      // Writable: `fixTables` adds at most the fill budget's cells, plus
+      // each table's own allowance.
       const writable = seeded(docOf(...tables));
       const opened = performance.now();
       await open(writable);
@@ -912,8 +937,9 @@ describe("TableSpanGuard", () => {
       const after = editor?.state;
       if (!after) throw new Error("no editor");
       const sourceCells = allSpans(...tables).length;
-      expect(tableStats(after.doc).cells).toBeLessThanOrEqual(
-        sourceCells + TABLE_FILL_BUDGET,
+      const stats = tableStats(after.doc);
+      expect(stats.cells).toBeLessThanOrEqual(
+        sourceCells + TABLE_FILL_BUDGET + stats.allowance.fill,
       );
     });
   }
@@ -967,6 +993,127 @@ describe("TableSpanGuard", () => {
       `remote change, 50 bounded tables, read-only: median ${median.toFixed(1)} ms, ${rebounds} re-bounds`,
     );
     expect(median).toBeLessThan(budget(150));
+    expectBounded(editor?.state.doc as PMNode);
+  });
+});
+
+describe("TableSpanGuard, third review (#407)", () => {
+  let editor: Editor | undefined;
+  afterEach(() => {
+    editor?.destroy();
+    editor = undefined;
+  });
+
+  const extensionsFor = (ydoc: Y.Doc, canWrite: () => boolean) =>
+    buildDocumentEditorExtensions({
+      documentId: "table-span",
+      ydoc,
+      awareness: new Awareness(ydoc),
+      getProvider: () => null,
+      canWrite,
+      onFoldChange() {},
+      onFilterChange() {},
+      onTocUpdate() {},
+    });
+  const schema = () => getSchema(extensionsFor(new Y.Doc(), () => true));
+  const seeded = (content: JSONContent) =>
+    prosemirrorJSONToYDoc(schema(), content, "default");
+
+  async function open(ydoc: Y.Doc, canWrite = () => true) {
+    const updates: Uint8Array[] = [];
+    ydoc.on("update", (update: Uint8Array) => updates.push(update));
+    editor = new Editor({
+      element: document.createElement("div"),
+      extensions: extensionsFor(ydoc, canWrite),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return updates;
+  }
+
+  /** A collaborator's copy of `ydoc`, whose changes `sync` applies to it. */
+  function collaborator(ydoc: Y.Doc) {
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(ydoc));
+    return {
+      fragment: remote.getXmlFragment("default"),
+      sync() {
+        const update = Y.encodeStateAsUpdate(remote, Y.encodeStateVector(ydoc));
+        Y.applyUpdate(ydoc, update);
+      },
+    };
+  }
+
+  /** `blocks` as Yjs elements, ready to insert into another document. */
+  const yBlocks = (...blocks: JSONContent[]) => {
+    const fragment = seeded(docWith(...blocks)).getXmlFragment("default");
+    return fragment
+      .toArray()
+      .slice(1)
+      .map((el) => (el as Y.XmlElement).clone());
+  };
+
+  /** The last table, as Yjs holds it. */
+  const sheetXml = (ydoc: Y.Doc) =>
+    ydoc
+      .getXmlFragment("default")
+      .toArray()
+      .filter((el) => (el as Y.XmlElement).nodeName === "table")
+      .at(-1)
+      ?.toString();
+
+  /**
+   * The third review's probe: an honest 150 × 80 sheet below 300 one-row
+   * colspan-1,000 tables, which spend the span map budget between them.
+   * Each table charges the budget only past its own allowance, so the
+   * sheet never draws on it and every client shows the same document,
+   * whatever arrived first.
+   */
+  it("an honest sheet below 300 hostile tables is the same for every client, whatever arrived first", async () => {
+    const hostile = () =>
+      filled(300, () => table([cell("tableCell", { colspan: WIDE })]));
+    const honest = () => specJSON(sheet(150, 80));
+    const expectedSheet = specSpans(sheet(150, 80));
+    // Past the title, whose id each client makes up.
+    const body = () => editor?.getJSON().content?.slice(1);
+    const sheetSpans = () => {
+      let last: PMNode | undefined;
+      editor?.state.doc.forEach((node) => {
+        if (node.type.name === "table") last = node;
+      });
+      return spans(last as never);
+    };
+
+    // A: the sheet, then a collaborator inserts the 300 tables above it.
+    const a = seeded(docWith(honest()));
+    await open(a);
+    const toA = collaborator(a);
+    toA.fragment.insert(1, yBlocks(...hostile()));
+    toA.sync();
+    expect(sheetSpans()).toEqual(expectedSheet);
+    const fromA = body();
+    editor?.destroy();
+
+    // B: a fresh client loads the same state, in document order.
+    const b = new Y.Doc();
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const before = sheetXml(b);
+    await open(b);
+    expect(sheetSpans()).toEqual(expectedSheet);
+    expect(body()).toEqual(fromA);
+    // B's next keystroke writes the keystroke, not a narrowed sheet.
+    editor?.commands.insertContentAt(1, "My ");
+    expect(b.getXmlFragment("default").toString()).toContain("My Title");
+    expect(sheetXml(b)).toBe(before);
+    editor?.destroy();
+
+    // C: the 300 tables first, then the sheet arrives below them.
+    const c = seeded(docWith(...hostile()));
+    await open(c);
+    const toC = collaborator(c);
+    toC.fragment.insert(toC.fragment.length, yBlocks(honest()));
+    toC.sync();
+    expect(sheetSpans()).toEqual(expectedSheet);
+    expect(body()).toEqual(fromA);
     expectBounded(editor?.state.doc as PMNode);
   });
 });

@@ -16,12 +16,19 @@
  * - **Span map** (`TABLE_SPAN_MAP_BUDGET`): the map entries spans add
  *   beyond each cell's own one, which also bounds the `<col>`s spans add.
  *
- * A table that fits both keeps its natural width and every span: an
- * honest merged table (every row reaching the table's width) adds no fill
- * and comes back unchanged. One that doesn't is narrowed until it fits
- * what is left, and once the budgets are spent it is no wider than its
- * widest row's cell count. A table's own cells never count against
- * either budget, so content always fits.
+ * Each table first spends its own allowance (`spanAllowance`: one fill
+ * cell per row, four map entries per cell) and draws on the shared
+ * budgets only past it. An honest table (merges up to 2 × 2 throughout,
+ * a ragged row here and there) stays within its allowance, so its bound
+ * is a function of the table alone: the same in every pass, whatever came
+ * before it, and it comes back unchanged. A table past its allowance that
+ * fits what is left of the budgets also keeps every span; one that
+ * doesn't is narrowed until it does, and once the budgets are spent it is
+ * no wider than its allowance lets it be (at least its widest row's cell
+ * count). Only those tables depend on what the pass bounded before them.
+ * A table's own cells never count, so content always fits, and the total
+ * stays bounded by the document's size: at most one fill cell per row and
+ * four map entries per cell beyond the budgets.
  *
  * Dependency-free: the editor chunk, the headless schema, the import
  * worker and the exports all read it.
@@ -52,6 +59,24 @@ export const TABLE_FILL_BUDGET = 10_000;
  */
 export const TABLE_SPAN_MAP_BUDGET = 250_000;
 
+/**
+ * The fill cells a table may need without drawing on the shared budget:
+ * one per row, so an honest ragged table (a row a cell short here and
+ * there) is never narrowed.
+ */
+export const FILL_ALLOWANCE_PER_ROW = 1;
+
+/**
+ * The map entries a table's spans may add per cell without drawing on the
+ * shared budget. Four covers 2 × 2 merges throughout a table (three
+ * entries per cell) or a colspan of 5 on every cell, far past the honest
+ * shapes measured: a 200-row Gantt chart adds 0.06 per cell, a sheet with
+ * a merged pair per row 0.01. It bounds the map by the document's size:
+ * at most five entries per cell plus `TABLE_SPAN_MAP_BUDGET`, about
+ * 550,000 (5 ms to map, all of it) at the 2 MB cap's 60,000 cells.
+ */
+export const MAP_ALLOWANCE_PER_CELL = 4;
+
 /** What is left of one pass's budgets; `boundTableSpans` spends it. */
 export type SpanBudget = { fill: number; map: number };
 
@@ -59,6 +84,12 @@ export type SpanBudget = { fill: number; map: number };
 export const spanBudget = (): SpanBudget => ({
   fill: TABLE_FILL_BUDGET,
   map: TABLE_SPAN_MAP_BUDGET,
+});
+
+/** What a table of `rows` rows and `cells` cells may spend on its own. */
+export const spanAllowance = (rows: number, cells: number): SpanBudget => ({
+  fill: FILL_ALLOWANCE_PER_ROW * rows,
+  map: MAP_ALLOWANCE_PER_CELL * cells,
 });
 
 /**
@@ -88,7 +119,8 @@ export type CellSpans = { colspan: number; rowspan: number };
  * ends at the last row, no cell overlaps another, and the table spends at
  * most what is left of `budget` (see the module comment), which it
  * spends. A table without spans spends nothing and comes back as is.
- * `O(rows × width)`, the cost of the table plugin's own map.
+ * `O(cells)`, or `O(rows × width)` (the table plugin's own map) while a
+ * rowspan is open.
  */
 export function boundTableSpans(
   rows: readonly (readonly RawSpans[])[],
@@ -126,12 +158,15 @@ export function boundTableSpans(
     Math.min(MAX_TABLE_COLUMNS, widestSum + rowspanColumns),
   );
   let placed = placeCells(table, cap);
-  const fill = (p: Placed) => p.width * height - p.area;
-  const map = (p: Placed) => p.area - cells;
+  const own = spanAllowance(height, cells);
+  // Past the table's own allowance: what it draws on the shared budgets.
+  const fill = (p: Placed) => Math.max(0, p.width * height - p.area - own.fill);
+  const map = (p: Placed) => Math.max(0, p.area - cells - own.map);
   if (fill(placed) > budget.fill || map(placed) > budget.map) {
     // At this width the whole map, less the table's own cells, fits what
-    // is left of both budgets.
-    const room = Math.min(budget.fill, budget.map) + cells;
+    // is left of both budgets plus the allowance: fill and span map are
+    // each at most that.
+    const room = Math.min(budget.fill + own.fill, budget.map + own.map) + cells;
     placed = placeCells(
       table,
       Math.max(widest, Math.min(placed.width, Math.floor(room / height))),
@@ -142,8 +177,8 @@ export function boundTableSpans(
 }
 
 /**
- * What a table spends of a budget as it stands (nothing without spans),
- * for tables that have already been bounded.
+ * What a table spends of the shared budgets as it stands (nothing without
+ * spans, or within its allowance), for tables already bounded.
  */
 export function spanCost(rows: readonly (readonly RawSpans[])[]): SpanBudget {
   const left = {
@@ -188,22 +223,31 @@ function place(
 ): Placed | null {
   /** The row each column is free again from, past a rowspan above. */
   const freeFrom = new Uint32Array(width);
+  /** The row every column is free again from: no scans below it. */
+  let allFreeFrom = 0;
   const spans: CellSpans[][] = [];
   let used = 0;
   let area = 0;
   for (let r = 0; r < table.length; r += 1) {
     const row = table[r];
+    const blocked = allFreeFrom > r;
     const placed: CellSpans[] = [];
     let col = 0;
     for (let i = 0; i < row.length; i += 1) {
-      while (col < width && freeFrom[col] > r) col += 1;
+      if (blocked) while (col < width && freeFrom[col] > r) col += 1;
       const later = row.length - 1 - i;
       if (col + later >= width) return null;
       const limit = Math.min(row[i].colspan, width - col - later);
-      let colspan = 1;
-      while (colspan < limit && freeFrom[col + colspan] <= r) colspan += 1;
+      let colspan = limit;
+      if (blocked) {
+        colspan = 1;
+        while (colspan < limit && freeFrom[col + colspan] <= r) colspan += 1;
+      }
       const rowspan = keepRowspans ? row[i].rowspan : 1;
-      if (rowspan > 1) freeFrom.fill(r + rowspan, col, col + colspan);
+      if (rowspan > 1) {
+        freeFrom.fill(r + rowspan, col, col + colspan);
+        allFreeFrom = Math.max(allFreeFrom, r + rowspan);
+      }
       placed.push({ colspan, rowspan });
       area += colspan * rowspan;
       col += colspan;
