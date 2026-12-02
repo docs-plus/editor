@@ -24,6 +24,13 @@ import {
 const bounded = new WeakMap<Element, CellSpans>();
 
 /**
+ * The tables already bounded, so a cell outside its table's rows, which
+ * finds no spans in `bounded`, doesn't read the whole table again: that
+ * was quadratic (4,000 such cells took 8 s).
+ */
+const boundedTables = new WeakSet<Element>();
+
+/**
  * One budget per parse: per root node (a paste's or an import's detached
  * container), dropped when the task's synchronous parse is over, so a
  * later parse of a live document starts afresh.
@@ -61,30 +68,35 @@ function rowsOf(table: Element): Element[][] {
   return rows;
 }
 
+/** Bounds every cell in `table`'s own rows, once (`bounded`). */
+function boundTable(table: Element) {
+  boundedTables.add(table);
+  const rows = rowsOf(table);
+  const raw = rows.map((row) =>
+    row.map((td) => ({
+      colspan: td.getAttribute("colspan"),
+      rowspan: td.getAttribute("rowspan"),
+    })),
+  );
+  for (const [r, row] of boundTableSpans(raw, budgetFor(table)).entries())
+    for (const [i, cellSpans] of row.entries())
+      bounded.set(rows[r][i], cellSpans);
+}
+
+const NO_SPANS: CellSpans = { colspan: 1, rowspan: 1 };
+
 function spansOf(cell: HTMLElement): CellSpans {
-  let spans = bounded.get(cell);
-  if (spans) return spans;
   const table = cell.closest("table");
-  if (table) {
-    const rows = rowsOf(table);
-    const raw = rows.map((row) =>
-      row.map((td) => ({
-        colspan: td.getAttribute("colspan"),
-        rowspan: td.getAttribute("rowspan"),
-      })),
-    );
-    for (const [r, row] of boundTableSpans(raw, budgetFor(table)).entries())
-      for (const [i, cellSpans] of row.entries())
-        bounded.set(rows[r][i], cellSpans);
-    spans = bounded.get(cell);
-  }
   // A cell outside any table (a stray fragment) knows no rows.
-  return (
-    spans ?? {
+  if (!table)
+    return {
       colspan: normalizeSpan(cell.getAttribute("colspan"), MAX_TABLE_COLUMNS),
       rowspan: normalizeSpan(cell.getAttribute("rowspan"), MAX_TABLE_ROWSPAN),
-    }
-  );
+    };
+  if (!boundedTables.has(table)) boundTable(table);
+  // A cell outside its table's rows (a DOM the HTML parser didn't fix up)
+  // is outside the table's bound, so it spans nothing.
+  return bounded.get(cell) ?? NO_SPANS;
 }
 
 const spanAttributes = () => ({

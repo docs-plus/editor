@@ -377,6 +377,26 @@ describe("parse (paste and import)", () => {
       expectBounded(firstTable(headlessParse(html)));
     });
   }
+
+  it("cells outside their table's rows read the table once and span nothing", () => {
+    // A DOM the HTML parser didn't fix up: cells in a <div> in a row. Each
+    // read the whole table again, quadratically (4,000 took 8 s).
+    const container = document.createElement("div");
+    container.innerHTML = `<h1>Spans</h1><table><tbody>${'<tr><td colspan="2">x</td></tr>'.repeat(4000)}<tr><td>y</td></tr></tbody></table>`;
+    const stray = document.createElement("div");
+    for (let i = 0; i < 4000; i += 1) {
+      const td = document.createElement("td");
+      td.setAttribute("colspan", `${WIDE}`);
+      td.textContent = "z";
+      stray.append(td);
+    }
+    container.querySelectorAll("tr")[4000].append(stray);
+    const limit = budget(1000);
+    const start = performance.now();
+    const parsed = PMDOMParser.fromSchema(getHeadlessSchema()).parse(container);
+    expect(performance.now() - start).toBeLessThan(limit);
+    expect(spans(parsed as never).filter(([c]) => c === WIDE)).toEqual([]);
+  });
 });
 
 describe("exports and previews read stored spans bounded", () => {
