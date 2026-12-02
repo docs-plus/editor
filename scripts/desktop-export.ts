@@ -15,7 +15,7 @@ import {
   rmdirSync,
   rmSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import * as nodePath from "node:path";
 
 import { GA_CONNECT_HOSTS, parseMeasurementId } from "../lib/analytics-config";
 import { DEV_BRIDGE_MARKER } from "../lib/platform/desktop/dev-bridge-wire";
@@ -44,7 +44,7 @@ const WEB_ONLY_TAGS = [
 
 function walk(dir: string, visit: (path: string) => void): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
+    const path = nodePath.join(dir, entry.name);
     visit(path);
     if (entry.isDirectory()) walk(path, visit);
   }
@@ -59,53 +59,127 @@ export type SegmentLayoutFix = {
   problems: string[];
 };
 
+/** The directory entry and stat calls the flatten makes. */
+type EntryKind = {
+  name: string;
+  isFile(): boolean;
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+};
+
+/**
+ * What {@link flattenSegmentLayout} needs from the OS, injected so the
+ * Windows layout is tested on any OS with `path.win32` (#103).
+ */
+export type SegmentLayoutHost = {
+  path: Pick<typeof nodePath, "join" | "relative">;
+  readdir(dir: string): EntryKind[];
+  lstat(path: string): Omit<EntryKind, "name" | "isDirectory"> | undefined;
+  rename(from: string, to: string): void;
+  readFile(path: string): Uint8Array;
+  rm(path: string): void;
+  rmdir(path: string): void;
+  /** Blocks for `ms` between retries of a busy rename. */
+  sleep(ms: number): void;
+};
+
+const nodeHost: SegmentLayoutHost = {
+  path: nodePath,
+  readdir: (dir) => readdirSync(dir, { withFileTypes: true }),
+  lstat: (path) => lstatSync(path, { throwIfNoEntry: false }),
+  rename: renameSync,
+  readFile: (path) => readFileSync(path),
+  rm: (path) => rmSync(path),
+  rmdir: rmdirSync,
+  sleep: (ms) =>
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+};
+
+/**
+ * Errors a Windows rename or remove gives while another process (Defender,
+ * the indexer) still has a freshly written file open. graceful-fs retries
+ * the same three.
+ */
+const BUSY = new Set(["EACCES", "EBUSY", "EPERM"]);
+/**
+ * A directory whose deleted file a scanner still holds stays non-empty
+ * ("delete pending") until it lets go; rimraf retries it the same way.
+ */
+const BUSY_DIR = new Set([...BUSY, "ENOTEMPTY"]);
+/** Waits between attempts of a busy move or remove: about 1.5 s in all. */
+export const BUSY_RETRY_MS = [10, 20, 40, 80, 160, 320, 480, 480];
+
 /**
  * Moves the Windows segment-prefetch layout into the flat one (#103).
  *
- * Next 16.4 `output: "export"` joins a segment payload's path with the OS
- * separator where it means a dot: macOS and Linux write
- * `out/about/__next.about.__PAGE__.txt`, Windows writes
- * `out/about/__next.about/__PAGE__.txt`. The client asks for the dotted
- * name, so a Windows-built renderer's segment prefetches 404. Every file
- * under a `__next.<x>/` directory moves to `__next.<x>.<path with dots>`
- * in that directory's parent, so the export is byte-for-byte the layout
- * the other OSes write, and the protocol handler keeps serving files only
- * under the names they were exported with (`export-paths.ts`).
+ * Next 16.4 `output: "export"` names each segment payload with
+ * `convertSegmentPathToStaticExportFilename`, which turns `/` into `.`, but
+ * the segment path comes from `path.relative`, which on Windows separates
+ * with `\`. So macOS and Linux write `out/about/__next.about.__PAGE__.txt`
+ * and Windows writes `out/about/__next.about/__PAGE__.txt`. The client asks
+ * for the dotted name, so a Windows-built renderer's segment prefetches
+ * 404. Every file under a `__next.<x>/` directory moves to
+ * `__next.<x>.<path with dots>` in that directory's parent, so the export
+ * is byte-for-byte the layout the other OSes write, and the protocol
+ * handler keeps serving files only under the names they were exported with
+ * (`export-paths.ts`).
  *
  * Only plain files move, each within its own parent, and each emptied
- * `__next.*` directory is removed. A symlink (in a segment directory or at
+ * `__next.*` directory is removed. A rename or remove Windows refuses while
+ * a scanner holds the fresh file (`EPERM`, `EBUSY`, `EACCES`, and
+ * `ENOTEMPTY` for a directory whose deleted file is still held) is retried
+ * for about 1.5 s ({@link BUSY_RETRY_MS}); a directory that kept a problem
+ * file is not waited on. A symlink (in a segment directory or at
  * the target name), a name already taken by different bytes, a directory
- * left non-empty or a move the OS refuses (a transient Windows `EPERM` or
- * `EBUSY`) is a problem line, which fails the build. On macOS and Linux
- * nothing moves.
+ * left non-empty or a move still refused after the retries is a problem
+ * line, which fails the build. On macOS and Linux nothing moves.
  */
-export function flattenSegmentLayout(outDir: string): SegmentLayoutFix {
+export function flattenSegmentLayout(
+  outDir: string,
+  host: SegmentLayoutHost = nodeHost,
+): SegmentLayoutFix {
+  const { path } = host;
   const fix: SegmentLayoutFix = { moved: [], problems: [] };
-  const rel = (path: string) => relative(outDir, path).split(/[\\/]/).join("/");
+  const rel = (to: string) =>
+    path.relative(outDir, to).split(/[\\/]/).join("/");
+
+  const retryBusy = (op: () => void, busy = BUSY) => {
+    for (const wait of [...BUSY_RETRY_MS, null]) {
+      try {
+        op();
+        return;
+      } catch (error) {
+        const code = (error as { code?: string }).code ?? "";
+        if (wait === null || !busy.has(code)) throw error;
+        host.sleep(wait);
+      }
+    }
+  };
 
   /** Moves every file under `nested` to `<parent>/<name>.<parts…>`. */
   const flatten = (parent: string, nested: string, parts: string[]) => {
-    for (const entry of readdirSync(nested, { withFileTypes: true })) {
-      const from = join(nested, entry.name);
+    const problemsBefore = fix.problems.length;
+    for (const entry of host.readdir(nested)) {
+      const from = path.join(nested, entry.name);
       const name = [...parts, entry.name];
       if (entry.isSymbolicLink()) {
         fix.problems.push(`symlink in a segment directory: ${rel(from)}`);
       } else if (entry.isDirectory()) {
         flatten(parent, from, name);
       } else if (entry.isFile()) {
-        const to = join(parent, name.join("."));
+        const to = path.join(parent, name.join("."));
         try {
-          const taken = lstatSync(to, { throwIfNoEntry: false });
+          const taken = host.lstat(to);
           if (!taken) {
-            renameSync(from, to);
+            retryBusy(() => host.rename(from, to));
             fix.moved.push([rel(from), rel(to)]);
           } else if (taken.isSymbolicLink()) {
             fix.problems.push(`symlink at a segment payload name: ${rel(to)}`);
           } else if (
             taken.isFile() &&
-            readFileSync(to).equals(readFileSync(from))
+            Buffer.from(host.readFile(to)).equals(host.readFile(from))
           ) {
-            rmSync(from);
+            retryBusy(() => host.rm(from));
             fix.moved.push([rel(from), rel(to)]);
           } else {
             fix.problems.push(
@@ -119,19 +193,20 @@ export function flattenSegmentLayout(outDir: string): SegmentLayoutFix {
       }
     }
     try {
-      rmdirSync(nested);
+      if (fix.problems.length === problemsBefore) {
+        retryBusy(() => host.rmdir(nested), BUSY_DIR);
+      } else host.rmdir(nested);
     } catch {
       fix.problems.push(`segment directory not emptied: ${rel(nested)}`);
     }
   };
 
   const visit = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of host.readdir(dir)) {
       if (!entry.isDirectory()) continue;
-      const path = join(dir, entry.name);
-      if (entry.name.startsWith(SEGMENT_PREFIX))
-        flatten(dir, path, [entry.name]);
-      else visit(path);
+      const to = path.join(dir, entry.name);
+      if (entry.name.startsWith(SEGMENT_PREFIX)) flatten(dir, to, [entry.name]);
+      else visit(to);
     }
   };
   visit(outDir);
@@ -163,7 +238,7 @@ export function checkDesktopExport(
     if (WEB_ONLY_OUTPUT.test(name)) problems.push(`web-only output: ${name}`);
   }
   walk(outDir, (path) => {
-    const rel = relative(outDir, path);
+    const rel = nodePath.relative(outDir, path);
     const name = rel.split(/[\\/]/).at(-1) ?? "";
     if (name.startsWith(SEGMENT_PREFIX) && !name.endsWith(".txt")) {
       problems.push(`nested segment directory (Windows layout): ${rel}`);
