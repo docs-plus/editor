@@ -13,6 +13,8 @@
  * live document. That is Yjs's conflict resolution on impossible
  * histories, not content landing elsewhere, and outside this rule.
  */
+import { spyOn } from "bun:test";
+
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
@@ -149,10 +151,19 @@ const MISSING = 600;
 /** A client sent now and then: releases what waits on it. */
 const LATE = 601;
 
+export type EpisodeOptions = {
+  /**
+   * Also send delete sets over random server clocks, so the server
+   * collects structs (children of deleted types) and splits items.
+   */
+  deletes?: boolean;
+};
+
 /** One episode; returns when a check fails or the steps run out. */
 export async function runOverlapEpisode(
   seed: number,
   stats: FuzzStats,
+  { deletes = false }: EpisodeOptions = {},
 ): Promise<void> {
   const random = mulberry32(seed);
   const chance = (p: number) => random() < p;
@@ -230,13 +241,14 @@ export async function runOverlapEpisode(
     accepted.push(update);
     try {
       Y.applyUpdate(server, update);
-    } catch {
+    } catch (error) {
       stats.applyThrows++;
+      stats.first ??= `seed ${seed}: apply threw ${String(error).slice(0, 80)}`;
     }
     return true;
   };
 
-  const steps = between(4, 14);
+  const steps = between(4, deletes ? 24 : 14);
   for (let step = 0; step < steps; step++) {
     const roll = random();
     if (roll < 0.12) {
@@ -260,7 +272,17 @@ export async function runOverlapEpisode(
         await send(encodeUpdate([{ client: LATE, clock: lateClock, structs }]))
       )
         lateClock += count;
-    } else if (roll < 0.2 && accepted.length > 0) {
+    } else if (deletes && roll < 0.3) {
+      // A delete of one or two clocks anywhere: types, map entries, halves.
+      const id = existingId();
+      if (id)
+        await send(
+          encodeUpdate(
+            [],
+            [{ client: id.client, ranges: [[id.clock, between(1, 2)]] }],
+          ),
+        );
+    } else if (roll < (deletes ? 0.38 : 0.2) && accepted.length > 0) {
       // A re-send of accepted updates, whole or merged.
       await send(
         chance(0.5)
@@ -304,3 +326,73 @@ export async function runOverlapEpisode(
     }
   }
 }
+
+/** A server document behind a `DocumentGuard`, as Hocus loads it. */
+export async function guardedServer(
+  state: Uint8Array = fuzzBase(),
+  options: Partial<ConstructorParameters<typeof DocumentGuard>[0]> = {},
+) {
+  const server = new Y.Doc();
+  server.clientID = 99;
+  Y.applyUpdate(server, state);
+  const guard = new DocumentGuard({
+    maxDocumentBytes: () => 1e9,
+    maxAwarenessStateBytes: 4096,
+    ...options,
+  });
+  await guard.afterLoadDocument({
+    document: server,
+    documentName: FUZZ_DOCUMENT,
+  } as never);
+  /** Sends `update` as one connection would: "ok" or the close reason. */
+  const send = async (update: Uint8Array, origin?: unknown) => {
+    try {
+      await guard.beforeHandleMessage({
+        documentName: FUZZ_DOCUMENT,
+        update: syncFrame(FUZZ_DOCUMENT, update),
+        requestHeaders: new Headers(),
+        document: server,
+        connection: {},
+      } as never);
+    } catch (error) {
+      return (error as { reason?: string }).reason ?? String(error);
+    }
+    Y.applyUpdate(server, update, origin);
+    return "ok";
+  };
+  return { server, send };
+}
+
+/** Silences the guard's logs; returns the restore. */
+export const quiet = () => {
+  const spies = [
+    spyOn(console, "warn").mockImplementation(() => {}),
+    spyOn(console, "error").mockImplementation(() => {}),
+    spyOn(console, "info").mockImplementation(() => {}),
+  ];
+  return () => {
+    for (const spy of spies) spy.mockRestore();
+  };
+};
+
+/** A client `id` holding `state`. */
+export function clientOf(id: number, state: Uint8Array): Y.Doc {
+  const doc = new Y.Doc();
+  doc.clientID = id;
+  Y.applyUpdate(doc, state);
+  return doc;
+}
+
+/** The updates `change` makes in `doc`, merged. */
+export function captured(doc: Y.Doc, change: () => void): Uint8Array {
+  const updates: Uint8Array[] = [];
+  const listen = (update: Uint8Array) => updates.push(update);
+  doc.on("update", listen);
+  change();
+  doc.off("update", listen);
+  return Y.mergeUpdates(updates);
+}
+
+/** The paragraph's text in {@link fuzzBase}. */
+export const paragraphText = (doc: Y.Doc) =>
+  (doc.getXmlFragment("default").get(1) as Y.XmlElement).get(0) as Y.XmlText;

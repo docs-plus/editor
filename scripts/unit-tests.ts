@@ -38,6 +38,7 @@ export const SERIAL_FILES = [
   "tests/unit/lib/security/comments-validator.test.ts",
   "tests/unit/lib/security/doc-roots.test.ts",
   "tests/unit/lib/security/hocus-document-guard.test.ts",
+  "tests/unit/lib/security/map-entry-split.test.ts",
 ] as const;
 
 export const STRESS = "tests/unit/stress/**";

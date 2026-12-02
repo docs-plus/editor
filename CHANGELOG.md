@@ -9,6 +9,84 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a quick release onto Trash or Pinned drops in Safari (#374)
+
+#### Fixed
+
+- **Library: a document dragged onto Trash or Pinned and released at
+  once didn't drop in WebKit (#374):** a pointer move renders at
+  React's continuous priority, in a later task, and WebKit can deliver
+  the release first, so a quick release dropped on the row the pointer
+  had left, or nowhere, even though the target lit up a moment later.
+  The library's pointer sensor now renders the last position
+  synchronously on release, and the drop reads the target from the
+  collisions that render commits, not from dnd-kit's `over`, which is
+  set one passive effect later at default priority and so stays a move
+  behind even after a sync render. One extra render per drop, none per
+  move.
+
+#### Tests
+
+- `library-sidebar.spec.ts` "dropping on Pinned pins, on Trash trashes"
+  runs on `library-webkit` again (it was `test.fixme`). New: a flick
+  onto Trash released at once, and two tests that send the last
+  `pointermove` and the `pointerup` from inside the page, in the same
+  task and in the next one, on all three library projects. Without the
+  fix the in-page tests fail 20 of 20 runs on every project; with the
+  sync render alone (reading `over`) too.
+
+### Security: a re-send over a collected struct (#378), and a split map entry that wedged a document
+
+#### Security
+
+- **A split map entry could stop a document syncing for everyone:** an
+  update could write an element attribute or map value as one item of
+  length 2, and a delete of one half then split it, leaving the left half
+  live. Deleting the parent element afterwards made Yjs throw while
+  collecting it, and Yjs then never ran a transaction's cleanup again for
+  that document. Hocus stopped broadcasting and storing every change, from
+  anyone, until the document unloaded. Hocus now deletes the live half in
+  the transaction that split it, so the broadcast carries the delete and
+  every copy converges. That is what a fresh load of the stored state
+  already gave. Honest clients write every entry as one item, so they never
+  trigger this. Each repair logs `map_entry_split_repaired` (see the
+  abuse runbook), and the schema soaks fail on it. The repair walks each
+  item at most once, so one update stacking thousands of splits on one key
+  costs no more than Yjs's own apply (a walk that revisited them was
+  quadratic: 2.7 s at 40,000 splits, blocking Hocus for every document).
+- **#378, an item re-sent over a collected struct:** it threw inside the
+  live `applyUpdate` (`o.origin`). The guard's overlap rule already refuses
+  it with `update_overlap` before the apply; this PR adds the deterministic
+  regression test, and tests that an honest client's re-send after a
+  reconnect still converges.
+
+#### Tests
+
+- The overlap fuzz can also send deletes (`runOverlapEpisode(seed, stats,
+  { deletes: true })`), so the server collects children of deleted types
+  and splits items. 1,500 seeds run in the unit suite with no live apply
+  throwing. Its guarded-server helpers are shared with the new tests.
+- `map-entry-split.test.ts` times 40,000 splits on one key against
+  `budget(1000)` (3.8 s with the quadratic walk, about 0.4 s now), and runs
+  serially.
+
+### A stopped daily copy leaves no journal behind (#223)
+
+#### Fixed
+
+- **Desktop:** a daily copy stopped mid-transaction (a quit that has to
+  terminate the copy thread, a crash, a kill) left SQLite's rollback
+  journal, `library-<date>.sqlite.partial-journal`, next to the partial
+  copy, and nothing ever deleted it: the quit's cleanup, a failed copy and
+  the next open's sweep looked only for `.partial`. Each now deletes the
+  partial and then its journal (retrying while Windows reports them busy),
+  and a copy no longer starts while today's partial or its journal is
+  still held: it waits for the next idle pass instead of writing into a
+  leftover file. While a held leftover blocks today's copy, Settings shows
+  the copy as failing (`daily_copy_blocked`), traced once as
+  `COPY_BLOCKED`, instead of a quietly ageing last copy. Soak `T4-copy` and
+  the stuck-copy quit test now fail on a leftover journal too.
+
 ### The Windows segment-prefetch flatten, tested on Windows paths (#103)
 
 #### Fixed

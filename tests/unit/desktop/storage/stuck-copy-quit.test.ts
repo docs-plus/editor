@@ -35,7 +35,7 @@ afterEach(async () => {
 
 const partials = (dir: string) =>
   existsSync(join(dir, "daily"))
-    ? readdirSync(join(dir, "daily")).filter((f) => f.endsWith(".partial"))
+    ? readdirSync(join(dir, "daily")).filter((f) => f.includes(".partial"))
     : [];
 
 async function until(check: () => boolean, ms: number, what: string) {
@@ -61,7 +61,7 @@ test("a stuck copy thread doesn't hold the library's close, and its partial stil
   await until(() => messages.some((m) => m.type === "ready"), 5000, "ready");
   // The first idle pass starts today's copy; the fixture creates the
   // partial, then blocks.
-  await until(() => partials(dir).length === 1, 5000, "the copy starting");
+  await until(() => partials(dir).length === 2, 5000, "the copy starting");
 
   const t0 = performance.now();
   w.postMessage({
@@ -90,7 +90,8 @@ test("a stuck copy thread doesn't hold the library's close, and its partial stil
   db.close();
   expect(unclean?.value).toBe("0");
 
-  // The worker exits once the stuck thread has, with the partial deleted.
+  // The worker exits once the stuck thread has, with the partial and its
+  // journal deleted.
   await exited;
   expect(performance.now() - t0).toBeGreaterThanOrEqual(STUCK_MS - 50);
   expect(partials(dir)).toEqual([]);

@@ -2,8 +2,8 @@
  * #223: quitting during a daily copy stays inside the 2 s shutdown budget
  * even when the copy thread is stuck in one native call (a slow Windows
  * write, `integrity_check`, the `COMMIT` fsync) that neither a stop nor
- * `terminate()` can interrupt, and the partial file is still deleted once
- * the thread lets go of it.
+ * `terminate()` can interrupt, and the partial file and its rollback
+ * journal are still deleted once the thread lets go of them.
  */
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
@@ -85,16 +85,20 @@ function fakeThread(behaviour: Behaviour) {
   return { thread, state, remove };
 }
 
+/** A partial copy stopped mid-transaction: the file and its journal. */
 function partialFile() {
   const temp = createTempDir("tinydocy-stop-");
   const partial = join(temp.dir, "library-2026-11-30.sqlite.partial");
   writeFileSync(partial, "half a copy");
-  return { temp, partial };
+  writeFileSync(`${partial}-journal`, "its rollback journal");
+  const left = () =>
+    [partial, `${partial}-journal`].filter((file) => existsSync(file));
+  return { temp, partial, left };
 }
 
 describe("stopCopyThread (#223)", () => {
   test("a thread that answers: closed, deleted, no terminate", async () => {
-    const { temp, partial } = partialFile();
+    const { temp, partial, left } = partialFile();
     const { thread, state, remove } = fakeThread({ answerAfter: 20 });
     const t0 = performance.now();
     const { released } = await stopCopyThread(thread, partial, {
@@ -109,12 +113,12 @@ describe("stopCopyThread (#223)", () => {
       step: "rows",
     });
     expect(state.terminated).toBe(false);
-    expect(existsSync(partial)).toBe(false);
+    expect(left()).toEqual([]);
     temp.cleanUp();
   });
 
   test("a thread stuck in one native call doesn't hold the library's close", async () => {
-    const { temp, partial } = partialFile();
+    const { temp, partial, left } = partialFile();
     const { thread, state, remove } = fakeThread({ stuckFor: 900 });
     const t0 = performance.now();
     // In "verify" when the stop is sent, stuck in "integrity" by the time
@@ -136,12 +140,12 @@ describe("stopCopyThread (#223)", () => {
       step: "integrity",
     });
     expect(report.ms).toBeLessThan(900 + SLACK_MS);
-    expect(existsSync(partial)).toBe(false);
+    expect(left()).toEqual([]);
     temp.cleanUp();
   });
 
   test("a thread stuck past the release budget is left to the next open's sweep", async () => {
-    const { temp, partial } = partialFile();
+    const { temp, partial, left } = partialFile();
     const { thread, remove } = fakeThread({ stuckFor: 5000 });
     const t0 = performance.now();
     const { released } = await stopCopyThread(thread, partial, { remove });
@@ -153,7 +157,7 @@ describe("stopCopyThread (#223)", () => {
       outcome: "terminated_timed_out",
       removed: false,
     });
-    expect(existsSync(partial)).toBe(true);
+    expect(left()).toEqual([partial, `${partial}-journal`]);
     temp.cleanUp();
   });
 

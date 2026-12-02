@@ -17,15 +17,16 @@
  * 2. **release** (until {@link COPY_RELEASE_MS} after the stop, or main's
  *    `releaseBy` if that comes first: appends queued ahead of the shutdown
  *    may have used part of main's budget): wait for the thread to let go of
- *    the partial file, then delete it, retrying while Windows reports it
- *    busy. Whatever is still held then is left to the next open's sweep;
- *    the earlier copies are never touched.
+ *    the partial file, then delete it and its rollback journal, retrying
+ *    while Windows reports them busy. Whatever is still held then is left
+ *    to the next open's sweep; the earlier copies are never touched.
  *
  * Electron-free and clock-injected, so the budget is unit-tested.
  */
 import { rm } from "node:fs/promises";
 
 import { COPY_STEPS, type CopyStep } from "./engine/copy-library";
+import { partialCopyFiles } from "./engine/daily-copy";
 
 /** How long a stop waits for the thread's answer before `terminate()`. */
 export const COPY_ANSWER_MS = 400;
@@ -104,6 +105,22 @@ export async function removeUntil(
   }
 }
 
+/**
+ * Deletes a partial copy and its rollback journal (a thread stopped
+ * mid-transaction leaves one), each retried like {@link removeUntil}.
+ * True when both are gone; what is left goes in the next open's sweep.
+ */
+export async function removePartialUntil(
+  partial: string,
+  deadline: number,
+  deps: Pick<CopyStopDeps, "now" | "remove"> = {},
+): Promise<boolean> {
+  // The database first; its journal only once the database is gone.
+  for (const file of partialCopyFiles(partial))
+    if (!(await removeUntil(file, deadline, deps))) return false;
+  return true;
+}
+
 /** Resolves with what ended the thread first, or "timed_out" after `ms`. */
 function settleWithin(
   thread: CopyThread,
@@ -158,7 +175,7 @@ export async function stopCopyThread(
   if (answer !== "timed_out") {
     // It closed its own files before answering: the delete is immediate.
     return {
-      released: removeUntil(partial, deadline, { now, remove }).then(
+      released: removePartialUntil(partial, deadline, { now, remove }).then(
         (removed) => report(answer, removed),
       ),
     };
@@ -169,7 +186,10 @@ export async function stopCopyThread(
   thread.terminate().catch(() => {});
   return {
     released: exited.then(async (outcome) => {
-      const removed = await removeUntil(partial, deadline, { now, remove });
+      const removed = await removePartialUntil(partial, deadline, {
+        now,
+        remove,
+      });
       return report(`terminated_${outcome}`, removed);
     }),
   };
