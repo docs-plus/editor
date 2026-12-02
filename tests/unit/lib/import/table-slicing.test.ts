@@ -446,6 +446,28 @@ describe("comments: each costs only its own length", () => {
   });
 });
 
+describe("packFragments: header repeats are dropped for the whole pack, once", () => {
+  test("eight tables with 30 KB headers that fit only without repeats import", () => {
+    const head = `<thead><tr><th><p>${"h".repeat(30_000)}</p></th></tr></thead>`;
+    const one = `<table>${head}<tbody>${"<tr><td>xxxxxxxxxxxxxxxxxx</td></tr>".repeat(5200)}</tbody></table>`;
+    const html = one.repeat(8);
+    expect(html.length).toBeLessThan(MAX_DRAFT_HTML_CHARS);
+    const packed = packFragments(html);
+    if (!packed.ok) throw new Error(packed.reason);
+    expect(packed.splitTables).toBe(8);
+    const joined = packed.fragments.join("");
+    // Each header once, in its own table's first slice.
+    expect(joined.split(head).length - 1).toBe(8);
+    expect(joined.length).toBeLessThanOrEqual(MAX_DRAFT_HTML_CHARS);
+    for (const fragment of packed.fragments)
+      expect(fragmentTooLarge(fragment)).toBe(false);
+    // One such table alone keeps its header in every slice.
+    const alone = packFragments(one);
+    if (!alone.ok) throw new Error(alone.reason);
+    expect(alone.fragments.join("").split(head).length - 1).toBeGreaterThan(1);
+  });
+});
+
 describe("packFragments", () => {
   test("a long table between paragraphs: its slices in place, neighbours packed", () => {
     const html = `<p>before</p>${table(1500)}<p>after</p>`;

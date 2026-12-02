@@ -805,7 +805,8 @@ const OVER_BUDGET = "over budget";
  *   only while they are at most a quarter of each cap; the table's start
  *   tag is repeated only while it is at most a sixteenth (else a bare
  *   `<table>`). If repeating the header would pass `budget`, it is sliced
- *   again without it.
+ *   again without it ({@link packFragments} decides that once for all its
+ *   tables instead).
  * - Each row group keeps its own `thead`, `tbody` or `tfoot` (rows
  *   directly in the table get a `tbody`), and rows a `rowspan` joins stay
  *   in one table; a rowspan never reaches past its row group (0: to its
@@ -823,6 +824,21 @@ export function sliceTable(
   piece: string,
   budget: number = MAX_DRAFT_HTML_CHARS,
 ): string[] | null {
+  let parts = cutTable(piece, budget, true);
+  if (parts === OVER_BUDGET) parts = cutTable(piece, budget, false);
+  return parts === OVER_BUDGET ? null : parts;
+}
+
+/**
+ * {@link sliceTable}'s slices, the header repeated only when
+ * `repeatHeader` (and small enough); `OVER_BUDGET` when they pass
+ * `budget`.
+ */
+function cutTable(
+  piece: string,
+  budget: number,
+  repeatHeader: boolean,
+): string[] | null | typeof OVER_BUDGET {
   const top = childElements(piece, 0, piece.length);
   const table = top[0];
   if (top.length !== 1 || table.name !== "table" || table.end !== piece.length)
@@ -908,10 +924,10 @@ export function sliceTable(
     flush();
     return parts;
   };
-  let parts = cut(restOpen + (withinShare(head, 4) ? head : ""));
-  if (parts === OVER_BUDGET && head && withinShare(head, 4))
-    parts = cut(restOpen);
-  if (parts === null || parts === OVER_BUDGET) return null;
+  const parts = cut(
+    restOpen + (repeatHeader && withinShare(head, 4) ? head : ""),
+  );
+  if (parts === null || parts === OVER_BUDGET) return parts;
   // Depth and attributes per element are not counted above.
   return parts.some(fragmentTooLarge) ? null : parts;
 }
@@ -944,30 +960,49 @@ const DRAFT_LIMITS: PackLimits = {
  * within the `MAX_HTML_FRAGMENT_*` caps. A table past them is sliced by
  * rows ({@link sliceTable}). It stops as soon as the fragments pass
  * `limits` (2 MiB and {@link MAX_HTML_FRAGMENTS} unless given), before
- * building more.
+ * building more; when they pass the 2 MiB, it packs once more with no
+ * table's header repeated.
  */
 export function packFragments(
   html: string,
   limits: PackLimits = DRAFT_LIMITS,
 ): PackedFragments {
-  const tooLarge = { ok: false, reason: "too_large" } as const;
+  const pieces = topLevelPieces(html);
+  // Header repeats are dropped for the whole pack at once, never table by
+  // table: a first table that spent the budget on them would refuse
+  // later ones that fit without.
+  let packed = pack(pieces, limits, true);
+  if (packed === OVER_BUDGET) packed = pack(pieces, limits, false);
+  return packed === OVER_BUDGET ? { ok: false, reason: "too_large" } : packed;
+}
+
+/**
+ * {@link packFragments} with long tables' headers repeated or not
+ * (`repeatHeaders`); `OVER_BUDGET` when the fragments pass `limits.chars`.
+ */
+function pack(
+  pieces: string[],
+  limits: PackLimits,
+  repeatHeaders: boolean,
+): PackedFragments | typeof OVER_BUDGET {
   const tooMany = { ok: false, reason: "too_many" } as const;
   const fragments: string[] = [];
   let splitTables = 0;
   let total = 0;
   let current = "";
   let items = 0;
-  for (const whole of topLevelPieces(html)) {
-    let pieces = [whole];
+  for (const whole of pieces) {
+    let sliced = [whole];
     if (fragmentTooLarge(whole)) {
-      const sliced = sliceTable(whole, limits.chars - total);
-      if (!sliced) return tooLarge;
-      pieces = sliced;
+      const parts = cutTable(whole, limits.chars - total, repeatHeaders);
+      if (parts === null) return { ok: false, reason: "too_large" };
+      if (parts === OVER_BUDGET) return OVER_BUDGET;
+      sliced = parts;
       splitTables += 1;
     }
-    for (const piece of pieces) {
+    for (const piece of sliced) {
       total += piece.length;
-      if (total > limits.chars) return tooLarge;
+      if (total > limits.chars) return OVER_BUDGET;
       const cost = fragmentCost(piece).items;
       if (
         current &&
