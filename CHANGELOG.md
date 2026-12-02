@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: clicks and keys act on the selection the browser just moved (#382, #387)
+
+#### Fixed
+
+- **A click could be lost when a collaborator's caret moved at the same
+  moment (#382):** the browser moves the selection on a click, and ProseMirror
+  reads it on the next `selectionchange`, which can come tens of
+  milliseconds later on a busy page. A collaborator's caret redrawn in
+  that gap (y-tiptap's awareness update), or any other redraw that
+  changes neither the document nor the selection, wrote the old caret
+  back over the click, so typing went where the caret had been. The
+  eager `AdoptPendingSelection` extension
+  (`extensions/pending-selection/`) lets ProseMirror read the pending
+  selection before such a transaction and moves the transaction onto
+  it. Typing and selection moves skip it; it waits while an IME is
+  composing and until ProseMirror has handled focus itself. #381 fixed
+  the comment highlights' redraw the same way.
+- **A shortcut right after Shift+Home acted on the old caret (#387):**
+  ProseMirror reads a selection the browser moved by itself (Home, End,
+  Shift+arrows) on `selectionchange`, which Chromium queues behind input.
+  On a busy page the next key ran first: Shift+Home then ⌘B stored bold at
+  the caret instead of bolding the line, and Shift+Home then Backspace
+  deleted one character instead of the selection. The same extension now
+  reads that selection in a key handler ahead of every keymap (priority
+  100,000). Editor chunk for both fixes: +244 B gz.
+
+#### Tests
+
+- share-view's schema-floor test leaves the quarantine (#387).
+
 ### Tests: the nightly is green again
 
 #### Tests
