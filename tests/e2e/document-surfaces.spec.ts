@@ -365,46 +365,77 @@ test.describe("phone: the Aa sheet", () => {
 });
 
 test.describe("Markdown paste hint (E2)", () => {
-  /** Pastes `value` as a clipboard with only plain text. */
+  /**
+   * Pastes `value` as a clipboard with only plain text, and resolves once
+   * it has landed: a paste that looks like Markdown is held back while the
+   * worker converts it, then lands as formatting or, late, as plain text.
+   */
   const paste = (page: Page, value: string) =>
-    page.locator(".tiptap").evaluate((dom, value) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", value);
-      dom.dispatchEvent(
-        new ClipboardEvent("paste", {
-          clipboardData: data,
-          bubbles: true,
-          cancelable: true,
+    page.locator(".tiptap").evaluate(
+      (dom, value) =>
+        new Promise<void>((resolve, reject) => {
+          const editor = window.__tiptap_editor;
+          if (!editor) throw new Error("editor missing");
+          const before = editor.state.doc;
+          const data = new DataTransfer();
+          data.setData("text/plain", value);
+          dom.dispatchEvent(
+            new ClipboardEvent("paste", {
+              clipboardData: data,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+          const started = performance.now();
+          const check = () => {
+            if (editor.state.doc !== before) resolve();
+            else if (performance.now() - started > 10_000)
+              reject(new Error(`nothing landed: ${value}`));
+            else setTimeout(check, 10);
+          };
+          check();
         }),
-      );
-    }, value);
+      value,
+    );
+
+  /**
+   * Pastes `markdown` on a new line after the block starting `after` until
+   * it lands as formatting, so as `heading` (the first line's `##`): the
+   * rule's chunk loads when the browser is first idle after the sync, and
+   * until then, or when the worker misses its deadline on a loaded machine,
+   * a paste lands as plain text.
+   */
+  const pasteAsFormatting = async (
+    page: Page,
+    after: string,
+    markdown: string,
+    heading: string,
+  ) => {
+    await expect
+      .poll(
+        async () => {
+          await caretIn(page, after);
+          await page.keyboard.press("End");
+          await page.keyboard.press("Enter");
+          await paste(page, markdown);
+          return page.locator(".tiptap h2", { hasText: heading }).count();
+        },
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0);
+  };
 
   test("shows once, the first time Markdown pastes as formatting", async ({
     page,
   }) => {
     await open(page);
-    // The rule's chunk loads when the browser is idle after the sync.
-    await expect
-      .poll(async () => {
-        await caretIn(page, "Third");
-        await page.keyboard.press("End");
-        await page.keyboard.press("Enter");
-        await paste(page, "## Pasted\n\n- one");
-        return page.locator(".tiptap h2", { hasText: "Pasted" }).count();
-      })
-      .toBeGreaterThan(0);
+    await pasteAsFormatting(page, "Third", "## Pasted\n\n- one", "Pasted");
     await expect(pill(page)).toHaveText(
       /Pasted as formatted text\. (⌘⇧V|Ctrl\+Shift\+V) pastes plain text\./,
     );
     await shot(page, "paste-hint-light");
     await expect(pill(page)).toBeHidden({ timeout: 10_000 });
-    await caretIn(page, "Second");
-    await page.keyboard.press("End");
-    await page.keyboard.press("Enter");
-    await paste(page, "## Again\n\n- two");
-    await expect(page.locator(".tiptap h2", { hasText: "Again" })).toHaveCount(
-      1,
-    );
+    await pasteAsFormatting(page, "Second", "## Again\n\n- two", "Again");
     await page.waitForTimeout(500);
     await expect(pill(page)).toBeHidden();
     // Kept across reloads.
