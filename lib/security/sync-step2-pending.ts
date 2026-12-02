@@ -24,6 +24,23 @@ import { HOCUS_SYNC_MESSAGE_TYPES } from "@/lib/security/hocus-frame";
  * Pending deletes (`pendingDs`) stay in: they don't integrate anything.
  */
 
+/**
+ * Documents whose pending structs were cut, collected or dropped while
+ * loaded. Hocuspocus encodes sync step 2 in an async handler and sends it
+ * one `await` later, so a frame can hold pending structs the guard has
+ * since removed: `pendingStructs` may be null at send time, and the
+ * removed clocks may even be integrated by then (a GC, or the writer's own
+ * next value at a cut clock). Such a document's sync step 2 is always
+ * encoded again at send time. Only a document someone forged updates into
+ * gets here.
+ */
+const rewritten = new WeakSet<Y.Doc>();
+
+/** Records that `document`'s pending structs lost or changed structs. */
+export function markPendingRewritten(document: Y.Doc): void {
+  rewritten.add(document);
+}
+
 /** y-protocols' `messageYjsSyncStep2`. */
 const SYNC_STEP_2 = 1;
 
@@ -65,7 +82,8 @@ function answeredStateVector(document: Y.Doc, update: Uint8Array): Uint8Array {
 
 /**
  * `frame` (one the server sends) unchanged, or, for a sync step 2 of a
- * document holding pending structs, the same answer without them.
+ * document holding pending structs (or whose pending structs the guard
+ * rewrote), the same answer encoded now, without them.
  * `documentOf` finds the open document by name. Every other frame costs a
  * few varint reads.
  */
@@ -88,7 +106,9 @@ export function withoutPendingStructs(
     const document = documentOf(
       separator === -1 ? key : key.substring(0, separator),
     );
-    if (!document?.store.pendingStructs) return frame;
+    if (!document) return frame;
+    if (!document.store.pendingStructs && !rewritten.has(document))
+      return frame;
     decoder.pos = keyEnd;
     decoding.readVarUint(decoder);
     decoding.readVarUint(decoder);
