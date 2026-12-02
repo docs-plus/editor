@@ -666,6 +666,7 @@ export async function runImport(options: RunOptions): Promise<ImportReport> {
         report.droppedProperties += draft.notes.droppedProperties;
         report.droppedTags += draft.notes.droppedTags;
         report.wordComments += draft.notes.wordComments;
+        report.splitTables += draft.notes.splitTables;
         report.imagesMissing += finished.imagesMissing;
         report.imagesFailed += finished.imagesFailed;
         report.imagesOverBudget += finished.imagesOverBudget;

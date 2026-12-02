@@ -40,6 +40,7 @@ type Api = {
   blocks(html: string): string;
   cost(html: string): { items: number; maxAttributes: number };
   tooLarge(html: string): boolean;
+  slice(html: string): string[] | null;
 };
 
 async function load(page: Page) {
@@ -334,6 +335,12 @@ test("a fragment at its caps parses in one short task", async ({ page }) => {
         "<p>x</p>",
         "<table><td>".repeat(Math.floor(levels / 4)),
       ),
+      // The first of the tables a long Word table is sliced into (mammoth's
+      // shape: a header row, a paragraph in every cell).
+      tableSlice:
+        api.slice(
+          `<table><thead><tr><th><p>Name</p></th><th><p>Value</p></th></tr></thead><tbody>${"<tr><td><p>a</p></td><td><p><b>b</b></p></td></tr>".repeat(2000)}</tbody></table>`,
+        )?.[0] ?? "",
       attributes: fill(`<p ${attrs}>x</p>`),
       rebuilt: rebuilt(Math.floor(caps.parsed / 61) - 2),
     };
@@ -360,6 +367,56 @@ test("a fragment at its caps parses in one short task", async ({ page }) => {
     ),
     ONE_TASK_MS,
     "htmlToBlocks worst warm task at the caps",
+  );
+});
+
+test("a 5,000-row table's slices each parse into one table, its header row first", async ({
+  page,
+}) => {
+  await load(page);
+  const result = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    const rows = Array.from(
+      { length: 5000 },
+      (_, i) => `<tr><td><p>a${i}</p></td><td><p>b${i}</p></td></tr>`,
+    ).join("");
+    const slices =
+      api.slice(
+        `<table><thead><tr><th><p>Name</p></th><th><p>Value</p></th></tr></thead><tbody>${rows}</tbody></table>`,
+      ) ?? [];
+    type Node = { type: string; content?: Node[]; text?: string };
+    const textOf = (node: Node): string =>
+      node.text ?? (node.content ?? []).map(textOf).join("");
+    let worst = 0;
+    const tables = slices.map((html) => {
+      const start = performance.now();
+      const blocks = JSON.parse(api.blocks(html)) as Node[];
+      worst = Math.max(worst, performance.now() - start);
+      return blocks.map((block) => ({
+        type: block.type,
+        first: textOf(block.content?.[0] ?? { type: "x" }),
+        header: block.content?.[0]?.content?.[0]?.type,
+        bodyRows: (block.content?.length ?? 1) - 1,
+      }));
+    });
+    return { tables, worst };
+  });
+  expect(result.tables.length).toBeGreaterThan(1);
+  for (const blocks of result.tables) {
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "table",
+      first: "NameValue",
+      header: "tableHeader",
+    });
+  }
+  expect(
+    result.tables.reduce((sum, blocks) => sum + blocks[0].bodyRows, 0),
+  ).toBe(5000);
+  expectAllUnder(
+    { tableSlice: result.worst },
+    ONE_TASK_MS,
+    "htmlToBlocks slowest slice of a 5,000-row table",
   );
 });
 

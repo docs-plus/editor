@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Import: long Word tables are sliced by rows instead of refused
+
+#### Changed
+
+- **A Word table of about 700 rows or more now imports (IM3):** one HTML
+  fragment holds at most 128 KiB, 3,500 tags and attributes and 4,500
+  parsed elements (the caps from `746d5c9`), so a two-column table of
+  about 700 rows made the whole file "too large". A table past the caps
+  is now sliced into consecutive tables that each fit them
+  (`sliceTable` in `lib/import/html-handoff.ts`), its header row (the
+  `<thead>`, else a first row of `th` cells) repeated in each, with rows
+  a `rowspan` joins kept together. Every slice is checked against the
+  caps before it is handed over, so no fragment past them is ever built;
+  one row past them alone still makes the file too large. The same path
+  slices a long HTML table inside Markdown. The report says "1 long table
+  was split into smaller tables." Slicing is linear: 7 ms for 5,000 rows
+  and 25 ms for 20,000 in the worker. Every cap and the worker's 20 s
+  stop are unchanged.
+
+#### Tests
+
+- `table-slicing.test.ts` (serial: clock budgets): generated 700-row and
+  5,000-row tables slice within the caps, in order, the header in each,
+  in linear time; th-row headers, no header, rowspan groups, a row or a
+  group past the caps, a slice too deep, and non-tables; the same tables
+  as Word files through `docxDraft`. `import-sanitizer.spec.ts` parses a
+  5,000-row table's slices in Chromium: one table each, header first,
+  5,000 body rows in all, each within the one-task bound.
+
 ### Tests: the schema guard's linear-time test uses the CI time budget
 
 #### Tests
