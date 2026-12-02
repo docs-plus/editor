@@ -33,15 +33,15 @@ since the previous tag.
   browser's key. ⌘↑ and ⌘↓ still go to the document's start and end. A
   head put at a soft wrap some other way (Shift+→, Shift+click) is not
   known to be on the earlier line, so Shift+Home from it stays on the
-  next one. Editor chunk: +396 B gz.
+  next one. Editor chunk: +449 B gz.
 
 #### Tests
 
 - `line-boundary-keys.spec.ts` (Chromium and WebKit): the #401 document,
   Home and End, soft wraps, Shift-key sequences at a soft wrap, the
   anchor kept over Shift+Home then Shift+End, a scrolled-away caret
-  brought back into view, an edit elsewhere between Shift+End and
-  Shift+Home, and the title; unit twin
+  brought back into view, a collaborator typing above the selection
+  between Shift+End and Shift+Home, and the title; unit twin
   `tests/unit/extensions/line-boundary-keys.test.ts` (adds the anchor and
   scroll cases).
 - slash-menu's closed-menu Home and End test now expects the editor to
