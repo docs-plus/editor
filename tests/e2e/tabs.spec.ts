@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { paletteFocus } from "./helpers/palette";
 
 test.describe("tabs", () => {
   test("regenerate button produces new content on Playground", async ({
@@ -116,7 +117,7 @@ test.describe("tabs", () => {
     await ep.focusTitle();
     await page.keyboard.press("Alt+Slash");
     const search = page.getByPlaceholder("Search actions…");
-    await expect(search).toBeFocused();
+    await expect(search).toBeFocused(paletteFocus);
     await page.keyboard.type("regenerate");
     await expect(
       page.getByRole("option", { name: /^Regenerate Playground/ }),
@@ -129,7 +130,7 @@ test.describe("tabs", () => {
     const before = JSON.stringify(await ep.getEditorJSON());
 
     await page.keyboard.press("Alt+Slash");
-    await expect(search).toBeFocused();
+    await expect(search).toBeFocused(paletteFocus);
     await page.keyboard.type("regenerate");
     const option = page.getByRole("option", {
       name: /^Regenerate Playground/,

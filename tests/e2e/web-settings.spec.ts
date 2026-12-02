@@ -6,6 +6,7 @@ import {
 } from "./helpers/a11y";
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
 import { storedCopies } from "./helpers/offline-store";
+import { paletteFocus } from "./helpers/palette";
 
 /*
  * The web Settings dialog (W13, preferences design §4.2): ⋯ › Settings…,
@@ -330,7 +331,9 @@ test.describe("web Settings dialog", () => {
     await open(page, "new");
     await page.locator(".tiptap").first().click();
     await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await expect(page.getByPlaceholder("Search actions…")).toBeFocused(
+      paletteFocus,
+    );
     await page.keyboard.type("settings privacy");
     await expect(
       page.locator('[data-command-palette] [cmdk-item][data-selected="true"]'),

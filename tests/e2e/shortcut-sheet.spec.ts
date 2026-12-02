@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { expectNoSeriousA11yViolations, setTheme } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { paletteFocus } from "./helpers/palette";
 
 /**
  * The keyboard shortcut sheet (onboarding design §2.2, OB2): ⌘/ / Ctrl+/
@@ -75,7 +76,7 @@ test.describe("Keyboard shortcut sheet", () => {
     await open(page);
     await page.keyboard.press("Alt+Slash");
     const input = page.getByPlaceholder("Search actions…");
-    await expect(input).toBeFocused();
+    await expect(input).toBeFocused(paletteFocus);
     await input.fill("keyboard shortcuts");
     await page.getByRole("option", { name: /Keyboard shortcuts/ }).click();
     await expect(page.locator(SHEET)).toBeVisible();

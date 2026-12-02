@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { paletteFocus } from "./helpers/palette";
 
 /*
  * The palette's preferences (preferences design §4.5): every page and view
@@ -33,7 +34,9 @@ async function open(page: Page, { dark = false } = {}) {
 
 async function search(page: Page, query: string) {
   await page.keyboard.press("Alt+Slash");
-  await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+  await expect(page.getByPlaceholder("Search actions…")).toBeFocused(
+    paletteFocus,
+  );
   await page.keyboard.type(query);
 }
 

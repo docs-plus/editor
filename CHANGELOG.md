@@ -49,7 +49,10 @@ since the previous tag.
 - `document-surfaces.spec.ts` Markdown hint: each paste waits until it
   has landed before the next (8/20 → 20/20 at 12 workers).
 - `palette.spec.ts`: the first Alt+/ waits up to 15 s for the palette's
-  lazy chunks (12/24 → 24/24 at 12 workers).
+  lazy chunks (12/24 → 24/24 at 12 workers). The wait is shared
+  (`tests/e2e/helpers/palette.ts`) by the seven other specs that open the
+  palette, after `shortcut-sheet.spec.ts` failed the same way in the
+  merge queue.
 - `markdown-paste-size.spec.ts`: each pathological paste is timed as the
   best of three, as `fastestOf` does.
 - `lazy-surfaces.spec.ts`: every chunk interception ends with no fetch

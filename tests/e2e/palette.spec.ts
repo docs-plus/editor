@@ -11,6 +11,7 @@ import {
 } from "./helpers/a11y";
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
 import { CHUNK_MARKERS, interceptChunk } from "./helpers/lazy-chunk";
+import { PALETTE_FIRST_OPEN_MS } from "./helpers/palette";
 
 /**
  * PR E (v1.1): the Alt+/ palette, Repeat formatting, Your formats and the
@@ -26,15 +27,6 @@ const PALETTE = "[data-command-palette]";
  */
 const PALETTE_BUDGET_BYTES = 20 * 1024;
 const repeatKey = process.platform === "darwin" ? "Meta+Alt+KeyV" : "F4";
-/**
- * The first Alt+/ on a page fetches the palette's chunks (contract A7:
- * nothing loads before it), after the formatting engine the idle preload
- * may still be fetching. Under `next dev` with 12 workers that took
- * 3.8–5.5 s from the key to a focused search (measured), past the 5 s
- * default; the wait is still for the search taking focus.
- */
-const PALETTE_FIRST_OPEN_MS = 15_000;
-
 /** Alt+/, then the palette's search focused, its chunks loaded. */
 async function openPalette(page: Page): Promise<void> {
   await page.keyboard.press("Alt+Slash");
