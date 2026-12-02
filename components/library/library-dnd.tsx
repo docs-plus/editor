@@ -100,7 +100,9 @@ class CommittedPointerSensor extends PointerSensor {
  * after `CommittedPointerSensor`'s `flushSync` the drop would read the
  * row the pointer had left. The collisions are computed in the render
  * itself and committed in a layout effect, so one sync render makes
- * them current.
+ * them current. The container comes from the collision's `data`, which
+ * dnd-kit's own detectors (`pointerWithin` here) fill in; a custom
+ * collision detector must put `droppableContainer` there too.
  */
 function targetAtRelease(event: DragEndEvent): DropTarget | undefined {
   const hit = getFirstCollision(event.collisions);
