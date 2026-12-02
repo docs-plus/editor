@@ -18,8 +18,8 @@ import { convertSegmentPathToStaticExportFilename } from "next/dist/shared/lib/s
 
 import { resolveExportFile } from "@/desktop/shared/export-paths";
 import {
+  BUSY_RETRY_MS,
   flattenSegmentLayout,
-  RENAME_RETRY_MS,
   type SegmentLayoutHost,
 } from "@/scripts/desktop-export";
 
@@ -39,7 +39,10 @@ const ROUTES: Record<string, string[][]> = {
  * Where Next 16.4.6's `exportAppImpl` writes each segment payload, with
  * `path` as the OS's path module: `relative` from the segments directory,
  * `'/' + …`, `convertSegmentPathToStaticExportFilename`, `join` under the
- * route.
+ * route. Only the last step is Next's own code: a Next fix there makes the
+ * flatten test fail, but a fix that only changes how Next builds the
+ * segment path (`collectSegmentPaths`) leaves this replay, and the test,
+ * unchanged.
  */
 function nextExportPaths(path: typeof win32 | typeof posix, out: string) {
   const files: string[] = [];
@@ -188,7 +191,7 @@ describe("a Windows export (path.win32, simulated)", () => {
     };
     const fix = flattenSegmentLayout(OUT, disk.host);
     expect(fix.problems).toEqual([]);
-    expect(disk.sleeps).toEqual(RENAME_RETRY_MS.slice(0, 2));
+    expect(disk.sleeps).toEqual(BUSY_RETRY_MS.slice(0, 2));
     expect(disk.tree()).toEqual(["about/__next.about.__PAGE__.txt"]);
   });
 
@@ -200,14 +203,48 @@ describe("a Windows export (path.win32, simulated)", () => {
       });
     };
     const fix = flattenSegmentLayout(OUT, disk.host);
-    expect(disk.sleeps).toEqual(RENAME_RETRY_MS);
-    const waited = RENAME_RETRY_MS.reduce((sum, ms) => sum + ms, 0);
+    expect(disk.sleeps).toEqual(BUSY_RETRY_MS);
+    const waited = BUSY_RETRY_MS.reduce((sum, ms) => sum + ms, 0);
     expect(waited).toBeGreaterThanOrEqual(1000);
     expect(waited).toBeLessThanOrEqual(2000);
     expect(fix.problems).toEqual([
       "could not move about/__next.about/__PAGE__.txt (EBUSY)",
       "segment directory not emptied: about/__next.about",
     ]);
+  });
+
+  it("retries removing a duplicate and its directory while a scanner holds them", () => {
+    const disk = windowsDisk([
+      `${OUT}\\about\\__next.about\\__PAGE__.txt`,
+      `${OUT}\\about\\__next.about.__PAGE__.txt`,
+    ]);
+    // Both layouts hold the same bytes, so the nested copy is removed.
+    const same = disk.disk.get(`${OUT}\\about\\__next.about.__PAGE__.txt`);
+    disk.disk.set(
+      `${OUT}\\about\\__next.about\\__PAGE__.txt`,
+      same as Uint8Array,
+    );
+    const busy = (code: string) => () => {
+      throw Object.assign(new Error(code), { code });
+    };
+    const { rm, rmdir } = disk.host;
+    const refuse = (
+      times: number,
+      code: string,
+      op: (path: string) => void,
+    ) => {
+      let left = times;
+      return (path: string) => (left-- > 0 ? busy(code)() : op(path));
+    };
+    disk.host.rm = refuse(1, "EBUSY", rm);
+    disk.host.rmdir = refuse(2, "ENOTEMPTY", rmdir);
+    const fix = flattenSegmentLayout(OUT, disk.host);
+    expect(fix.problems).toEqual([]);
+    expect(disk.sleeps).toEqual([
+      BUSY_RETRY_MS[0],
+      ...BUSY_RETRY_MS.slice(0, 2),
+    ]);
+    expect(disk.tree()).toEqual(["about/__next.about.__PAGE__.txt"]);
   });
 
   it("doesn't retry an error that isn't a busy file", () => {

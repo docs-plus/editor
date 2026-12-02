@@ -15,9 +15,11 @@ since the previous tag.
 
 - **Desktop build:** `bun run build:desktop` on Windows no longer fails
   when Defender or the indexer still holds a freshly exported segment
-  payload: the move into the flat `__next.<segment>.__PAGE__.txt` name
-  retries `EPERM`, `EBUSY` and `EACCES` for about 1.5 s before it reports
-  the file and fails the build.
+  payload: the move into the flat `__next.<segment>.__PAGE__.txt` name,
+  and removing a duplicate payload or the emptied segment folder, retries
+  `EPERM`, `EBUSY` and `EACCES` (and `ENOTEMPTY` for the folder, while a
+  deleted file is still held) for about 1.5 s before it reports the file
+  and fails the build.
 
 #### Tests
 
