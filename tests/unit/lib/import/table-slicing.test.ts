@@ -398,6 +398,54 @@ describe("sliceTable and packFragments: a repeated header never multiplies the H
   });
 });
 
+describe("comments: each costs only its own length", () => {
+  test("a comment ends where the HTML tokenizer ends it", () => {
+    // Each `<p>` after the comment's end is counted; one inside it isn't.
+    expect(fragmentCost("<!--><p>").items).toBe(1);
+    expect(fragmentCost("<!---><p>").items).toBe(1);
+    expect(fragmentCost("<!----><p>").items).toBe(1);
+    expect(fragmentCost("<!-- x ---><p>").items).toBe(1);
+    expect(fragmentCost("<!-- x --!><p>").items).toBe(1);
+    expect(fragmentCost("<!-- x --!-><b> --><p>").items).toBe(1);
+    expect(fragmentCost("<!-- x -- ><b> -!><b> --><p>").items).toBe(1);
+    expect(fragmentCost("<!-- <b> never ends").items).toBe(0);
+  });
+
+  test("100,000 comments: fragmentCost, sliceTable and packFragments stay linear", () => {
+    const comments = "<!---->".repeat(100_000);
+    const between = `<table><tbody>${"<tr><td>x</td></tr><!-- c -->".repeat(60_000)}</tbody></table>`;
+    const after = `<table><tbody>${rows(1500)}${comments}</tbody></table>`;
+    // Before: 7.7 s, 6.9 s and 31.7 s (each comment scanned to the end).
+    const time = (run: () => unknown) => () => {
+      const start = performance.now();
+      run();
+      return performance.now() - start;
+    };
+    expect(
+      fastestOf(
+        time(() => fragmentCost(comments)),
+        budget(100),
+      ),
+    ).toBeLessThan(budget(100));
+    const sliced = sliceTable(between);
+    if (!sliced) throw new Error("not sliced");
+    expect(sliced.join("").match(/<td>x<\/td>/g)).toHaveLength(60_000);
+    expect(
+      fastestOf(
+        time(() => sliceTable(between)),
+        budget(500),
+      ),
+    ).toBeLessThan(budget(500));
+    expect(packFragments(after).ok).toBe(true);
+    expect(
+      fastestOf(
+        time(() => packFragments(after)),
+        budget(200),
+      ),
+    ).toBeLessThan(budget(200));
+  });
+});
+
 describe("packFragments", () => {
   test("a long table between paragraphs: its slices in place, neighbours packed", () => {
     const html = `<p>before</p>${table(1500)}<p>after</p>`;

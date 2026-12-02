@@ -195,15 +195,26 @@ function tagName(html: string, from: number): string {
  * (`<!-- … -->`, or `--!>`), a declaration (`<!…>`), a processing
  * instruction or a bogus end tag (`<?…>`, `</3…>`), each skipped whole so
  * a tag inside it is never counted. -1: it runs to the end.
+ *
+ * A comment ends as the HTML tokenizer ends it (WHATWG §13.2.5.43–.52):
+ * `<!-->` and `<!--->` at once, else at the first `--` followed by `>`
+ * or `!>`. One forward scan, so each comment costs only its own length
+ * (searching for `-->` and `--!>` separately ran to the end of the input
+ * for every comment).
  */
 function skipMarkup(html: string, at: number): number {
   if (html.startsWith("<!--", at)) {
     if (html.startsWith(">", at + 4)) return at + 5;
     if (html.startsWith("->", at + 4)) return at + 6;
-    const plain = html.indexOf("-->", at + 4);
-    const bang = html.indexOf("--!>", at + 4);
-    if (plain === -1) return bang === -1 ? -1 : bang + 4;
-    return bang === -1 || plain < bang ? plain + 3 : bang + 4;
+    for (
+      let dashes = html.indexOf("--", at + 4);
+      dashes !== -1;
+      dashes = html.indexOf("--", dashes + 1)
+    ) {
+      if (html.charCodeAt(dashes + 2) === 62) return dashes + 3; // -->
+      if (html.startsWith("!>", dashes + 2)) return dashes + 4; // --!>
+    }
+    return -1;
   }
   const end = html.indexOf(">", at + 2);
   return end === -1 ? -1 : end + 1;
