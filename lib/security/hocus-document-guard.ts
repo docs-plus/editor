@@ -48,6 +48,7 @@ import {
   decodeFrameHeader,
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
+import { watchMapEntrySplits } from "@/lib/security/map-entry-split";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
 import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import {
@@ -149,6 +150,9 @@ const REPAIR_EVENT = "comments_post_apply_repair";
 
 /** Logged for an update writing to a root its document kind doesn't allow. */
 const ROOT_REJECTED_EVENT = "ws_root_rejected";
+
+/** A split map entry repaired after apply (see `map-entry-split.ts`). */
+const MAP_ENTRY_SPLIT_EVENT = "map_entry_split_repaired";
 
 /** Sweeps of one document since its last logged line, not logged one by one. */
 type SweepLogWindow = {
@@ -442,17 +446,22 @@ function logRootSweep(
   origin?: unknown,
 ): void {
   if (removed === 0) return;
-  const ip =
-    isTransactionOrigin(origin) && origin.source === "connection"
-      ? getPinnedClientIp(origin.connection.request.headers)
-      : undefined;
   logAbuseEvent("editor_root_swept", {
     documentName,
     phase,
     removed,
     types,
-    ...(ip ? { ip } : {}),
+    ...senderIp(origin),
   });
+}
+
+/** `{ ip }` of the connection whose update a transaction applied, if any. */
+function senderIp(origin: unknown): { ip?: string } {
+  const ip =
+    isTransactionOrigin(origin) && origin.source === "connection"
+      ? getPinnedClientIp(origin.connection.request.headers)
+      : undefined;
+  return ip ? { ip } : {};
 }
 
 /** The sweeps a window held back, as one line without an `ip`. */
@@ -567,6 +576,7 @@ export class DocumentGuard implements Extension {
   private readonly foreignLogs: WindowedEventLog;
   private readonly rootLogs: WindowedEventLog;
   private readonly repairLogs: WindowedEventLog;
+  private readonly splitLogs: WindowedEventLog;
 
   private get commentsMode(): CommentsMode {
     return this.options.comments ?? "off";
@@ -582,6 +592,7 @@ export class DocumentGuard implements Extension {
     );
     this.rootLogs = new WindowedEventLog(ROOT_REJECTED_EVENT, windowMs, now);
     this.repairLogs = new WindowedEventLog(REPAIR_EVENT, windowMs, now);
+    this.splitLogs = new WindowedEventLog(MAP_ENTRY_SPLIT_EVENT, windowMs, now);
   }
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
@@ -593,6 +604,10 @@ export class DocumentGuard implements Extension {
     document,
     documentName,
   }: afterLoadDocumentPayload): Promise<void> {
+    // Every kind: a map entry anywhere can be split (#378 fuzz).
+    watchMapEntrySplits(document, (removed, origin) =>
+      this.splitLogs.record(documentName, { removed, ...senderIp(origin) }),
+    );
     if (isTabsDocumentId(documentName)) {
       const removed = repairTabsArray(
         document.getArray("tabs"),
@@ -946,6 +961,7 @@ export class DocumentGuard implements Extension {
     this.foreignLogs.flush(documentName);
     this.rootLogs.flush(documentName);
     this.repairLogs.flush(documentName);
+    this.splitLogs.flush(documentName);
     this.commentTallies.get(documentName)?.stop();
     this.commentTallies.delete(documentName);
     this.sizes.delete(documentName);
@@ -963,6 +979,7 @@ export class DocumentGuard implements Extension {
     this.foreignLogs.flushAll();
     this.rootLogs.flushAll();
     this.repairLogs.flushAll();
+    this.splitLogs.flushAll();
     for (const { stop } of this.commentTallies.values()) stop();
     this.commentTallies.clear();
   }

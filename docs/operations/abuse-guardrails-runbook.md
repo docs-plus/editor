@@ -207,6 +207,14 @@ Search logs for these JSON event names:
     Yjs puts a struct. Only a forged update does that, so any `update` line
     is worth reporting as a validator bug.
   - Logged once per document per minute, with `held` counting the rest.
+- `map_entry_split_repaired` (Hocus deleted the live left half of a split
+  map entry or element attribute in the same transaction, `removed` halves;
+  `ip` is the connection whose update made the split). Honest clients write
+  each entry as one item, so only a forged update makes a splittable one.
+  Unrepaired, deleting the entry's parent made Yjs throw while collecting it
+  and stop emitting updates for the document, so nothing was broadcast or
+  stored until it unloaded. Logged once per document per minute, with
+  `held` counting the rest. Any line is a client forging updates.
 - `ws_comment_rate` (a connection passed `HOCUS_COMMENT_THREADS_PER_MINUTE`
   or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
   `4429` `comment_rate`). A connection's first sync step 2 is exempt, so
