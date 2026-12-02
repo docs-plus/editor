@@ -135,6 +135,26 @@ since the previous tag.
 
 - share-view's schema-floor test leaves the quarantine (#387).
 
+### Fix: Your formats Save catches up on phones (#380)
+
+#### Fixed
+
+- **Phones: "Save selection as format…" stayed disabled after a format
+  applied (#380):** the Aa sheet's Your formats controls re-rendered from
+  the context store's cached action view, and a view cached before the
+  formatting engine landed (every E action reads as available then)
+  compared equal to the next one, so Save never caught up once the engine
+  said "nothing to save" and Note then applied italic. The controls now
+  re-render when their reason itself changes.
+
+#### Tests
+
+- mobile-bar's "Your formats apply … Save opens the save view" leaves the
+  quarantine. A new mobile-bar test holds the engine chunk until the sheet
+  is open and checks Save enables after Note; the Save test waits for the
+  palette's first open with `paletteFocus`, like the other first-open
+  tests.
+
 ### Tests: the nightly is green again
 
 #### Tests
@@ -279,26 +299,6 @@ since the previous tag.
   at 253.8 ms. It now times the best of three against `budget(150)`
   (450 ms on CI), still far below the ~1.6 s a quadratic walk takes
   there.
-
-### Fix: Your formats Save catches up on phones (#380)
-
-#### Fixed
-
-- **Phones: "Save selection as format…" stayed disabled after a format
-  applied (#380):** the Aa sheet's Your formats controls re-rendered from
-  the context store's cached action view, and a view cached before the
-  formatting engine landed (every E action reads as available then)
-  compared equal to the next one, so Save never caught up once the engine
-  said "nothing to save" and Note then applied italic. The controls now
-  re-render when their reason itself changes.
-
-#### Tests
-
-- mobile-bar's "Your formats apply … Save opens the save view" leaves the
-  quarantine. A new mobile-bar test holds the engine chunk until the sheet
-  is open and checks Save enables after Note; the Save test waits for the
-  palette's first open with `paletteFocus`, like the other first-open
-  tests.
 
 ### Tests: wave 4's flaky tests, and the app races behind four of them
 
