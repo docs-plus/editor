@@ -113,35 +113,39 @@ const keyInit = (event: KeyboardEvent): KeyboardEventInit => ({
 /** How long the replay waits for the menu to take focus, at most. */
 const MENU_FOCUS_WAIT_MS = 1_000;
 
+const inOpenMenu = () =>
+  !!document.activeElement?.closest('[role="menu"]:not([data-closed])');
+
 /**
- * Resolves once focus is in an open menu, or after
- * {@link MENU_FOCUS_WAIT_MS}. On a busy page the popup's render and Base
- * UI's focus on its first item can take several frames.
+ * Whether focus reaches an open menu within {@link MENU_FOCUS_WAIT_MS}. On
+ * a busy page the popup's render and Base UI's focus on its first item
+ * can take several frames.
  */
-function menuFocused(): Promise<void> {
+function menuFocused(): Promise<boolean> {
   const started = performance.now();
   return new Promise((resolve) => {
     const check = () => {
-      const inMenu = document.activeElement?.closest(
-        '[role="menu"]:not([data-closed])',
-      );
-      if (inMenu || performance.now() - started > MENU_FOCUS_WAIT_MS) {
-        resolve();
-      } else requestAnimationFrame(check);
+      if (inOpenMenu()) resolve(true);
+      else if (performance.now() - started > MENU_FOCUS_WAIT_MS) resolve(false);
+      else requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
   });
 }
 
 /**
- * Keys pressed while the chunk loaded, sent to whatever has focus once the
- * menu has put it on its first item, one at a time, as if typed there.
- * Sent sooner, a key would land on the trigger and be lost.
+ * Keys pressed while the chunk loaded, sent one at a time, as if typed
+ * there, to the open menu once it has focus on its first item: sent
+ * sooner, a key would land on the trigger and be lost. Only ever into
+ * the menu: when it never takes focus, or focus leaves it (a held Enter
+ * picked an item, a click went to the document), the rest are dropped,
+ * never typed into the editor (where ↓ ↓ Enter would split a paragraph).
  */
-async function replay(keys: KeyboardEventInit[]) {
-  await menuFocused();
+export async function replayHeldKeys(keys: KeyboardEventInit[]) {
+  if (!(await menuFocused())) return;
   for (const init of keys) {
     await afterFocusMoves();
+    if (!inOpenMenu()) return;
     document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", init));
   }
 }
@@ -222,7 +226,7 @@ export function useMenuGate(onOpenChange: (open: boolean) => void) {
           if (cancel.current !== stop) return;
           stop();
           onOpenChange(true);
-          if (held.length > 0) void replay(held);
+          if (held.length > 0) void replayHeldKeys(held);
         },
         () => {
           if (cancel.current !== stop) return;
