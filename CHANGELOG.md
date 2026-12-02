@@ -57,8 +57,9 @@ since the previous tag.
   bounds it afresh, so a cell ProseMirror drew again keeps its spans),
   and a cell outside its table's rows (a DOM the HTML parser didn't fix
   up) spans nothing.
-- **Editor chunk:** +1,984 B gz (403,597 → 405,581 B, clean builds); the
-  ledger rises by the same amount, to 13,732 B.
+- **Editor chunk:** +1,984 B gz (403,597 → 405,581 B, clean builds).
+  Measured together with #404's 27 B in the batch that merged both, the
+  group grows 2,014 B (→ 405,611 B), and the ledger rises to 13,762 B.
 
 ### Forged map entries no longer split the live document from its stored state (#399)
 
