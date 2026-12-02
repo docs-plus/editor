@@ -66,7 +66,10 @@ test.describe("lazy surface chunks", () => {
     page.on("pageerror", (error) => pageErrors.push(error));
   });
 
-  test.afterEach(() => {
+  test.afterEach(async ({ page }) => {
+    // A test that failed before its restore() leaves chunk fetches in
+    // flight; their errors must not fail the next test too.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     expect(pageErrors.map((error) => error.message)).toEqual([]);
   });
 
@@ -149,7 +152,7 @@ test.describe("lazy surface chunks", () => {
   test("a bubble chunk that 404s leaves the editor working", async ({
     page,
   }) => {
-    await failChunk(page, CHUNK_MARKERS.bubble);
+    const restore = await failChunk(page, CHUNK_MARKERS.bubble);
     await openToolbarTestDoc(page);
     await page.keyboard.type("Some words to select");
     await page.keyboard.press("Shift+Home");
@@ -157,6 +160,9 @@ test.describe("lazy surface chunks", () => {
     await expect(page.locator("[data-smart-bubble]")).toHaveCount(0);
     await expectNoVisibleHint(page);
     await expectEditorAlive(page, "afterBubble");
+    // Ends with no chunk fetch in flight: one still running when the page
+    // closes fails the next test in this worker ("Test ended").
+    await restore();
   });
   test("a palette chunk that 404s leaves the editor working; the next Alt+/ loads it", async ({
     page,
