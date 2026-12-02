@@ -113,13 +113,17 @@ const tab = (container: HTMLElement, name: string) =>
 
 beforeEach(() => localStorage.clear());
 
-afterEach(() => {
+afterEach(async () => {
   if (mounted) {
     const { root, container } = mounted;
     act(() => root.unmount());
     container.remove();
     mounted = null;
   }
+  // The panes start the page's prefs runtime; left running, it rewrites
+  // <html> in later files.
+  const runtime = await import("@/lib/prefs/runtime");
+  runtime.startPrefsRuntime()();
   delete window.tinydocy;
   localStorage.clear();
   for (const name of [...html.attributes].map(({ name }) => name))
