@@ -889,8 +889,9 @@ const retriesWithoutHeaders = (
  *   table. Nothing is left out.
  *
  * Null when it isn't a table, when one group of joined rows is past the
- * caps with its table's tags (and the header, in the first table), or when the slices pass `budget` characters
- * in all (it stops there, before building more): the file is too large.
+ * caps with its table's tags (and the header, in the first table), or
+ * when the slices pass `budget` characters in all (it stops there, before
+ * building more): the file is too large.
  * Every piece it returns is checked against the caps.
  */
 export function sliceTable(
@@ -961,8 +962,8 @@ function cutTable(
 
   const restHead = repeatHeader && withinShare(head, 4) ? head : "";
 
-  // Slices with `restPrefix` heading each table after the first; null
-  // when one unit is past the caps alone.
+  // Slices with `restPrefix` heading each table after the first; null,
+  // `HEADER_MISFIT` or `OVER_BUDGET` otherwise (see `cutTable`).
   const cut = (restPrefix: string): string[] | null | RetryWithoutHeaders => {
     const parts: string[] = before ? [before] : [];
     let first = true;
