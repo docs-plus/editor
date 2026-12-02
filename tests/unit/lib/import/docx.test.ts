@@ -81,7 +81,7 @@ describe("docxDraft", () => {
     ).toEqual(draft.html.map((_, i) => htmlPlaceholder(i)));
   });
 
-  test("one element too large for one task makes the file too large", async () => {
+  test("a table too large for one task imports sliced by rows; one row too large makes the file too large", async () => {
     const cell = (text: string) =>
       `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
     const table = (rows: number) =>
@@ -89,14 +89,25 @@ describe("docxDraft", () => {
     // Each row is tr, two td and two p: 5 tags, so a table of
     // MAX_HTML_FRAGMENT_ITEMS / 5 rows is one fragment's worth.
     const rows = Math.floor(MAX_HTML_FRAGMENT_ITEMS / 5);
-    const ok = await docxDraft(
+    const whole = await docxDraft(
       "t.docx",
       docxFixture({ body: table(rows - 10) }),
     );
-    expect(ok.ok).toBe(true);
-    expect(
-      await docxDraft("t.docx", docxFixture({ body: table(rows + 10) })),
-    ).toEqual({ ok: false, failure: "too_large" });
+    expect(whole.ok && whole.draft.notes.splitTables).toBe(0);
+    const sliced = await docxDraft(
+      "t.docx",
+      docxFixture({ body: table(rows + 10) }),
+    );
+    if (!sliced.ok) throw new Error(sliced.failure);
+    expect(sliced.draft.notes.splitTables).toBe(1);
+    for (const fragment of sliced.draft.html)
+      expect(fragmentTooLarge(fragment)).toBe(false);
+    // One row of 1,800 cells is past the caps alone.
+    const wide = `<w:tbl><w:tr>${cell("x").repeat(1800)}</w:tr></w:tbl>`;
+    expect(await docxDraft("t.docx", docxFixture({ body: wide }))).toEqual({
+      ok: false,
+      failure: "too_large",
+    });
   });
 
   test("no comments file: nothing counted", async () => {
@@ -388,6 +399,18 @@ test("the report counts Word comments", () => {
   report.imported.push({ id: "d", path: "a.docx", title: "A" });
   expect(reportLines(report).changed).toEqual([
     "3 Word comments weren't imported.",
+  ]);
+});
+
+test("the report says long tables were split", () => {
+  const one = { ...emptyReport(null, 1), splitTables: 1 };
+  one.imported.push({ id: "d", path: "a.docx", title: "A" });
+  expect(reportLines(one).changed).toEqual([
+    "1 long table was split into smaller tables.",
+  ]);
+  const two = { ...one, splitTables: 2 };
+  expect(reportLines(two).changed).toEqual([
+    "2 long tables were split into smaller tables.",
   ]);
 });
 

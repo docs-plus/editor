@@ -32,6 +32,7 @@ export const SERIAL_FILES = [
   "tests/unit/lib/import/convert-document-caps.test.ts",
   "tests/unit/lib/import/image-refs.test.ts",
   "tests/unit/lib/import/inline-scan.test.ts",
+  "tests/unit/lib/import/table-slicing.test.ts",
   "tests/unit/lib/links/extract-perf.test.ts",
   "tests/unit/lib/markdown-parse.test.ts",
   "tests/unit/lib/markdown-paste-budget.test.ts",

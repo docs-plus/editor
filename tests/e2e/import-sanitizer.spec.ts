@@ -40,6 +40,8 @@ type Api = {
   blocks(html: string): string;
   cost(html: string): { items: number; maxAttributes: number };
   tooLarge(html: string): boolean;
+  slice(html: string): string[] | null;
+  handOff(markdown: string): string[] | null;
 };
 
 async function load(page: Page) {
@@ -334,6 +336,12 @@ test("a fragment at its caps parses in one short task", async ({ page }) => {
         "<p>x</p>",
         "<table><td>".repeat(Math.floor(levels / 4)),
       ),
+      // The first of the tables a long Word table is sliced into (mammoth's
+      // shape: a header row, a paragraph in every cell).
+      tableSlice:
+        api.slice(
+          `<table><thead><tr><th><p>Name</p></th><th><p>Value</p></th></tr></thead><tbody>${"<tr><td><p>a</p></td><td><p><b>b</b></p></td></tr>".repeat(2000)}</tbody></table>`,
+        )?.[0] ?? "",
       attributes: fill(`<p ${attrs}>x</p>`),
       rebuilt: rebuilt(Math.floor(caps.parsed / 61) - 2),
     };
@@ -361,6 +369,175 @@ test("a fragment at its caps parses in one short task", async ({ page }) => {
     ONE_TASK_MS,
     "htmlToBlocks worst warm task at the caps",
   );
+});
+
+test("a 5,000-row table's slices each parse into one table, its header row first", async ({
+  page,
+}) => {
+  await load(page);
+  const result = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    const rows = Array.from(
+      { length: 5000 },
+      (_, i) => `<tr><td><p>a${i}</p></td><td><p>b${i}</p></td></tr>`,
+    ).join("");
+    const slices =
+      api.slice(
+        `<table><thead><tr><th><p>Name</p></th><th><p>Value</p></th></tr></thead><tbody>${rows}</tbody></table>`,
+      ) ?? [];
+    type Node = { type: string; content?: Node[]; text?: string };
+    const textOf = (node: Node): string =>
+      node.text ?? (node.content ?? []).map(textOf).join("");
+    let worst = 0;
+    const tables = slices.map((html) => {
+      const start = performance.now();
+      const blocks = JSON.parse(api.blocks(html)) as Node[];
+      worst = Math.max(worst, performance.now() - start);
+      return blocks.map((block) => ({
+        type: block.type,
+        first: textOf(block.content?.[0] ?? { type: "x" }),
+        header: block.content?.[0]?.content?.[0]?.type,
+        bodyRows: (block.content?.length ?? 1) - 1,
+      }));
+    });
+    return { tables, worst };
+  });
+  expect(result.tables.length).toBeGreaterThan(1);
+  for (const blocks of result.tables) {
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "table",
+      first: "NameValue",
+      header: "tableHeader",
+    });
+  }
+  expect(
+    result.tables.reduce((sum, blocks) => sum + blocks[0].bodyRows, 0),
+  ).toBe(5000);
+  expectAllUnder(
+    { tableSlice: result.worst },
+    ONE_TASK_MS,
+    "htmlToBlocks slowest slice of a 5,000-row table",
+  );
+});
+
+test("a sliced table loses no text: stray text, loose cells and every row group", async ({
+  page,
+}) => {
+  await load(page);
+  const texts = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    const rows = (n: number, from: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => `<tr><td><p>a${from + i}</p></td><td><p>b</p></td></tr>`,
+      ).join("");
+    // Text and a paragraph the parser fosters out of the table, loose
+    // cells it wraps in a row (text between them fostered, a `<td/>`
+    // that opens a cell), a rowspan at a tbody's end, a tfoot.
+    const html = `<table>stray<tbody><p>loose</p>${rows(799, 0)}<tr><td rowspan="0"><p>a799</p></td></tr><td><p>cellA</p></td> junk <td><p>cellB</p></td><td/>selfCell<td><p>cellC</p></td></tbody><tbody>${rows(800, 800)}</tbody><tfoot>${rows(2, 1600)}</tfoot></table>`;
+    const slices = api.slice(html) ?? [];
+    type Node = { type: string; content?: Node[]; text?: string };
+    const textOf = (node: Node): string[] =>
+      node.text !== undefined
+        ? [node.text]
+        : (node.content ?? []).flatMap(textOf);
+    return {
+      slices: slices.length,
+      text: slices.flatMap((part) =>
+        (JSON.parse(api.blocks(part)) as Node[]).flatMap(textOf),
+      ),
+    };
+  });
+  expect(texts.slices).toBeGreaterThan(2);
+  const text = texts.text.map((t) => t.trim()).filter((t) => t !== "b");
+  expect(text.slice(0, 2)).toEqual(["stray", "loose"]);
+  const numbered = text.filter((t) => /^a\d+$/.test(t));
+  expect(numbered).toEqual(Array.from({ length: 1602 }, (_, i) => `a${i}`));
+  // Every text exactly once: none dropped, none both fostered and kept.
+  const named = [
+    "stray",
+    "loose",
+    "junk",
+    "cellA",
+    "cellB",
+    "selfCell",
+    "cellC",
+  ];
+  for (const name of named)
+    expect(
+      text.filter((t) => t.includes(name)),
+      name,
+    ).toEqual([name]);
+  expect(text).toHaveLength(1602 + named.length);
+});
+
+test("a long Markdown table with markup that never ends is refused, never parsed short", async ({
+  page,
+}) => {
+  await load(page);
+  const results = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    const rows = (n: number, from: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => `<tr><td>a${from + i}</td><td>b</td></tr>`,
+      ).join("\n");
+    const long = (middle: string) =>
+      `<table>\n${rows(1500, 0)}\n${middle}\n${rows(1500, 1500)}\n</table>\n`;
+    const after = (open: string) =>
+      `<table>\n${rows(3000, 0)}\n${open}\n</table>\n`;
+    const files = {
+      comment: after("<!-- todo"),
+      textarea: after("<textarea>"),
+      plaintext: after("<plaintext>"),
+      strayEndTag: long('</tr x=">">'),
+      endedComment: long("<!-- a <tr> note -->"),
+    };
+    type Node = { type: string; content?: Node[]; text?: string };
+    const textOf = (node: Node): string[] =>
+      node.text !== undefined
+        ? [node.text]
+        : (node.content ?? []).flatMap(textOf);
+    return Object.fromEntries(
+      Object.entries(files).map(([name, markdown]) => {
+        const html = api.handOff(markdown);
+        if (!html) return [name, "refused"];
+        // Every fragment through the sanitiser and the schema parse.
+        const cells = html.flatMap((fragment) =>
+          (JSON.parse(api.blocks(fragment)) as Node[])
+            .flatMap(textOf)
+            .filter((text) => /^a\d+$/.test(text)),
+        );
+        const whole = cells.every((text, i) => text === `a${i}`);
+        return [name, whole ? cells.length : `out of order: ${cells.length}`];
+      }),
+    );
+  });
+  // A clean refusal or all 3,000 rows: the review's files kept 1,834.
+  expect(results).toEqual({
+    comment: "refused",
+    textarea: "refused",
+    plaintext: "refused",
+    strayEndTag: 3000,
+    endedComment: 3000,
+  });
+});
+
+test("markup that parses without a body (a leading frameset) is refused, never a crash", async ({
+  page,
+}) => {
+  await load(page);
+  const result = await page.evaluate(() => {
+    const api = (window as unknown as { __import: Api }).__import;
+    try {
+      api.blocks("<frameset></frameset>text");
+      return "parsed";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  });
+  expect(result).toBe("corrupt");
 });
 
 test("markup the worker's scan could miscount is refused before the schema parse, quickly", async ({
