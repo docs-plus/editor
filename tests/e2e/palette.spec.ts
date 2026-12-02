@@ -26,6 +26,22 @@ const PALETTE = "[data-command-palette]";
  */
 const PALETTE_BUDGET_BYTES = 20 * 1024;
 const repeatKey = process.platform === "darwin" ? "Meta+Alt+KeyV" : "F4";
+/**
+ * The first Alt+/ on a page fetches the palette's chunks (contract A7:
+ * nothing loads before it), after the formatting engine the idle preload
+ * may still be fetching. Under `next dev` with 12 workers that took
+ * 3.8–5.5 s from the key to a focused search (measured), past the 5 s
+ * default; the wait is still for the search taking focus.
+ */
+const PALETTE_FIRST_OPEN_MS = 15_000;
+
+/** Alt+/, then the palette's search focused, its chunks loaded. */
+async function openPalette(page: Page): Promise<void> {
+  await page.keyboard.press("Alt+Slash");
+  await expect(page.getByPlaceholder("Search actions…")).toBeFocused({
+    timeout: PALETTE_FIRST_OPEN_MS,
+  });
+}
 
 type EditorWindow = Window & {
   __tiptap_editor?: {
@@ -85,8 +101,7 @@ const selection = (page: Page) =>
   });
 
 async function runFromPalette(page: Page, query: string): Promise<void> {
-  await page.keyboard.press("Alt+Slash");
-  await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+  await openPalette(page);
   await page.keyboard.type(query);
   await page.keyboard.press("Enter");
   await expect(page.locator(PALETTE)).toHaveCount(0);
@@ -94,8 +109,7 @@ async function runFromPalette(page: Page, query: string): Promise<void> {
 
 /** Opens the palette's Save view from the list, once the search has focus. */
 async function openSaveView(page: Page): Promise<void> {
-  await page.keyboard.press("Alt+Slash");
-  await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+  await openPalette(page);
   await page.keyboard.type("save selection as format");
   await page
     .locator(`${PALETTE} [cmdk-item][data-action-id="formats.save"]`)
