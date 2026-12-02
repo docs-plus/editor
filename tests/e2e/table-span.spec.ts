@@ -2,10 +2,12 @@
  * Huge table spans can't freeze the tab (#397). Before the clamp, pasting
  * `<td colspan="5000000">` held Chromium's main thread for 13 s: Tiptap's
  * table view drew 5,000,000 `<col>` elements and prosemirror-tables mapped
- * `width × height` entries. Spans are clamped to the HTML table model's
- * limits (colspan 1,000, rowspan 65,534) where cells are parsed (paste,
- * Markdown and Word import) and, by `TableSpanGuard`, when a document that
- * already holds one opens or a collaborator writes one through Yjs.
+ * `width × height` entries. Spans are bounded per table (at most 1,000
+ * columns, rowspans to the last row, a map of at most 10,000 entries
+ * beyond the table's own cells; `lib/table-span.ts`) where cells are
+ * parsed (paste, Markdown and Word import) and, by `TableSpanGuard`, when
+ * a document that already holds one opens or a collaborator writes one
+ * through Yjs.
  */
 import { join } from "node:path";
 
@@ -39,7 +41,7 @@ const docWith = (...blocks: JSONContent[]): JSONContent => ({
   ],
 });
 
-type Table = { cells: number[][]; cols: number };
+type Table = { cells: number[][]; cols: number; area: number };
 
 /**
  * Every cell's `[colspan, rowspan]`, and the most `<col>` elements drawn
@@ -54,7 +56,18 @@ const readTable = (page: Page) =>
     });
     const groups = [...document.querySelectorAll(".tiptap colgroup")];
     const cols = Math.max(0, ...groups.map((group) => group.children.length));
-    return { cells, cols };
+    // The largest table's map: its widest row's columns × its rows.
+    let area = 0;
+    for (const table of document.querySelectorAll(".tiptap table")) {
+      let width = 0;
+      for (const row of (table as HTMLTableElement).rows) {
+        let w = 0;
+        for (const cell of row.cells) w += cell.colSpan;
+        width = Math.max(width, w);
+      }
+      area = Math.max(area, width * (table as HTMLTableElement).rows.length);
+    }
+    return { cells, cols, area };
   });
 
 /** Runs `act` in the page; resolves with how long until a table showed. */
@@ -97,6 +110,43 @@ test("a pasted huge colspan and rowspan land clamped, at once", async ({
   expect(cells.every(([, rowspan]) => rowspan <= 65534)).toBe(true);
   expect(cols).toBe(1000);
 });
+
+/** The review's probes (#407): spans a per-cell clamp let through. */
+const SHAPES: [string, string][] = [
+  [
+    "a row of 100 cells with colspan 1,000",
+    `<table><tr>${'<td colspan="1000">x</td>'.repeat(100)}</tr></table>`,
+  ],
+  [
+    "a colspan-1,000 cell above 100 one-cell rows",
+    `<table><tr><td colspan="1000">x</td></tr>${"<tr><td>y</td></tr>".repeat(100)}</table>`,
+  ],
+  [
+    "colspan 1,000 × rowspan 5,000 over empty rows",
+    `<table><tr><td colspan="1000" rowspan="5000">x</td></tr>${"<tr></tr>".repeat(5000)}</table>`,
+  ],
+];
+
+for (const [name, html] of SHAPES) {
+  test(`pasting ${name} lands as a bounded table, at once`, async ({
+    page,
+  }) => {
+    await openEditor(page);
+    await page.evaluate(() => window.__tiptap_editor?.commands.focus("end"));
+    const ms = await timeUntilTable(page, () =>
+      dispatchClipboardEvent(page, "paste", {
+        "text/html": html,
+        "text/plain": "x",
+      }),
+    );
+    expect(ms).toBeLessThan(LANDS_WITHIN_MS);
+    const { cells, cols, area } = await readTable(page);
+    expect(cols).toBeLessThanOrEqual(1000);
+    expect(area).toBeLessThanOrEqual(10_000);
+    // `fixTables` filled the short rows out to at most the map's size.
+    expect(cells.length).toBeLessThanOrEqual(10_000);
+  });
+}
 
 test.describe("import", () => {
   let bundle = "";
@@ -233,7 +283,44 @@ test.describe("collaboration", () => {
 
     const ms = await timeUntilTable(page, () => openEditor(page, docId));
     expect(ms).toBeLessThan(budget(5000));
-    expect(await readTable(page)).toEqual({ cells: [[1000, 1]], cols: 1000 });
+    expect(await readTable(page)).toEqual({
+      cells: [[1000, 1]],
+      cols: 1000,
+      area: 1000,
+    });
+  });
+
+  test("a stored wide cell above short rows opens as a bounded table", async ({
+    page,
+  }) => {
+    const docId = `test-span-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const writer = await connect(docId);
+    const rows = [
+      hugeTable().content?.[0] as JSONContent,
+      ...Array.from({ length: 100 }, () => ({
+        type: "tableRow",
+        content: [
+          {
+            type: "tableCell",
+            content: [{ type: "paragraph", content: [text("y")] }],
+          },
+        ],
+      })),
+    ];
+    Y.applyUpdate(
+      writer.doc,
+      Y.encodeStateAsUpdate(
+        jsonToYDoc(docWith({ type: "table", content: rows })),
+      ),
+    );
+    await push(writer);
+
+    const ms = await timeUntilTable(page, () => openEditor(page, docId));
+    expect(ms).toBeLessThan(budget(5000));
+    const { cells, cols, area } = await readTable(page);
+    expect(cols).toBeLessThanOrEqual(100);
+    expect(area).toBeLessThanOrEqual(10_000);
+    expect(cells.length).toBeLessThanOrEqual(10_000);
   });
 
   test("a collaborator's huge span arrives clamped", async ({ page }) => {
@@ -250,7 +337,11 @@ test.describe("collaboration", () => {
     attacker.doc.getXmlFragment("default").push([table.clone()]);
     const ms = await timeUntilTable(page, () => push(attacker));
     expect(ms).toBeLessThan(budget(3000));
-    expect(await readTable(page)).toEqual({ cells: [[1000, 1]], cols: 1000 });
+    expect(await readTable(page)).toEqual({
+      cells: [[1000, 1]],
+      cols: 1000,
+      area: 1000,
+    });
     // The page stays responsive.
     const tick = await page.evaluate(async () => {
       const start = performance.now();
