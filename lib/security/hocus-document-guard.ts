@@ -48,12 +48,17 @@ import {
   decodeFrameHeader,
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
+import {
+  checkMapEntries,
+  collectPendingEntries,
+} from "@/lib/security/map-entry-shape";
 import { watchMapEntrySplits } from "@/lib/security/map-entry-split";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
 import { hasConflictingOverlap } from "@/lib/security/update-overlap";
 import {
   createRootResolver,
   createTypeRootLookup,
+  createUpdateLookup,
   forEachNewlyDeleted,
   hasRepeatedClientBlock,
   type UpdateDeleteSet,
@@ -154,6 +159,9 @@ const ROOT_REJECTED_EVENT = "ws_root_rejected";
 /** A split map entry repaired after apply (see `map-entry-split.ts`). */
 const MAP_ENTRY_SPLIT_EVENT = "map_entry_split_repaired";
 
+/** A forged map entry released from pending, collected (#399). */
+const MAP_ENTRY_COLLECT_EVENT = "map_entry_collected";
+
 /** Sweeps of one document since its last logged line, not logged one by one. */
 type SweepLogWindow = {
   since: number;
@@ -246,6 +254,9 @@ export function referencesOwnFuture(item: Y.Item): boolean {
   return later(item.origin) || later(item.rightOrigin) || later(item.parent);
 }
 
+/** Reported for a map entry no honest client writes (`map-entry-shape.ts`). */
+const FORGED_MAP_ENTRY_NAME = "#forged-map-entry";
+
 /** Reported for content stored directly in the editor fragment. */
 const ROOT_CONTENT_NAME = "#text";
 
@@ -270,6 +281,12 @@ export type UpdateInspection = {
    * checked only with `document`.
    */
   overlap: boolean;
+  /**
+   * Pending structs the update releases as forged map entries, to collect
+   * before it is applied ({@link checkMapEntries}); checked only with
+   * `document`.
+   */
+  collect: ReadonlyMap<number, number>;
 };
 
 export type InspectOptions = {
@@ -329,6 +346,7 @@ export function inspectUpdate(
   let ds: UpdateDeleteSet;
   let rootsFailed = false;
   let overlap = false;
+  let collect: ReadonlyMap<number, number> = new Map();
   /** The root half, apart from names and comments: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
     if (!allowedRoots || rootsFailed) return;
@@ -349,8 +367,18 @@ export function inspectUpdate(
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
+    const lookup = createUpdateLookup(decoded.structs, document);
+    // Never honest either: a map entry Yjs doesn't write (#399).
+    const entries = checkMapEntries(update, decoded, document, lookup);
+    if (entries.forged) note(names, FORGED_MAP_ENTRY_NAME);
+    collect = entries.collect;
     const rootOfType = createTypeRootLookup();
-    const placeOf = createRootResolver(decoded.structs, document, rootOfType);
+    const placeOf = createRootResolver(
+      decoded.structs,
+      document,
+      rootOfType,
+      lookup,
+    );
     for (const item of items) {
       // Any name refuses the update, so a full list ends the walk.
       if (names.length >= limit) break;
@@ -411,6 +439,7 @@ export function inspectUpdate(
     names,
     roots: rootsFailed ? null : roots,
     overlap,
+    collect,
     comments: changes,
     ds,
   };
@@ -577,6 +606,7 @@ export class DocumentGuard implements Extension {
   private readonly rootLogs: WindowedEventLog;
   private readonly repairLogs: WindowedEventLog;
   private readonly splitLogs: WindowedEventLog;
+  private readonly collectLogs: WindowedEventLog;
 
   private get commentsMode(): CommentsMode {
     return this.options.comments ?? "off";
@@ -593,6 +623,11 @@ export class DocumentGuard implements Extension {
     this.rootLogs = new WindowedEventLog(ROOT_REJECTED_EVENT, windowMs, now);
     this.repairLogs = new WindowedEventLog(REPAIR_EVENT, windowMs, now);
     this.splitLogs = new WindowedEventLog(MAP_ENTRY_SPLIT_EVENT, windowMs, now);
+    this.collectLogs = new WindowedEventLog(
+      MAP_ENTRY_COLLECT_EVENT,
+      windowMs,
+      now,
+    );
   }
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
@@ -735,6 +770,14 @@ export class DocumentGuard implements Extension {
         connection,
         rated: !catchUp,
       });
+    // Last: the update is accepted, and what it releases must not land.
+    if (found.collect.size > 0) {
+      const collected = collectPendingEntries(document, found.collect);
+      this.collectLogs.record(documentName, {
+        collected,
+        ip: getPinnedClientIp(requestHeaders),
+      });
+    }
   }
 
   /**
@@ -962,6 +1005,7 @@ export class DocumentGuard implements Extension {
     this.rootLogs.flush(documentName);
     this.repairLogs.flush(documentName);
     this.splitLogs.flush(documentName);
+    this.collectLogs.flush(documentName);
     this.commentTallies.get(documentName)?.stop();
     this.commentTallies.delete(documentName);
     this.sizes.delete(documentName);
@@ -980,6 +1024,7 @@ export class DocumentGuard implements Extension {
     this.rootLogs.flushAll();
     this.repairLogs.flushAll();
     this.splitLogs.flushAll();
+    this.collectLogs.flushAll();
     for (const { stop } of this.commentTallies.values()) stop();
     this.commentTallies.clear();
   }

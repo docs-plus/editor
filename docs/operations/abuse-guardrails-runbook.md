@@ -148,7 +148,10 @@ Search logs for these JSON event names:
   `lib/schema-names.ts`, put non-element content at the top of a document
   (`#text`), referenced its own client's future clock (`#forward-reference`,
   only a forged update does that), re-sent part of a struct the server has with another parent
-  or key (`#overlap`, only a forged update does that), or could not be
+  or key (`#overlap`, only a forged update does that), wrote a map entry or
+  element attribute Yjs never writes: one with a right origin, an item whose
+  right origin is one, or one holding more than one live value
+  (`#forged-map-entry`, #399, only a forged update does that), or could not be
   decoded, with `names: []` (this includes an update with two struct blocks
   for one client, which only a forged update has); that document's
   connection is closed with `4422` `schema_rejected`, while the socket and its
@@ -214,7 +217,19 @@ Search logs for these JSON event names:
   Unrepaired, deleting the entry's parent made Yjs throw while collecting it
   and stop emitting updates for the document, so nothing was broadcast or
   stored until it unloaded. Logged once per document per minute, with
-  `held` counting the rest. Any line is a client forging updates.
+  `held` counting the rest. Any line is a client forging updates. Since
+  #399 the guard refuses such entries, so a line means a document stored
+  before that held one.
+- `map_entry_collected` (an accepted update released a pending struct that
+  would land as a forged map entry, and Hocus collected it first: `collected`
+  clocks turned into a GC on the server and every client, `ip` is the
+  connection whose update released it, which need not be the one that wrote
+  it). The entry's key wasn't known when it arrived, so it was held, not
+  refused; honest text typed before a sync step 2 looks the same then.
+  Unchecked, the key's value differed between the live document and a fresh
+  load of its stored state until the document unloaded. Logged once per
+  document per minute, with `held` counting the rest. Any line is a client
+  forging updates.
 - `ws_comment_rate` (a connection passed `HOCUS_COMMENT_THREADS_PER_MINUTE`
   or `HOCUS_COMMENT_MESSAGES_PER_MINUTE`; `over` names which; closed with
   `4429` `comment_rate`). A connection's first sync step 2 is exempt, so

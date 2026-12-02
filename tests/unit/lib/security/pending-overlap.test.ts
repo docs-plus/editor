@@ -88,8 +88,8 @@ describe("updates overlapping pending structs", () => {
         const live = server.getMap("comments")._map.get("k") as Y.Item;
         const A = pendingForever({
           kind: "item",
+          // A list run: a run under a key is refused on its own (#399).
           parent: { client: NOBODY, clock: 3 },
-          parentSub: "x",
           content: { k: "any", vals: [{ v: 1 }, "forged"] },
         });
         // An "unchanged" re-write of Alice's value, anchored on it.

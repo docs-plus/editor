@@ -40,8 +40,9 @@ export const FORBIDDEN_SERVER_EVENTS = [
   // The store-time backstop behind the guard: honest traffic never trips it.
   "document_store_refused_unloadable",
   "document_store_dropped_pending",
-  // Only a forged map entry is ever split live.
+  // Only a forged map entry is ever split live, or collected from pending.
   "map_entry_split_repaired",
+  "map_entry_collected",
 ] as const;
 
 export function sleep(ms: number): Promise<void> {

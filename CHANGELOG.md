@@ -9,6 +9,38 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Forged map entries no longer split the live document from its stored state (#399)
+
+#### Security
+
+- **A forged attribute could read differently live and after a reload:** an
+  update could write a heading's `level` (or any element attribute or map
+  value) in a shape Yjs never writes: an item holding two values, or one
+  carrying a right origin. Yjs orders a key's items by arrival, so with
+  such an item in the chain the live document on Hocus and a fresh load of
+  its stored state disagreed on the value until the document unloaded:
+  seed 29703 of the overlap fuzz kept `level="forged"` live, while every
+  client joining later saw no `level`. The guard now refuses an update
+  writing one (`schema_rejected`, `#forged-map-entry`), including any item
+  whose right origin is a map entry. An item whose key isn't known yet (its
+  origin is pending) is held as before, because honest text typed before a
+  sync step 2 looks the same; when an update would release it into a map
+  key, Hocus turns it into a GC first (`map_entry_collected`), so the
+  server, every client and the stored state skip it. Honest clients write
+  every value as one item with no right origin and are never refused. The
+  split repair from #398 stays, for documents stored before this.
+
+#### Tests
+
+- `map-entry-shape.test.ts` replays seed 29703, a right-origin entry and
+  one released from pending in plain Yjs (where live and fresh disagree)
+  and through the guard, and runs honest sets, undo and redo, re-sends and
+  text typed before a sync step 2 through it.
+- The overlap fuzz has a `maps` mode aimed at map keys' chains, 1,500 seeds
+  in the unit suite; 100,000 seeds with deletes, 50,000 with maps and
+  30,000 plain ran with no failure. The schema soaks also fail on
+  `map_entry_collected`.
+
 ### Import: long Word tables are sliced by rows instead of refused
 
 #### Changed
