@@ -97,7 +97,7 @@ describe("LineBoundaryKeys (#401)", () => {
     const e = create();
     const calls = stubLineBoundary(e);
     expect(press(e, "Home", true)).toBe(true);
-    expect(calls).toEqual([["extend", "backward", "lineboundary"]]);
+    expect(calls).toEqual([["move", "backward", "lineboundary"]]);
     // ProseMirror has the moved selection before the key's handler returns.
     expect(e.state.selection.anchor).toBe(13);
     expect(e.state.selection.head).toBe(8);
@@ -107,9 +107,29 @@ describe("LineBoundaryKeys (#401)", () => {
     const e = create();
     const calls = stubLineBoundary(e);
     expect(press(e, "End", true)).toBe(true);
-    expect(calls).toEqual([["extend", "forward", "lineboundary"]]);
+    expect(calls).toEqual([["move", "forward", "lineboundary"]]);
     expect(e.state.selection.anchor).toBe(13);
     expect(e.state.selection.head).toBe(19);
+  });
+
+  it("Shift+Home then Shift+End keeps the anchor", () => {
+    const e = create();
+    stubLineBoundary(e);
+    expect(press(e, "Home", true)).toBe(true);
+    expect(press(e, "End", true)).toBe(true);
+    expect(e.state.selection.anchor).toBe(13);
+    expect(e.state.selection.head).toBe(19);
+  });
+
+  it("scrolls the moved selection into view", () => {
+    const e = create();
+    stubLineBoundary(e);
+    const scrolled: boolean[] = [];
+    e.on("transaction", ({ transaction }) => {
+      scrolled.push(transaction.scrolledIntoView);
+    });
+    expect(press(e, "End")).toBe(true);
+    expect(scrolled).toContain(true);
   });
 
   it("Home and End move the caret", () => {

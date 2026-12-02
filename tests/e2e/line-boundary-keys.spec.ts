@@ -141,6 +141,38 @@ test.describe("Home and End keys (#401)", () => {
     expect((await selection(page)).head).toBe(start);
   });
 
+  test("Shift+Home then Shift+End keeps the anchor", async ({ page }) => {
+    // macOS extends from the selection's edge and can swap the anchor.
+    await open(page, "", [paragraph(), paragraph("floor check")]);
+    await caretAt(page, 10);
+    await page.keyboard.press("Shift+Home");
+    expect(await selection(page)).toMatchObject({ anchor: 10, head: 5 });
+    await page.keyboard.press("Shift+End");
+    expect(await selection(page)).toMatchObject({
+      anchor: 10,
+      head: 16,
+      text: " check",
+    });
+  });
+
+  test("End brings a scrolled-away caret back into view", async ({ page }) => {
+    const filler = Array.from({ length: 80 }, (_, i) =>
+      paragraph(`Filler paragraph ${i + 1}`),
+    );
+    await open(page, "Title", [paragraph("floor check"), ...filler]);
+    await caretAt(page, 10);
+    const caretTop = () => lineTop(page, 10);
+    const box = await page.locator(".ProseMirror").boundingBox();
+    if (!box) throw new Error("no editor box");
+    await page.mouse.move(box.x + box.width / 2, box.y + 40);
+    await page.mouse.wheel(0, 4000);
+    await expect.poll(caretTop).toBeLessThan(0);
+    await page.keyboard.press("End");
+    await expect
+      .poll(async () => lineTop(page, (await selection(page)).head))
+      .toBeGreaterThanOrEqual(0);
+  });
+
   test("Shift+Home in the title stays in the title", async ({ page }) => {
     await open(page, "Title", [paragraph("body")]);
     await caretAt(page, 6);

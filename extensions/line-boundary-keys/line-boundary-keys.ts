@@ -11,8 +11,11 @@ type Direction = "backward" | "forward";
  * Moves the caret (or the selection's head) to the start or end of the
  * visual line it is on, as `Selection.modify` lays it out (soft wraps, bidi
  * and inline widgets included), then lets ProseMirror read the result at
- * once. False, so the browser's own key runs, for a node or cell selection,
- * mid-composition, or where the DOM selection is not in the editor.
+ * once and scrolls it into view, as the native key does. False, so the
+ * browser's own key runs, for a node, cell or gap selection, mid-composition,
+ * without `Selection.modify`, or where the DOM selection is not in the
+ * editor; on macOS that fallback is still the Cocoa binding (#401's
+ * document-wide Shift+Home), accepted for those rare selections.
  */
 export function moveToLineBoundary(
   view: EditorView,
@@ -25,12 +28,35 @@ export function moveToLineBoundary(
   const selection = (view.root as Document).getSelection?.();
   if (
     typeof selection?.modify !== "function" ||
+    !selection.anchorNode ||
     !view.dom.contains(selection.focusNode)
   ) {
     return false;
   }
-  selection.modify(alter, direction, "lineboundary");
+  const before = view.state;
+  if (alter === "extend") {
+    // On macOS, modify("extend") extends from the selection's edge and can
+    // swap the anchor (Shift+Home then Shift+End selected the whole line).
+    // Move the focus alone and keep the anchor where it was.
+    const { anchorNode, anchorOffset } = selection;
+    selection.collapse(selection.focusNode, selection.focusOffset);
+    selection.modify("move", direction, "lineboundary");
+    const { focusNode, focusOffset } = selection;
+    if (focusNode) {
+      selection.setBaseAndExtent(
+        anchorNode,
+        anchorOffset,
+        focusNode,
+        focusOffset,
+      );
+    }
+  } else {
+    selection.modify("move", direction, "lineboundary");
+  }
   adoptPendingSelection(view);
+  // A handled key skips ProseMirror's "key" selection origin, so the read
+  // selection would not scroll; the native key brings the caret into view.
+  if (view.state !== before) view.dispatch(view.state.tr.scrollIntoView());
   return true;
 }
 
