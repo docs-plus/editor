@@ -13,6 +13,10 @@ class FakeProvider {
   attach = vi.fn();
   detach = vi.fn();
   destroy = vi.fn();
+  effectiveName = "";
+  configuration = {
+    websocketProvider: { configuration: { providerMap: new Map() } },
+  };
   private handlers = new Map<string, Set<(payload: unknown) => void>>();
   constructor() {
     created.push(this);

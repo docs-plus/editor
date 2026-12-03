@@ -32,7 +32,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * The D23 editor-chunk ledger (desktop details spec §1 rule 5): every line
  * the desktop, library and v1 feature work may add to this chunk, each
  * measured in its PR. While D41's conditional 80 B undo line is
- * unconfirmed the total is 14,199 B (1,580 B, plus P2.1c's 275 B sandbox
+ * unconfirmed the total is 14,200 B (1,580 B, plus P2.1c's 275 B sandbox
  * DocSession line, K14, #134's 198 B status-chip boundary line,
  * P2.12's 152 B Markdown paste hook and the bubble and quick insert
  * work's 26 B, owner-approved 2026-11-22, P2.9c-2's 11 B page
@@ -53,8 +53,9 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * selection fix's 244 B (#382, #387), and `integrate/batch-c`'s measured
  * 2,451 B (the table span bound's 1,984 B (#397), the shared ICU
  * formatter's 27 B (#404) and the line keys' 431 B (#401) below sum to
- * 2,442 B; see the `integrate/batch-c` reconciliation line), for
- * 14,199 B; if spike M18 confirms it, this becomes 14,279 B
+ * 2,442 B; see the `integrate/batch-c` reconciliation line), and the
+ * squatted-clocks fix's 1 B (#413, #414), for 14,200 B; if spike M18
+ * confirms it, this becomes 14,280 B
  * with no further approval. P4.10's
  * 420 B line (in the details spec) is spent by the PR that turns comments
  * on (`NEXT_PUBLIC_COMMENTS=on`): a build without the flag drops the
@@ -418,8 +419,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   #397 and #401 lines above sum to 2,442 B; together they measure
  *   2,451 B. Clean builds, no flags, on `main` at 37e9b8d: +25,709 →
  *   +28,160 B (403,597 → 406,048 B gz). 11,748 + 2,451 = 14,199.
+ * - Squatted clocks (#413, #414, `fix/guard-future-deletes-413-414`):
+ *   +1 B. The recovery (`lib/sync/overlap-recovery.ts`) is lazy and the
+ *   hint and reconnect check load with the collab session, outside the
+ *   group; the editor's chunks keep their raw sizes, and only the
+ *   minified names of the shared Yjs module's exports change. Clean
+ *   builds, no flags, on `main` at 13dfbed: +28,160 → +28,161 B.
+ *   14,199 + 1 = 14,200.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 14_199;
+export const EDITOR_CHUNK_LEDGER_BYTES = 14_200;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

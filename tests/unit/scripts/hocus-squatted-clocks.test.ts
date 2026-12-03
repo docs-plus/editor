@@ -1,0 +1,234 @@
+/**
+ * #414 against a real Hocus, with two real clients: Bob's sandbox session
+ * (`collab-session`) and an attacker's provider that writes at Bob's next
+ * clock under Bob's client id (read from awareness or a broadcast). Bob
+ * keeps typing; every case ends with Bob's text on the server, in a fresh
+ * reader's copy and in Bob's own, and Bob still syncing (no reload).
+ */
+import { afterAll, afterEach, describe, expect, it, mock } from "bun:test";
+
+import * as encoding from "lib0/encoding";
+import * as Y from "yjs";
+
+import { withClientVersion } from "@/lib/schema-version";
+import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
+import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { type SpawnedHocus, spawnHocus } from "@/tests/helpers/spawn-hocus";
+
+type ProviderModule = typeof import("@hocuspocus/provider");
+type HocuspocusModule = typeof import("@/lib/hocuspocus");
+type Provider = InstanceType<ProviderModule["HocuspocusProvider"]>;
+
+const TIMEOUT_MS = 60_000;
+const WAIT_MS = 20_000;
+
+/** A real copy of a module, outside any `mock.module` (see collab-session-refusal.test.ts). */
+function importUnmocked<T>(specifier: string): Promise<T> {
+  const file = Bun.resolveSync(specifier, import.meta.dir);
+  return import(`${file}?unmocked=${crypto.randomUUID()}`);
+}
+
+const previousProvider: ProviderModule = {
+  ...(await import("@hocuspocus/provider")),
+};
+const previousHocuspocus: HocuspocusModule = {
+  ...(await import("@/lib/hocuspocus")),
+};
+const realProvider = await importUnmocked<ProviderModule>(
+  "@hocuspocus/provider",
+);
+mock.module("@hocuspocus/provider", () => realProvider);
+const { HocuspocusProvider, WebSocketStatus } = realProvider;
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + WAIT_MS;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await Bun.sleep(25);
+  }
+}
+
+let hocus: SpawnedHocus | null = null;
+const cleanups: (() => void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  await hocus?.stop();
+  hocus = null;
+  delete window.__HOCUS_URL;
+  resetModules();
+});
+
+afterAll(() => {
+  mock.module("@hocuspocus/provider", () => previousProvider);
+  mock.module("@/lib/hocuspocus", () => previousHocuspocus);
+});
+
+/** The paragraph's text, or "" before it exists. */
+const text = (doc: Y.Doc) => {
+  const paragraph = doc.getXmlFragment("default").get(0);
+  if (!(paragraph instanceof Y.XmlElement)) return "";
+  return (paragraph.get(0) as Y.XmlText | undefined)?.toString() ?? "";
+};
+const paragraphText = (doc: Y.Doc) =>
+  (doc.getXmlFragment("default").get(0) as Y.XmlElement).get(0) as Y.XmlText;
+
+/** A provider of its own, on its own socket. */
+async function client(name: string, doc = new Y.Doc()): Promise<Provider> {
+  const provider = new HocuspocusProvider({
+    url: withClientVersion((hocus as SpawnedHocus).url),
+    name,
+    document: doc,
+  });
+  cleanups.push(() => provider.destroy());
+  await waitFor(() => provider.isSynced, `${name} synced`);
+  return provider;
+}
+
+/** What a fresh reader gets from the server now. */
+async function stored(name: string): Promise<string> {
+  const reader = new Y.Doc();
+  const provider = await client(name, reader);
+  const value = text(reader);
+  provider.destroy();
+  return value;
+}
+
+/** Sends `update` on `provider`'s socket as an ordinary update frame. */
+function sendRaw(provider: Provider, update: Uint8Array): void {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarString(encoder, provider.effectiveName);
+  encoding.writeVarUint(encoder, 0); // Sync
+  encoding.writeVarUint(encoder, 2); // update
+  encoding.writeVarUint8Array(encoder, update);
+  provider.configuration.websocketProvider.send(encoding.toUint8Array(encoder));
+}
+
+async function bobSession() {
+  hocus = await spawnHocus({});
+  window.__HOCUS_URL = hocus.url;
+  const hocuspocus = await importUnmocked<HocuspocusModule>("@/lib/hocuspocus");
+  mock.module("@/lib/hocuspocus", () => hocuspocus);
+  const sessions = await importFresh<typeof import("@/lib/collab-session")>(
+    "@/lib/collab-session",
+  );
+  const name = crypto.randomUUID();
+  const session = sessions.acquireCollabSession(name);
+  const socket = hocuspocus.getSharedHocuspocusSocket();
+  cleanups.push(() => {
+    session.provider.destroy();
+    socket.destroy();
+  });
+  await waitFor(() => session.provider.isSynced, "Bob synced");
+  const bob = session.doc;
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.insert(0, [new Y.XmlText("some text")]);
+  bob.getXmlFragment("default").insert(0, [paragraph]);
+  await waitFor(() => !session.provider.hasUnsyncedChanges, "Bob's text");
+  return { name, session, socket, bob };
+}
+
+describe("a struct planted at Bob's next clock (#414)", () => {
+  it(
+    "pending: Bob's next keystrokes land, and nobody is refused",
+    async () => {
+      const { name, session, bob } = await bobSession();
+      const attacker = await client(name);
+      // Under a parent nobody sends: pending on the server forever.
+      sendRaw(
+        attacker,
+        encodeUpdate([
+          {
+            client: bob.clientID,
+            clock: Y.getState(bob.store, bob.clientID),
+            structs: [
+              {
+                kind: "item",
+                parent: { client: 1, clock: 0 },
+                content: { k: "string", s: "ZZ" },
+              },
+            ],
+          },
+        ]),
+      );
+      await Bun.sleep(300);
+      for (const typed of ["H", "i", " "])
+        paragraphText(bob).insert(text(bob).indexOf("some"), typed);
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(text(bob)).toBe("Hi some text");
+      expect(await stored(name)).toBe("Hi some text");
+      expect(text(attacker.document)).toBe("Hi some text");
+      expect(session.rejectedReason).toBeNull();
+      const logs = (hocus as SpawnedHocus).logs();
+      expect(logs).toContain("update_overlap_cut");
+      expect(logs).not.toContain('"ws_update_overlap"');
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "integrated while Bob is offline: his session re-issues and converges",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      // Bob drops off and keeps typing.
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      paragraphText(bob).insert(0, "Hi ");
+      // Meanwhile the attacker writes at Bob's next clock, under his id.
+      const attackerDoc = new Y.Doc();
+      const attacker = await client(name, attackerDoc);
+      attackerDoc.clientID = before;
+      paragraphText(attackerDoc).insert(9, "ZZ");
+      await waitFor(() => !attacker.hasUnsyncedChanges, "attacker acked");
+      expect(await stored(name)).toBe("some textZZ");
+      void socket.connect();
+      // Refused once, re-issued under a fresh id, rejoined after backoff.
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("Hi some text");
+      expect(await stored(name)).toBe("Hi some text");
+      await waitFor(() => text(attackerDoc) === "Hi some text", "attacker");
+      expect(session.rejectedReason).toBeNull();
+      // Presence moved with the id.
+      expect(session.provider.awareness?.clientID).toBe(bob.clientID);
+
+      // And Bob keeps typing, next to his moved run too.
+      paragraphText(bob).insert(0, ">");
+      paragraphText(bob).insert(4, "all ");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(text(bob)).toBe(">Hi all some text");
+      expect(await stored(name)).toBe(">Hi all some text");
+      expect((hocus as SpawnedHocus).logs()).toContain('"kind":"placement"');
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "integrated while Bob is idle: Yjs moves him to a fresh id, presence follows",
+    async () => {
+      const { name, session, bob } = await bobSession();
+      const before = bob.clientID;
+      const attackerDoc = new Y.Doc();
+      await client(name, attackerDoc);
+      attackerDoc.clientID = before;
+      paragraphText(attackerDoc).insert(9, "ZZ");
+      await waitFor(() => bob.clientID !== before, "Bob moved");
+      expect(session.provider.awareness?.clientID).toBe(bob.clientID);
+      paragraphText(bob).insert(0, "Hi ");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("Hi some textZZ");
+      expect(text(bob)).toBe("Hi some textZZ");
+      expect(session.rejectedReason).toBeNull();
+    },
+    TIMEOUT_MS,
+  );
+});

@@ -1,4 +1,5 @@
 import { HocuspocusProvider } from "@hocuspocus/provider";
+import type { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import {
@@ -14,6 +15,15 @@ import {
   OFFLINE_EDIT_BUDGET_BYTES,
   removeLocalCopy,
 } from "@/lib/offline";
+import {
+  followClientId,
+  type OverlapHint,
+  parseOverlapHint,
+} from "@/lib/sync/overlap-hint";
+import {
+  type AcknowledgedClocks,
+  verifyOnSync,
+} from "@/lib/sync/overlap-verify";
 import {
   RETRYABLE_CLOSE_REASONS,
   RETRYABLE_STABLE_MS,
@@ -93,6 +103,10 @@ type Entry = CollabSession & {
   retryTries: number;
   retryTimer?: ReturnType<typeof setTimeout>;
   stableTimer?: ReturnType<typeof setTimeout>;
+  /** Which of this document's clocks someone else wrote first (#414). */
+  overlapHint: OverlapHint | null;
+  /** Clocks the server acknowledged, per id this session wrote (#414). */
+  acknowledged: AcknowledgedClocks;
 };
 
 function notify(entry: Entry): void {
@@ -169,6 +183,8 @@ export function acquireCollabSession(name: string): CollabSession {
     binding: null,
     listeners: new Set(),
     retryTries: 0,
+    overlapHint: null,
+    acknowledged: new Map(),
   };
   provider.on("synced", () => {
     // Save the first server copy now, not after the debounce: the tab list
@@ -177,6 +193,7 @@ export function acquireCollabSession(name: string): CollabSession {
     if (!entry.hasSynced) void entry.binding?.flush();
     entry.hasSynced = true;
     entry.offlineBytes = 0;
+    entry.overlapHint = null;
     if (entry.rejectedReason === OFFLINE_BUDGET_REASON) {
       entry.rejectedReason = null;
     }
@@ -199,6 +216,20 @@ export function acquireCollabSession(name: string): CollabSession {
     if (entry.offlineBytes > OFFLINE_EDIT_BUDGET_BYTES) {
       reject(entry, OFFLINE_BUDGET_REASON);
     }
+  });
+  // Yjs takes a fresh client id when a remote update writes at its own,
+  // and so does a re-issue (#414): presence moves with it.
+  doc.on("afterTransactionCleanup", () => {
+    if (provider.awareness) followClientId(provider.awareness, doc);
+  });
+  // A reconnect re-sends what the server took past its last acknowledgement,
+  // so someone writing those clocks first is refused, not skipped.
+  verifyOnSync(provider, doc, entry.acknowledged);
+  // Sent right before an `update_overlap` close when someone else wrote
+  // this document's next clocks first: re-issued before the rejoin.
+  provider.on("stateless", ({ payload }: { payload: string }) => {
+    const hint = parseOverlapHint(payload);
+    if (hint) entry.overlapHint = hint;
   });
   // The provider resets its count to 1 on every (re)connect and counts down
   // as the server acknowledges, so 0 means the server has everything.
@@ -255,21 +286,63 @@ function retryAfterRefusal(entry: Entry, name: string, reason: string): void {
   clearTimeout(entry.stableTimer);
   clearTimeout(entry.retryTimer);
   entry.retryTries += 1;
-  entry.provider.detach();
+  detachClosed(entry.provider);
+  const hint = reason === UPDATE_OVERLAP_REASON ? entry.overlapHint : null;
+  entry.overlapHint = null;
   if (entry.retryTries > RETRYABLE_TRIES) {
     setDirty(entry, false);
     reject(entry, reason);
     return;
   }
-  entry.retryTimer = setTimeout(() => {
-    entry.retryTimer = undefined;
+  // Detached, so the re-issue goes out with the rejoin's sync step 2.
+  const recovered = hint ? recoverFromOverlap(entry, hint) : null;
+  const rejoin = () => {
     // Edits made during the wait can run out the offline budget; that
     // pause lifts only on a sync, so rejoin through it.
     const paused =
       entry.rejectedReason !== null &&
       entry.rejectedReason !== OFFLINE_BUDGET_REASON;
     if (sessions.get(name) === entry && !paused) entry.provider.attach();
+  };
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = undefined;
+    if (recovered) void recovered.then(rejoin);
+    else rejoin();
   }, retryableDelayMs(entry.retryTries));
+}
+
+/**
+ * Detaches a provider whose document the server has just closed, without
+ * asking the server to close it again: on the shared socket, that request
+ * waits for the document's next authentication and closes the rejoin
+ * (`provider_initiated`), which nothing retries.
+ */
+function detachClosed(provider: HocuspocusProvider): void {
+  provider.configuration.websocketProvider.configuration.providerMap.delete(
+    provider.effectiveName,
+  );
+  provider.detach();
+}
+
+/**
+ * Someone else wrote this document's clocks from `hint` on first (#414):
+ * re-issues them under a fresh client id (`overlap-recovery.ts`, loaded
+ * now). A failed load leaves the plain retry, which pauses once the tries
+ * run out.
+ */
+async function recoverFromOverlap(
+  entry: Entry,
+  hint: OverlapHint,
+): Promise<void> {
+  try {
+    const { reissueClocks } = await import("@/lib/sync/overlap-recovery");
+    reissueClocks(entry.doc, hint, {
+      awareness: (entry.provider.awareness as Awareness | null) ?? null,
+      acknowledged: entry.acknowledged,
+    });
+  } catch {
+    // The retry below still runs.
+  }
 }
 
 /**

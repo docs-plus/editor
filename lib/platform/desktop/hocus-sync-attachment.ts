@@ -36,6 +36,7 @@ import type {
   SyncSignal,
 } from "@/lib/platform/sync-attachment";
 import { withClientVersion } from "@/lib/schema-version";
+import { type OverlapHint, parseOverlapHint } from "@/lib/sync/overlap-hint";
 
 /** Close reasons the server sends on purpose (`lib/sharing`, Hocus guards). */
 export const SERVER_CLOSE_REASONS: ReadonlySet<string> = new Set([
@@ -139,6 +140,8 @@ export const hocusSyncAttachment: SyncAttachment = {
       if (!done) options.onSignal(value);
     };
     let scopeView = false;
+    /** Which of this document's clocks someone else wrote first (#414). */
+    let overlapHint: OverlapHint | null = null;
     const presence = bridgeAwareness(options.awareness, options.doc);
     const provider = new HocuspocusProvider({
       websocketProvider: socket,
@@ -158,8 +161,30 @@ export const hocusSyncAttachment: SyncAttachment = {
             role: scopeView || options.role === "view" ? "view" : "edit",
           });
       },
-      onClose: ({ event }) => signal(closeSignal(event)),
+      onClose: ({ event }) => {
+        const value = closeSignal(event);
+        const hint = overlapHint;
+        overlapHint = null;
+        signal(value);
+        // The driver dials again after a backoff; the re-issue is in the
+        // document by then, and its sync step 2 carries it.
+        if (
+          hint &&
+          value.type === "REFUSED" &&
+          value.reason === "update_overlap"
+        )
+          void import("@/lib/sync/overlap-recovery")
+            .then(({ reissueClocks }) => {
+              if (!options.doc.isDestroyed)
+                reissueClocks(options.doc, hint, {
+                  awareness: options.awareness,
+                });
+            })
+            .catch(() => {});
+      },
       onStateless: ({ payload }) => {
+        const hint = parseOverlapHint(payload);
+        if (hint) overlapHint = hint;
         if (!done) options.onStateless?.(payload);
       },
     });
