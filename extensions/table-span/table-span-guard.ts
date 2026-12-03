@@ -325,6 +325,12 @@ function childOffset(parent: PMNode, index: number): number {
  * every collaborator keystroke. A remote edit elsewhere in the same table
  * makes a new table node, but the caret's own row comes back as the same
  * object (the fill caches rows), so the caret moves with its row.
+ *
+ * The depth comes from `$from`/`$to`, which for a CellSelection are its
+ * first range (one cell): a cell selection is shifted by the offset of
+ * the deepest unchanged node around that cell. Across rows that keeps it
+ * exactly; with an edit inside the selected rectangle it maps to a text
+ * range over the same cells (`main` collapsed it to a caret elsewhere).
  */
 function keptInPlace(
   oldState: EditorState,
