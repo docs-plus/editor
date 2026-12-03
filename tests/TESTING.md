@@ -168,13 +168,18 @@ Assert internal state of HeadingScale, HeadingFold, HeadingFilter, and HeadingDr
 - **Schema fuzz:** 5000 random valid operations (insert heading, delete, split, join) — verifies invariants hold after each
 - **Guard overlap fuzz** (`tests/helpers/pending-overlap-fuzz.ts`, run by `pending-overlap.test.ts`): hand-encoded hostile updates (pending structs, overlaps, collected structs, re-sends, a late client releasing what waits on it) go through `DocumentGuard` into a server document, and after every step a fresh client loading its stored state must hold the same content, as must two clients synced the way Hocus syncs them (sync step 2 without pending structs, `lib/security/sync-step2-pending.ts`) and fed every broadcast, one from the start and one synced before each step; neither may hold a pending struct. 1,500 seeds each: plain, `{ deletes: true }` (deletes over random clocks, so the server collects and splits items) and `{ deletes: true, maps: true }` (items aimed in, before and across map keys' chains, the late client setting values, #399). For a deeper run, loop `runOverlapEpisode` over more seeds in a scratch test: #399 ran 100,000 seeds with deletes, 50,000 with maps and 30,000 plain with no failure, then, with the client checks, 35,000 with deletes, 36,500 with maps and 33,000 plain
 - **Squatted clocks** (#413, #414; client ids aren't authenticated, and awareness shows each person's id and next clock):
-  - `tests/unit/lib/security/squatted-clocks.test.ts` puts the real `DocumentGuard` in front of a server document, with a viewer fed every broadcast. #413: a delete aimed at clocks nobody has written is trimmed (on update and on load), while an offline re-send's own deletes and deletes over pending structs are kept. #414:
+  - `tests/unit/lib/security/squatted-clocks.test.ts` puts the real `DocumentGuard` in front of a server document, with a viewer fed every broadcast. #413:
+    - a delete aimed at clocks nobody has written is trimmed (on update and on load), while an offline re-send's own deletes and deletes over pending structs are kept;
+    - a pending plant that matches the owner's next write (their predicted anchor, deleted content or the very character) loses its delete, and a deleted one at the start of the owner's own pending write is cut before Yjs merges the two;
+    - an honest re-send of the owner's pending structs keeps its own deletes.
+  - #414:
     - a pending plant is cut, and the owner's update lands;
-    - an integrated plant is refused with a hint, then re-issued under a fresh id;
-    - a squat made while the owner was offline is caught by the reconnect's re-send;
-    - an earlier session's id from the device copy is re-issued too;
+    - an integrated plant is refused with a hint, for its placement or, with the owner's placement, for its content (live and on the reconnect's re-send), then re-issued under a fresh id;
+    - an integrated plant with the owner's placement and deleted content, which the server can't refuse: a session running `verifyOnSync` catches its broadcast before Yjs applies it, re-issues and deletes the squatted clocks, and the server, the viewer and the owner converge; the session's own echoes, deleted since or not, never trigger it;
+    - a squat made while the owner was offline is caught by the reconnect's re-send, which stops at the server's clocks (a run past a clock the server collected would be refused);
+    - an earlier session's id from the device copy is re-issued too, and comment anchors move with the items;
     - the owner then types next to the moved run, and the server, the viewer and the owner converge.
-  - `tests/unit/scripts/hocus-squatted-clocks.test.ts` runs the same attack against a real Hocus (`spawnHocus()`), with Bob's real `collab-session` and an attacker's provider writing under Bob's id. It covers a pending plant, an integrated one made while Bob is offline (refused, re-issued, rejoined without a reload, presence following the id) and one made while he is idle (Yjs moves him itself). Each case ends with Bob typing and his text stored.
+  - `tests/unit/scripts/hocus-squatted-clocks.test.ts` runs the same attack against a real Hocus (`spawnHocus()`), with Bob's real `collab-session` and an attacker's provider writing under Bob's id. It covers a pending plant, an integrated one made while Bob is offline (refused, re-issued, rejoined without a reload, presence following the id), one with Bob's placement and deleted content whose broadcast is held while he types (his session catches it) and one made while he is idle (Yjs moves him itself). Each case ends with Bob typing and his text stored.
 
 ### Web library storage (`tests/unit/lib/platform/web/library/`)
 

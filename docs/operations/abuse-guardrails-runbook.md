@@ -167,8 +167,9 @@ Search logs for these JSON event names:
   `ip` is the victim's, not the forger's; it stops once that copy reloads
   from the server or expires (14 days).
 - `ws_update_overlap` (an update rewrote clocks the server has integrated
-  for its client with another placement or content (`kind: "placement"`),
-  or ran past a collected clock (`kind: "collected"`); closed with `4423`
+  for its client with another placement (`kind: "placement"`), or with the
+  same placement and other live content (`kind: "content"`), or ran past a
+  collected clock (`kind: "collected"`); closed with `4423`
   `update_overlap`). Nothing of a refused update is applied.
   - Retries: clients rejoin with backoff at most five times in a row, then
     pause.
@@ -176,17 +177,25 @@ Search logs for these JSON event names:
     same clocks, and recovers on the next try. It also sees it when
     someone wrote its next clocks first (#414: client ids aren't
     authenticated, and awareness shows each person's id and next clock).
-  - Recovery from a squat: a `placement` refusal first sends the client a
-    stateless hint with the client id and the first squatted clock. The
-    client moves its own items from that clock to a fresh client id
-    (`lib/sync/overlap-recovery.ts`), queues a delete of whatever the
-    server holds at those clocks, and rejoins. The person keeps every edit
+  - Recovery from a squat: a `placement` or `content` refusal first sends
+    the client a stateless hint with the client id and the first squatted
+    clock. The client moves its own items from that clock to a fresh
+    client id (`lib/sync/overlap-recovery.ts`), queues a delete of
+    whatever the server holds at those clocks, and rejoins. Comment
+    anchors on the moved text move with it. The person keeps every edit
     and needs no reload.
   - Squats while away: a session also re-sends, on every reconnect, its
-    own clocks the server holds past their last acknowledgement
-    (`lib/sync/overlap-verify.ts`). A squat made while it was offline is
-    then refused with a hint like a live one, instead of being skipped.
-    In that case the logged `ip` is the victim's.
+    own clocks the server holds past their last acknowledgement, up to
+    the server's state (`lib/sync/overlap-verify.ts`). A squat made while
+    it was offline is then refused with a hint like a live one, instead of
+    being skipped. In that case the logged `ip` is the victim's.
+  - Squats the server can't see: a plant with the person's own placement
+    and deleted content agrees with anything they write there, so their
+    frames are skipped as repeats, with no line at all. The session
+    catches it instead: it compares every update it receives under an id
+    it wrote with its own items at those clocks, before Yjs applies it,
+    and on a mismatch re-issues at once and sends a delete over the
+    squatted clocks. Nothing is logged on the server for it.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
     reconnecting. A squatter who plants at every fresh id can still pause
@@ -195,26 +204,34 @@ Search logs for these JSON event names:
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.
-- `update_overlap_cut` (an update rewrote clocks the server held only
-  pending for its client, with another placement or content: Hocus cut the
-  held structs from the first conflicting clock on, `dropped` clocks, and
-  applied the update; `ip` is the sender's). Pending structs are only held
+- `update_overlap_cut` (an update overlapped structs the server held only
+  pending for its client without repeating them exactly: Hocus cut the
+  held structs from the first such clock on, `dropped` clocks, and applied
+  the update; `ip` is the sender's). `kind: "conflict"`: another placement
+  or content, a struct someone planted at the sender's next clocks (#414).
+  `kind: "deleted"`: alike but for deleted content on one side, which a
+  plant aimed at a person's predicted anchor looks like (#413), and so
+  does an honest re-send of the sender's own pending structs deleted
+  since; that one re-adds them at once. Pending structs are only held
   until their parent arrives, nobody else has them, and an honest client's
-  own update wins over a struct someone planted at its next clocks (#414).
-  It used to be refused (`ws_update_overlap`), which locked the owner out.
-  One line per squat is expected; a steady stream for one document means
-  someone keeps planting.
+  own update wins over a struct planted there. It used to be refused
+  (`ws_update_overlap`), which locked the owner out. One line per squat is
+  expected; a steady stream for one document means someone keeps
+  planting.
 - `pending_deletes_trimmed` (Hocus dropped deletes Yjs held pending over
-  clocks no pending struct holds, `dropped` clocks, after an update
-  (`phase: "update"`, with the sender's `ip`) or when a stored document
-  loaded (`phase: "load"`)). #413: such a delete waits for clocks another
-  person hasn't written yet and deletes their keystrokes as they land. An
-  honest client deletes only what it holds, so it never makes one. It can
-  relay one, though: Yjs puts a document's pending deletes in every
-  encoded state. Examples are a device copy synced from an older server,
-  and a session that gave up squatted clocks (#414), whose queued delete
-  covers clocks the server never got. So trimming never refuses. A line
-  without such a recovery or old copy nearby means someone aimed deletes
+  clocks no pending struct holds, or over clocks the incoming update
+  writes, `trimmed` clocks, before or after an update (`phase: "update"`,
+  with the sender's `ip`) or when a stored document loaded
+  (`phase: "load"`)). #413: such a delete waits for clocks another person
+  hasn't written yet and deletes their keystrokes as they land, even
+  over a struct planted there to hold it. An honest client deletes only
+  what it holds, so it never makes one. It can relay one, though: Yjs puts
+  a document's pending deletes in every encoded state. Examples are a
+  device copy synced from an older server, a session that gave up
+  squatted clocks (#414), whose queued delete covers clocks the server
+  never got, and a re-send of the sender's own pending structs, whose own
+  deletes come back with it. So trimming never refuses. A line without
+  such a recovery, old copy or re-send nearby means someone aimed deletes
   at another person's next clocks.
 - `document_store_dropped_pending` (a document's state wouldn't load with the
   structs Yjs held pending, so Hocus stored it without them and dropped them

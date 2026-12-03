@@ -23,27 +23,58 @@ since the previous tag.
   refusing, the way it cuts other forged pending input, because honest
   clients relay pending deletes in their encoded state. Sync step 2 no
   longer sends the server's pending deletes either.
+  - A pending struct planted where the person types next, matching their
+    write (their predicted anchor with deleted content, or the very
+    character), no longer keeps such a delete alive. Before an update is
+    applied,
+    Hocus drops pending deletes over every clock it writes, and cuts
+    pending structs it overlaps unless it repeats them exactly. An honest
+    re-send carries its own deletes, and an exact repeat (an old device
+    copy relaying pending structs) stays.
 - **A struct planted at someone's next clock (#414):** every update of
   theirs then overlapped it and was refused, so they lost each later edit
   until they reloaded, after five tries.
   - Pending plant: Hocus now cuts a pending plant and applies their update
-    (`update_overlap_cut`).
+    (`update_overlap_cut`, with a `kind`).
   - Integrated plant: Hocus still refuses (`ws_update_overlap`, with a
     `kind`), first sending the client a hint with the squatted client id
-    and clock. The session then moves its own items from that clock to a
+    and clock. That now includes a plant with the person's own placement
+    and other live content (`kind: "content"`), which used to be skipped
+    silently. The session then moves its own items from that clock to a
     fresh client id (`lib/sync/overlap-recovery.ts`), deletes what the
     server holds there, and rejoins. Every edit survives, with no reload,
-    and presence follows the new id.
+    and presence and comment anchors follow the new id.
+  - A plant with the person's own placement and deleted content agrees
+    with anything, so Hocus skips their frames there. The session now
+    checks each update it receives under an id it wrote against its own
+    items, before Yjs applies it, and on a mismatch re-issues at once and
+    deletes the squatted clocks on the server. An update holding only
+    someone else's structs is ruled out from its header, undecoded.
   - Squats made while a session was offline: a reconnect now re-sends the
     session's clocks the server holds past their last acknowledgement
-    (`lib/sync/overlap-verify.ts`). These squats used to be skipped, leaving
-    the person's copy apart from everyone else's for good; now they are
-    refused with a hint.
-  - The sandbox and the web `/s/` view do all three. The desktop app
-    re-issues on a hint.
+    (`lib/sync/overlap-verify.ts`), up to the server's state, so a run
+    past a clock the server collected isn't refused. These squats used to
+    be skipped, leaving the person's copy apart from everyone else's for
+    good; now they are refused with a hint.
+  - The sandbox and the web `/s/` view do all of this. The desktop app
+    re-issues on a hint only.
 - Rejoining after `update_overlap` no longer asks the server to close the
   document again; on the shared socket that close waited and ended the
   rejoin (`provider_initiated`).
+
+#### Known gaps
+
+- A plant with the person's placement and deleted content, made while
+  they're offline: their frames there are skipped and, on reconnect, the
+  server's delete set deletes them on their side too. The copies agree,
+  but those keystrokes are lost, and it looks like someone deleting their
+  text.
+- Desktop has no reconnect re-send or receive check yet.
+- With Redis across several Hocus instances, a plant and the person's
+  write reaching different instances can still leave the copies apart.
+  This predates the change.
+- A squatter who plants again at every fresh id can still pause one person
+  after five tries.
 
 #### Deploy
 
