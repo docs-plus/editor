@@ -425,7 +425,7 @@ export function buildDocumentEditorExtensions({
     TableKit.configure({ table: false, tableCell: false, tableHeader: false }),
     SpanSafeTableCell,
     SpanSafeTableHeader,
-    TableSpanGuard,
+    TableSpanGuard.configure({ canWrite }),
     Markdown.configure({ marked: createLinearMarked() }),
     // After every existing mark, so their ranks stay put (spec §3).
     TextColor,

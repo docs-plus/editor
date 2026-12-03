@@ -93,6 +93,132 @@ since the previous tag.
 - Hocus and the web client deploy together as usual. An older client
   ignores the hint and keeps today's behaviour.
 
+### Tests: the paste rules' growth check measures the fastest of three
+
+#### Fixed
+
+- `paste-rule-budget.spec.ts` "the rules' cost grows linearly" took one
+  plain paste from one paste with the rules, at 32 KB and 64 KB. On a
+  busy runner the plain paste alone could take as long, so the 32 KB cost
+  hit its 1 ms floor and the ratio became the 64 KB time (69.9 and 105
+  against a limit of 3 in #420's merge queue runs). It now takes the
+  fastest of three of each; the check is unchanged.
+
+### Production turns on the features that landed dark
+
+#### Changed
+
+- **Production feature flags live in git:** `deploy/production.env`
+  holds the build-time switches production turns on, one comment each,
+  and only public values (`tests/unit/ci/production-env.test.ts` allows
+  only its listed keys, each with a short flag value, and checks that only
+  `scripts/deploy.sh` reads the file). `deploy.sh` copies it from the
+  build checkout to `.env.production.local` before `bun run build`;
+  Next.js ranks that above the host's `.env.production`, which keeps its
+  own values (Hocus URL, site URL, GA id, privacy contacts). Code defaults
+  stay off, so CI, the e2e suites and the nightly production build are
+  unchanged.
+- **On in production:** live shares (`NEXT_PUBLIC_SHARES`), comments
+  (`NEXT_PUBLIC_COMMENTS=on`), smart chips (`NEXT_PUBLIC_DOC_CHIPS`),
+  presence (`NEXT_PUBLIC_PRESENCE`), the web Settings dialog
+  (`NEXT_PUBLIC_WEB_SETTINGS`), touch organise
+  (`NEXT_PUBLIC_TOUCH_ORGANISE`), tablet input
+  (`NEXT_PUBLIC_TABLET_INPUT`), phone autocorrect
+  (`NEXT_PUBLIC_PROSE_AUTOCORRECT=on`) and the product pages `/download`
+  and `/releases` (`NEXT_PUBLIC_PRODUCT_PAGES`).
+- **Held (owner, 2026-12-03):** My documents stays off
+  (`NEXT_PUBLIC_LIBRARY=0`) until it has its own origin (`LIBRARY_HOST`,
+  D11): on the sandbox's origin the sandbox's scripts could read it.
+- **Hocus in production** (`ecosystem.config.cjs`): `HOCUS_SHARES=on`,
+  `HOCUS_ASSETS=readonly` (no uploads: no shipped web client uploads share
+  images, so `on` would only serve scripted clients),
+  `HOCUS_COMMENTS=on` and `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus`.
+- **Known gaps, turned on anyway (owner):** `/download` says the desktop
+  app isn't out yet and offers no download, `/releases` and its feed are
+  empty, the product pages' My documents links point to
+  `my.tiny.docs.plus`, which has no DNS yet, and the sandbox intro,
+  `llms.txt` and `/download` still describe My documents while it is
+  held. Smart chips (`NEXT_PUBLIC_DOC_CHIPS`) show nowhere until it is on.
+- `scripts/deploy.sh` builds on the code defaults when the deployed commit
+  has no `deploy/production.env`, so a revert or rollback still deploys.
+- Docs: the deploy runbook's new "Production feature flags" section (how
+  to turn one off again), the README's configuration tables and the share
+  takedown runbook say where production's values live.
+
+**Deploy:** two deploys of the merge commit, because `deploy.sh` changes
+apply from the deploy after the one that pulls them in.
+1. Before merging, on the host: check the `ws.tiny.docs.plus` Traefik
+   route sends every path and method to Hocus (`/api/shares/*`, PUT
+   included), that `dirname(DB_PATH)/assets` has room for
+   `MAX_ASSET_STORE_BYTES` with more than 1 GiB free
+   (`SHARE_DISK_MIN_FREE_BYTES`), and that the host backup copies
+   `dirname(DB_PATH)/assets` along with `db.sqlite` (P4.4d Deploy note:
+   `rsync --ignore-existing` plus `VACUUM INTO`). Optionally create the operator token
+   (share takedown runbook §3a) and set up `SHARE_ALERT_WEBHOOK_URL`.
+2. Merge. The automatic deploy restarts Hocus with shares and comments
+   on and share images read-only, and builds Next.js **without** the flags (the live
+   checkout's old `deploy.sh` runs).
+3. Deploy the same commit again: `gh workflow run deploy.yml`. Its log
+   shows `- Environments: .env.production.local, .env.production` in the
+   build, and the site then serves the flags.
+4. Check: `curl -s https://ws.tiny.docs.plus/api/info` lists
+   `"features":{"shares":"on","comments":"on","assets":"readonly"}`;
+   `/releases` and `/download` answer 200 (both 404 with the flag off);
+   `/s/<a uuid>` shows the share handoff (404 with the flag off).
+5. To turn one feature off later: its line in `deploy/production.env` (or
+   its Hocus mode in `ecosystem.config.cjs`) in a pull request, then one
+   deploy.
+
+### Fix: a ragged table is filled once, not on every remote keystroke (#415)
+
+#### Fixed
+
+- **A collaborator's keystroke took 9–14 s in a writable window holding a
+  large ragged table (#415):** prosemirror-tables' `fixTables` fills a
+  short row with a step of its own, and y-tiptap hands the raw table
+  back, as Yjs holds it, on every remote change until the window's next
+  local edit writes the fill, so each keystroke refilled it, and Tiptap's
+  `getChangedRanges` is quadratic in steps too. `TableSpanGuard` now
+  fills a changed table the way `fixTable` does (same cells, same places,
+  the same attribute fixes; `extensions/table-span/table-fill.ts`) in its
+  one replace step, and keeps each raw table's whole fix and each raw
+  row's fill, so a remote change that leaves the table alone gets the
+  same node back and one in a cell refills only its row. The selection
+  is mapped through the inserted cells. At 14,000 short rows with two
+  windows open, a remote keystroke takes about 335 ms instead of
+  9.4–9.9 s; at 7,000 rows it costs what the same table already whole
+  does (about 130 ms). Read-only windows still show short rows short.
+- **The caret left a filled cell on each remote keystroke:** y-tiptap
+  restores a remote change's selection through its copy of the table as
+  Yjs holds it, short rows and all, so a caret in a cell the window had
+  filled in moved two rows on. The caret now moves with the deepest
+  node around it that is unchanged: its table when the change was
+  elsewhere, its row when a collaborator edited another row of the same
+  table. Undo and redo keep y-tiptap's selection, where the undone edit
+  was. A remote edit in the caret's own row still moves it, as on `main`.
+- Nothing new reaches Yjs: the fill is still written with the window's
+  next local edit, never from a remote change, so two windows that fill
+  the same table at once can't add its cells twice. Writing it from
+  every window as soon as it fills would: Yjs keeps both windows'
+  inserts, the doubled row makes every other row short, and each window
+  would fill those again. Editor chunk: +1,145 B gz.
+
+#### Tests
+
+- `tests/unit/extensions/table-fill.test.ts` (serial: timing budget):
+  `fillTable` matches `fixTables` on every problem shape and 300 seeded
+  random tables; one step, the same node, no Yjs update and no undo
+  entry per remote change; the caret in short rows, filled cells and a
+  nested table's filled cell, while another row of its table changes,
+  and after undo; a remote cell edit refilling one row;
+  read-only windows; the next local edit writing the fill once; pasted
+  short and nested tables; two windows filling at once converging; and a
+  remote keystroke over 8,000 short rows under 250 ms (5.2 s before).
+- `table-fill.spec.ts`: two writable windows get a raw table of 14,000
+  short rows at once, fill it without writing it and take each remote
+  keystroke within 1.5 s (CI 4.5 s); at 2,000 rows they edit in turn,
+  match, and Yjs holds every row with two cells, none twice.
+
 ### Tests: two notice checks read the status pill only
 
 #### Fixed
