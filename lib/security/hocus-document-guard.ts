@@ -1009,9 +1009,9 @@ export class DocumentGuard implements Extension {
 
   /**
    * Closes with `update_overlap` (retryable): see {@link UPDATE_OVERLAP}.
-   * For a `placement` conflict, first tells the sender which of its
-   * clocks someone else wrote (`lib/sync/overlap-hint.ts`); the hint goes
-   * on the same socket, so it arrives before the close.
+   * For a `placement` or `content` conflict, first tells the sender which
+   * of its clocks someone else wrote (`lib/sync/overlap-hint.ts`); the
+   * hint goes on the same socket, so it arrives before the close.
    */
   private refuseOverlap(
     requestHeaders: beforeHandleMessagePayload["requestHeaders"],
@@ -1024,7 +1024,7 @@ export class DocumentGuard implements Extension {
       documentName,
       kind,
     });
-    if (kind === "placement")
+    if (kind === "placement" || kind === "content")
       connection?.sendStateless?.(encodeOverlapHint({ client, clock }));
     throw UPDATE_OVERLAP;
   }

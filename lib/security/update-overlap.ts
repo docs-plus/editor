@@ -31,7 +31,8 @@ import {
  * live update and sync step 2, merged offline updates) repeat the same item
  * chain, perhaps cut at other clocks, and content it deleted since may come
  * back as deleted content. So an overlap with integrated structs is
- * allowed when both sides place every shared clock the same way
+ * allowed when both sides place every shared clock the same way and, where
+ * both still hold it, hold the same content there
  * (`lib/sync/struct-agreement.ts`).
  *
  * Client ids aren't authenticated, so the first writer of a clock wins
@@ -47,10 +48,10 @@ import {
  *   `update_overlap`, which clients retry a few times with backoff: a
  *   fresh sync step 2 diffs against the server's new state vector, so an
  *   honest client recovers in one reconnect, and an attacker looping runs
- *   out of tries. A `placement` conflict ({@link OverlapConflict}) means
- *   someone else wrote that clock first; the server tells the sender
- *   where, and the client re-issues its clocks from there under a fresh
- *   client id (`lib/sync/overlap-recovery.ts`).
+ *   out of tries. A `placement` or `content` conflict
+ *   ({@link OverlapConflict}) means someone else wrote that clock first;
+ *   the server tells the sender where, and the client re-issues its clocks
+ *   from there under a fresh client id (`lib/sync/overlap-recovery.ts`).
  */
 
 type Raw = Y.Item | Y.GC;
@@ -65,13 +66,15 @@ export type OverlapConflict = {
    *   placement. Honest replicas never disagree on a placement, so someone
    *   else wrote it first (a squatter, #414): the sender's clocks from here
    *   on are not on the server.
+   * - `content`: the same, with the same placement and other content. Only
+   *   compared where both still hold it: a delete collects it.
    * - `collected`: the update runs past a clock the server collected. An
    *   honest re-send racing a concurrent delete lands here too.
    * - `pending`: against the structs Yjs holds pending. The guard cuts
    *   those first ({@link pendingOverlapCuts}), so it sees this only as a
    *   backstop.
    */
-  kind: "placement" | "collected" | "pending";
+  kind: "placement" | "content" | "collected" | "pending";
 };
 
 /** Decoded pending structs, per pending update. */
@@ -150,6 +153,14 @@ function integratedConflict(
       )
     )
       return { client, clock: at, kind: "placement" };
+    if (isCollected(incoming) || isCollected(server)) continue;
+    const differs = firstContentDifference(
+      incoming,
+      server,
+      at,
+      Math.min(shared, server.id.clock + server.length),
+    );
+    if (differs !== null) return { client, clock: differs, kind: "content" };
   }
   return null;
 }
@@ -276,8 +287,8 @@ export function hasConflictingOverlap(
  * the deletes over it. Nobody else holds it, and an honest owner whose
  * pending structs are cut this way re-sends them, deletes and all, from
  * its device copy; if the attacker's copy integrated meanwhile, that
- * re-send is a `placement` conflict, which the owner recovers from under
- * a fresh client id.
+ * re-send is a `placement` or `content` conflict, which the owner recovers
+ * from under a fresh client id.
  *
  * An exact repeat stays: a device copy synced before sync step 2 left
  * pending structs out (#399) relays them, and cut, they would be checked

@@ -602,6 +602,52 @@ describe("a struct planted at someone's next clock (#414)", () => {
     }
   });
 
+  it("integrated with the owner's placement: refused for its content", async () => {
+    const { server, viewer, send, reconnect, hints, logged, done } =
+      await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const acknowledged: AcknowledgedClocks = new Map();
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(9, "a"))),
+      ).toBe("ok");
+      acknowledge(bob, acknowledged);
+      // Planted where Bob types next, as he would place it.
+      const planted = encodeUpdate([
+        {
+          client: BOB,
+          clock: 1,
+          structs: [
+            {
+              kind: "item",
+              ...predictedAnchor(1),
+              content: { k: "string", s: "ZZ" },
+            },
+          ],
+        },
+      ]);
+      expect(await send(planted)).toBe("ok");
+      // Live, before the broadcast reaches him: refused, with a hint.
+      const typed = captured(bob, () => paragraphText(bob).insert(10, "b"));
+      expect(await send(typed)).toBe("update_overlap");
+      expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+      expect(logged("ws_update_overlap")).toMatchObject([{ kind: "content" }]);
+      // Offline instead: the reconnect's re-send is refused the same way.
+      paragraphText(bob).insert(11, "c");
+      hints.length = 0;
+      expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
+      expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+
+      reissueClocks(bob, hints[0], { acknowledged });
+      expect(await reconnect(bob, acknowledged)).toBe("ok");
+      for (const doc of [server, viewer, bob])
+        expect(text(doc)).toBe("some textabc");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
   it("an earlier session's id from the device copy is re-issued too", async () => {
     const { server, viewer, send, reconnect, hints, done } = await hub();
     try {
