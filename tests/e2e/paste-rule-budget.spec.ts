@@ -151,23 +151,36 @@ test.describe("paste rule budget", () => {
     "every rule lines": "**b** *i* `c` ~~s~~ ==h== https://x.y/\n",
   };
 
-  /** What the paste rules add to a plain paste of `line` filled to `size`. */
+  /**
+   * What the paste rules add to a plain paste of `line` filled to `size`:
+   * the fastest of three plain pastes from the fastest of three with the
+   * rules. One of each measured noise: on a busy runner the plain paste
+   * alone could take as long as the rules' one, and the 1 ms floor then
+   * turned the growth ratio into the 64 KB time (#420's merge queue).
+   */
   async function ruleCost(page: Page, line: string, size: number) {
     const text = fill(line, size);
-    await openDoc(page);
-    const plain = await plainPaste(
-      page,
-      text.replace(/[`*~=]|https:\/\//g, ""),
-    );
-    await openDoc(page);
-    const result = await plainPaste(page, text);
-    return { ms: Math.max(1, result.ms - plain.ms), marks: result.marks };
+    const plainText = text.replace(/[`*~=]|https:\/\//g, "");
+    let plain = Number.POSITIVE_INFINITY;
+    let result: PasteResult | undefined;
+    for (let run = 0; run < 3; run += 1) {
+      await openDoc(page);
+      plain = Math.min(plain, (await plainPaste(page, plainText)).ms);
+      await openDoc(page);
+      const next = await plainPaste(page, text);
+      if (!result || next.ms < result.ms) result = next;
+    }
+    if (!result) throw new Error("no paste measured");
+    return { ms: Math.max(1, result.ms - plain), marks: result.marks };
   }
 
   for (const [name, line] of Object.entries(lineShapes)) {
     test(`64 KB of ${name}: the rules' cost grows linearly`, async ({
       page,
     }) => {
+      // Twelve documents opened and pasted into (three of each kind, at
+      // two sizes).
+      test.setTimeout(150_000);
       const half = await ruleCost(page, line, 32 * KB);
       const full = await ruleCost(page, line, 64 * KB);
       expect(

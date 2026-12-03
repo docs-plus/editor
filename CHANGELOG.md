@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Tests: the paste rules' growth check measures the fastest of three
+
+#### Fixed
+
+- `paste-rule-budget.spec.ts` "the rules' cost grows linearly" took one
+  plain paste from one paste with the rules, at 32 KB and 64 KB. On a
+  busy runner the plain paste alone could take as long, so the 32 KB cost
+  hit its 1 ms floor and the ratio became the 64 KB time (69.9 and 105
+  against a limit of 3 in #420's merge queue runs). It now takes the
+  fastest of three of each; the check is unchanged.
+
 ### Production turns on the features that landed dark
 
 #### Changed
