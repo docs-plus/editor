@@ -1,0 +1,128 @@
+/**
+ * deploy/production.env holds the feature flags production turns on.
+ * scripts/deploy.sh builds with it as `.env.production.local`, so every
+ * value in it is inlined into public JavaScript and the file is in git: it
+ * may hold only the allowlisted build switches below, each a short flag
+ * value, so a secret can never land there. Only deploy.sh may read it: CI,
+ * the e2e suites and the nightly production build run on the code defaults.
+ */
+import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+const ROOT = process.cwd();
+const FLAGS_PATH = "deploy/production.env";
+const flagsSource = readFileSync(path.join(ROOT, FLAGS_PATH), "utf8");
+const deployScript = readFileSync(path.join(ROOT, "scripts/deploy.sh"), "utf8");
+
+/** Keys the file may set, with the values each may take. */
+const ALLOWED: Record<string, readonly string[]> = {
+  NEXT_PUBLIC_LIBRARY: ["0", "1"],
+  // Not NEXT_PUBLIC_: next.config.ts's guard for the library on the
+  // sandbox's origin, read only while building.
+  LIBRARY_ALLOW_SHARED_ORIGIN: ["1"],
+  NEXT_PUBLIC_SHARES: ["0", "1"],
+  NEXT_PUBLIC_COMMENTS: ["on", "off"],
+  NEXT_PUBLIC_DOC_CHIPS: ["0", "1"],
+  NEXT_PUBLIC_PRESENCE: ["0", "1"],
+  NEXT_PUBLIC_WEB_SETTINGS: ["0", "1"],
+  NEXT_PUBLIC_TOUCH_ORGANISE: ["0", "1"],
+  NEXT_PUBLIC_TABLET_INPUT: ["0", "1"],
+  NEXT_PUBLIC_PROSE_AUTOCORRECT: ["on", "caps", "off"],
+  NEXT_PUBLIC_PRODUCT_PAGES: ["0", "1"],
+};
+
+/** The file's assignments, in order; throws on any other non-comment line. */
+function parseFlags(source: string): [string, string][] {
+  return source
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => {
+      const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
+      if (!match) throw new Error(`${FLAGS_PATH}: not KEY=value: ${line}`);
+      return [match[1], match[2]];
+    });
+}
+
+const git = (...args: string[]) =>
+  Bun.spawnSync(["git", ...args], { cwd: ROOT });
+
+describe(FLAGS_PATH, () => {
+  const flags = parseFlags(flagsSource);
+
+  it("sets only allowlisted keys, once each, to an allowed flag value", () => {
+    expect(flags.length).toBeGreaterThan(0);
+    const keys = flags.map(([key]) => key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const [key, value] of flags) {
+      expect({ key, allowed: key in ALLOWED }).toEqual({ key, allowed: true });
+      expect({ key, value, ok: ALLOWED[key].includes(value) }).toEqual({
+        key,
+        value,
+        ok: true,
+      });
+    }
+  });
+
+  it("never names a secret-shaped or server-side key", () => {
+    for (const [key] of flags) {
+      expect(key).not.toMatch(/SECRET|TOKEN|KEY|PASSWORD|WEBHOOK|HASH/);
+      expect(key).not.toMatch(/^(HOCUS|SHARE|ASSET|DB|PURGE)_/);
+    }
+  });
+
+  it("is tracked and never ignored as an env file", () => {
+    expect(path.basename(FLAGS_PATH)).not.toMatch(/^\.env/);
+    // check-ignore exits 1 when the path is not ignored.
+    expect(git("check-ignore", "-q", FLAGS_PATH).exitCode).toBe(1);
+  });
+
+  it("is read only by scripts/deploy.sh", () => {
+    const readers = git(
+      "grep",
+      "-lF",
+      "production.env",
+      "--",
+      ".",
+      ":!*.md",
+      ":!tests/unit/ci/",
+      ":!deploy/",
+      ":!ecosystem.config.cjs",
+    )
+      .stdout.toString()
+      .split("\n")
+      .filter(Boolean);
+    // ecosystem.config.cjs only names it in a comment; deploy.sh copies it.
+    expect(readers).toEqual(["scripts/deploy.sh"]);
+    expect(
+      readFileSync(path.join(ROOT, "ecosystem.config.cjs"), "utf8"),
+    ).not.toMatch(/require\([^)]*production\.env/);
+  });
+});
+
+describe("scripts/deploy.sh feature flags", () => {
+  const copyHost = 'cp .env.production "$BUILD_DIR/"';
+  const copyFlags = `cp "$BUILD_DIR/${FLAGS_PATH}" "$BUILD_DIR/.env.production.local"`;
+  const build = '(cd "$BUILD_DIR" && bun run build)';
+
+  it("copies the commit's flags to .env.production.local before the build", () => {
+    expect(deployScript).toContain(copyFlags);
+    expect(deployScript.indexOf(copyHost)).toBeLessThan(
+      deployScript.indexOf(copyFlags),
+    );
+    expect(deployScript.indexOf(copyFlags)).toBeLessThan(
+      deployScript.indexOf(build),
+    );
+  });
+
+  // From the build checkout, which is at the deployed commit: the live
+  // checkout is fast-forwarded only after the build.
+  it("reads the flags from the build checkout, never the live one", () => {
+    const commands = deployScript
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("#"))
+      .filter((line) => line.includes("production.env"));
+    expect(commands).toEqual([copyFlags]);
+  });
+});

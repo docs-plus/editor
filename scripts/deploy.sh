@@ -10,7 +10,9 @@
 # to deploy; it can also be passed as the first argument when run by hand.
 # Steps (docs/operations/deploy-runbook.md):
 #   1. fast-forward the live checkout to the commit and install;
-#   2. build Next.js in a second checkout (the live site keeps serving);
+#   2. build Next.js in a second checkout (the live site keeps serving),
+#      with the host's .env.production and the commit's feature flags
+#      (deploy/production.env, as .env.production.local);
 #   3. restart Hocus (it runs from source), then swap the build in and
 #      restart Next.js, keeping the previous build in .next.prev;
 #   4. check both answer, and put the previous build back if Next.js does not;
@@ -106,6 +108,10 @@ cleanup() {
 trap cleanup EXIT
 (cd "$BUILD_DIR" && install_deps)
 cp .env.production "$BUILD_DIR/"
+# The feature flags production turns on (deploy/production.env, from the
+# commit being built). Next.js ranks .env.production.local above the host's
+# .env.production, which keeps its other values.
+cp "$BUILD_DIR/deploy/production.env" "$BUILD_DIR/.env.production.local"
 (cd "$BUILD_DIR" && bun run build)
 
 log "Updating the live checkout"
