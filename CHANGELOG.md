@@ -9,6 +9,71 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Production turns on the features that landed dark
+
+#### Changed
+
+- **Production feature flags live in git:** `deploy/production.env`
+  holds the build-time switches production turns on, one comment each,
+  and only public values (`tests/unit/ci/production-env.test.ts` allows
+  only its listed keys, each with a short flag value, and checks that only
+  `scripts/deploy.sh` reads the file). `deploy.sh` copies it from the
+  build checkout to `.env.production.local` before `bun run build`;
+  Next.js ranks that above the host's `.env.production`, which keeps its
+  own values (Hocus URL, site URL, GA id, privacy contacts). Code defaults
+  stay off, so CI, the e2e suites and the nightly production build are
+  unchanged.
+- **On in production:** live shares (`NEXT_PUBLIC_SHARES`), comments
+  (`NEXT_PUBLIC_COMMENTS=on`), smart chips (`NEXT_PUBLIC_DOC_CHIPS`),
+  presence (`NEXT_PUBLIC_PRESENCE`), the web Settings dialog
+  (`NEXT_PUBLIC_WEB_SETTINGS`), touch organise
+  (`NEXT_PUBLIC_TOUCH_ORGANISE`), tablet input
+  (`NEXT_PUBLIC_TABLET_INPUT`), phone autocorrect
+  (`NEXT_PUBLIC_PROSE_AUTOCORRECT=on`) and the product pages `/download`
+  and `/releases` (`NEXT_PUBLIC_PRODUCT_PAGES`).
+- **Held (owner, 2026-12-03):** My documents stays off
+  (`NEXT_PUBLIC_LIBRARY=0`) until it has its own origin (`LIBRARY_HOST`,
+  D11): on the sandbox's origin the sandbox's scripts could read it.
+- **Hocus in production** (`ecosystem.config.cjs`): `HOCUS_SHARES=on`,
+  `HOCUS_ASSETS=readonly` (no uploads: no shipped web client uploads share
+  images, so `on` would only serve scripted clients),
+  `HOCUS_COMMENTS=on` and `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus`.
+- **Known gaps, turned on anyway (owner):** `/download` says the desktop
+  app isn't out yet and offers no download, `/releases` and its feed are
+  empty, the product pages' My documents links point to
+  `my.tiny.docs.plus`, which has no DNS yet, and the sandbox intro,
+  `llms.txt` and `/download` still describe My documents while it is
+  held. Smart chips (`NEXT_PUBLIC_DOC_CHIPS`) show nowhere until it is on.
+- `scripts/deploy.sh` builds on the code defaults when the deployed commit
+  has no `deploy/production.env`, so a revert or rollback still deploys.
+- Docs: the deploy runbook's new "Production feature flags" section (how
+  to turn one off again), the README's configuration tables and the share
+  takedown runbook say where production's values live.
+
+**Deploy:** two deploys of the merge commit, because `deploy.sh` changes
+apply from the deploy after the one that pulls them in.
+1. Before merging, on the host: check the `ws.tiny.docs.plus` Traefik
+   route sends every path and method to Hocus (`/api/shares/*`, PUT
+   included), that `dirname(DB_PATH)/assets` has room for
+   `MAX_ASSET_STORE_BYTES` with more than 1 GiB free
+   (`SHARE_DISK_MIN_FREE_BYTES`), and that the host backup copies
+   `dirname(DB_PATH)/assets` along with `db.sqlite` (P4.4d Deploy note:
+   `rsync --ignore-existing` plus `VACUUM INTO`). Optionally create the operator token
+   (share takedown runbook §3a) and set up `SHARE_ALERT_WEBHOOK_URL`.
+2. Merge. The automatic deploy restarts Hocus with shares and comments
+   on and share images read-only, and builds Next.js **without** the flags (the live
+   checkout's old `deploy.sh` runs).
+3. Deploy the same commit again: `gh workflow run deploy.yml`. Its log
+   shows `- Environments: .env.production.local, .env.production` in the
+   build, and the site then serves the flags.
+4. Check: `curl -s https://ws.tiny.docs.plus/api/info` lists
+   `"features":{"shares":"on","comments":"on","assets":"readonly"}`;
+   `/releases` and `/download` answer 200 (both 404 with the flag off);
+   `/s/<a uuid>` shows the share handoff (404 with the flag off).
+5. To turn one feature off later: its line in `deploy/production.env` (or
+   its Hocus mode in `ecosystem.config.cjs`) in a pull request, then one
+   deploy.
+
 ### Fix: a ragged table is filled once, not on every remote keystroke (#415)
 
 #### Fixed
