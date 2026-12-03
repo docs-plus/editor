@@ -77,7 +77,7 @@ function syncPayload(
 }
 
 /** The state vector in a server's sync step 1 frame, or null for any other. */
-export function serverStateVector(
+function serverStateVector(
   data: ArrayBuffer | Uint8Array,
 ): Map<number, number> | null {
   const frame = syncPayload(data);

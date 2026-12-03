@@ -41,7 +41,7 @@ import type { AcknowledgedClocks } from "@/lib/sync/overlap-verify";
  */
 
 /** Transaction origin of a re-issue: a local edit (synced and stored). */
-export const OVERLAP_RECOVERY_ORIGIN: unique symbol = Symbol(
+const OVERLAP_RECOVERY_ORIGIN: unique symbol = Symbol(
   "tinydocy-overlap-recovery",
 );
 

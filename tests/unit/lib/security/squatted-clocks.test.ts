@@ -801,6 +801,26 @@ describe("a struct planted at someone's next clock (#414)", () => {
     });
   });
 
+  it("a plant sent with the attacker's own structs, in one update, is still caught", () => {
+    const bob = clientOf(BOB, fuzzBase());
+    const acknowledged: AcknowledgedClocks = new Map();
+    captured(bob, () => paragraphText(bob).insert(9, "ab"));
+    const item = (s: string) => ({
+      kind: "item" as const,
+      origin: { client: NOBODY, clock: 0 },
+      content: { k: "string" as const, s },
+    });
+    // Two client blocks: the header check can't rule it out.
+    const mixed = encodeUpdate([
+      { client: ATTACKER, clock: 0, structs: [item("x")] },
+      { client: BOB, clock: 0, structs: [item("ab")] },
+    ]);
+    expect(squattedClock(bob, mixed, acknowledged)).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+
   it("the re-send stops at the server's clocks", async () => {
     const { server, send, hints, done } = await hub();
     try {
