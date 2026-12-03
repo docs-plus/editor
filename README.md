@@ -155,8 +155,15 @@ safe defaults. There are two kinds.
 
 ### Build-time settings (`NEXT_PUBLIC_*`, `SEO_NOINDEX`)
 
-These are inlined by `bun run build`. Put them in `.env.production` **before**
-building; setting them at runtime has no effect.
+These are inlined by `bun run build`, so they must be set **before**
+building; setting them at runtime has no effect. The Default column is the
+code default, which development, CI and every test run use. Production's
+feature flags are in [`deploy/production.env`](deploy/production.env) (in
+git, public values only), which `scripts/deploy.sh` builds with as
+`.env.production.local`; the host's `.env.production` holds the rest
+(`NEXT_PUBLIC_HOCUS_URL`, `NEXT_PUBLIC_SITE_URL`, the GA id, the privacy
+contacts). See the deploy runbook's
+[Production feature flags](docs/operations/deploy-runbook.md#production-feature-flags).
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -169,7 +176,7 @@ building; setting them at runtime has no effect.
 | `NEXT_PUBLIC_OFFLINE_CACHE` | on | `0` turns off offline document copies and deletes stored ones. |
 | `NEXT_PUBLIC_LIBRARY` | off | `1` turns on My documents at `/library` (folders, tags, Trash and Quick Open, as on desktop), plus a Public chip and a My documents link in the sandbox's tab bar: the personal library stored in this browser, with no socket, no analytics and its own strict CSP (inline scripts by hash, computed after `next build` into `.next/library-csp.json`). Off, `/library` says the library is turned off and never touches storage; nothing links to it yet. `0` later hides it again and never deletes what is stored. See the web library design, §2.8 and §5.5. |
 | `NEXT_PUBLIC_LIBRARY_ORIGIN` | from `LIBRARY_HOST` | My documents' origin as the sandbox sees it ("Copy to My documents" opens it and sends only to it): `https://` + `LIBRARY_HOST` at build, or set directly for a local cross-origin test. Empty: the library shares this site's origin. |
-| `LIBRARY_ALLOW_SHARED_ORIGIN` | unset | `1` lets a production build turn on My documents without `LIBRARY_HOST`, on the sandbox's origin. For local and test builds only: there the sandbox's scripts could read the library. |
+| `LIBRARY_ALLOW_SHARED_ORIGIN` | unset | `1` lets a production build turn on My documents without `LIBRARY_HOST`, on the sandbox's origin, where the sandbox's scripts (inline script, X's widgets, GA) could read the library (web library design W-D8). Production sets it in `deploy/production.env` until `LIBRARY_HOST` exists; remove it then. |
 | `LIBRARY_HOST` | unset | The library's own origin (for example `my.tiny.docs.plus`, owner decision D11), read by the server at runtime: that host serves only My documents at `/`, sends every other page back to the sandbox, and the sandbox's `/library` redirects there. Needs DNS, a certificate and a Traefik route first. Unset, the library is `/library` on the sandbox origin. |
 | `NEXT_PUBLIC_SHARES` | off | `1` turns on the `/s/[id]` share page: the click-to-open handoff and the single-document view of a live share (P4.3). The Hocus server must also run with `HOCUS_SHARES` on and list this site's origin in `HOCUS_SHARE_ORIGINS`. Off, `/s/` is a 404. |
 | `NEXT_PUBLIC_ACTION_PREVIEW` | on | `0` turns off colour previews: pointing at or arrowing to a swatch no longer shows it on the selection. |
@@ -198,6 +205,9 @@ with an `env_int_invalid` log line and the default is used. The full list, with 
 operational guidance is in the
 [abuse guardrails runbook](docs/operations/abuse-guardrails-runbook.md).
 
+Production's server settings are the `env` blocks in `ecosystem.config.cjs`
+(live shares, their images and comments are on there).
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `DB_PATH` | `./db.sqlite` | SQLite file. The Next.js app and Hocuspocus must use the same one. |
@@ -217,8 +227,8 @@ operational guidance is in the
 | `HOCUS_ROOT_ALLOWLIST` | `log` | Root allowlist per document kind (tab lists `tabs`, `meta`; sandbox and Playground `default`; shares `default`, `comments`), checked on inserts and deletes. `log` applies and logs `ws_root_rejected`; `on` refuses with `schema_rejected`; `off` skips it. Run `bun scripts/audit-doc-roots.ts` on a copy of the database before `on`. |
 | `HOCUS_COMMENTS` | off | Comments in shares: `on`, `readonly` (no new threads, replies or edits) or `off` (only deletes). Reported in `/api/info.features.comments`. `HOCUS_COMMENT_THREADS_PER_MINUTE` (10) and `HOCUS_COMMENT_MESSAGES_PER_MINUTE` (40) rate each connection. |
 | `HOCUS_ADMIN_SOCKET`, `HOCUS_ADMIN_TOKEN_FILE` | off | The operator socket for `share-admin delete-comment` and `ping`: an absolute Unix socket path in an owner-only directory (created 0600, never a TCP port) and an owner-only (0600) file, in a private directory, holding a token of at least 32 characters (the only source of the token). Opened only when both are set, the file exists and shares are on; a missing file means off, and any other setup problem is logged while Hocus keeps serving. `ecosystem.config.cjs` sets both when `/opt/projects/editor.docs.plus/secrets/hocus-admin-token` exists. Every request is logged (`hocus_admin_request`). |
-| `HOCUS_SHARES` | off | Live-share server (not launched yet): `on`, `readonly` or `off`. Off means no `shares` table, `share:*` refused and the share endpoints answering 404. Limits and CORS origins are in `lib/sharing/share-config.ts`. |
-| `HOCUS_ASSETS` | off | Images in live shares (needs `HOCUS_SHARES`): `on`, `readonly` (downloads only) or `off`. Files go in `dirname(DB_PATH)/assets`; off means the asset endpoints answer 404. Limits (`MAX_ASSET_BYTES`, `MAX_SHARE_ASSET_BYTES`, `MAX_SHARE_ASSETS`, `MAX_ASSET_STORE_BYTES`, `ASSET_UPLOAD_BYTES_PER_IP_HOUR`, `ASSET_GETS_PER_IP_MINUTE`) are in `lib/sharing/share-config.ts`. Do not turn it on until the asset sweep is deployed. |
+| `HOCUS_SHARES` | off | Live-share server: `on`, `readonly` or `off`. Off means no `shares` table, `share:*` refused and the share endpoints answering 404. Limits and CORS origins are in `lib/sharing/share-config.ts`. |
+| `HOCUS_ASSETS` | off | Images in live shares (needs `HOCUS_SHARES`): `on`, `readonly` (downloads only) or `off`. Files go in `dirname(DB_PATH)/assets`; off means the asset endpoints answer 404. Limits (`MAX_ASSET_BYTES`, `MAX_SHARE_ASSET_BYTES`, `MAX_SHARE_ASSETS`, `MAX_ASSET_STORE_BYTES`, `ASSET_UPLOAD_BYTES_PER_IP_HOUR`, `ASSET_GETS_PER_IP_MINUTE`) are in `lib/sharing/share-config.ts`. The daily `editor-purge` asset sweep removes files no share references; keep the folder on a disk with room for `MAX_ASSET_STORE_BYTES` and back it up with `db.sqlite`. |
 | `ASSET_UPLOADS_PER_IP_AT_ONCE` | 4 | Share image uploads one address may run at once (the desktop sends 2). |
 | `ASSET_DOWNLOAD_BYTES_PER_IP_HOUR` | 1073741824 | Share image bytes one address (IPv4, IPv6 /64) may download per hour. |
 | `ASSET_UNREFERENCED_GRACE_HOURS` | 24 | The daily `editor-purge` run drops share image links and files unreferenced for this long (dry-run only counts). |

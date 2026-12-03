@@ -2,8 +2,8 @@
 
 How the operator handles abuse reports on live shares (`/s/<id>` links)
 and takes a share down. Plan §6 "Abuse reporting", "Operator tool" and
-"Alerts" (P4.2e). Sharing is off in production (`HOCUS_SHARES=off`), so
-none of this applies until the owner turns it on at Gate 4.
+"Alerts" (P4.2e). Sharing is on in production (`HOCUS_SHARES=on` in
+`ecosystem.config.cjs`, `NEXT_PUBLIC_SHARES=1` in `deploy/production.env`).
 
 The legal side (what the operator must do about reported content, how
 fast, how long evidence is kept, and whether reported images may be
