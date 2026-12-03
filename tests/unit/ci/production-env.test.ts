@@ -18,9 +18,6 @@ const deployScript = readFileSync(path.join(ROOT, "scripts/deploy.sh"), "utf8");
 /** Keys the file may set, with the values each may take. */
 const ALLOWED: Record<string, readonly string[]> = {
   NEXT_PUBLIC_LIBRARY: ["0", "1"],
-  // Not NEXT_PUBLIC_: next.config.ts's guard for the library on the
-  // sandbox's origin, read only while building.
-  LIBRARY_ALLOW_SHARED_ORIGIN: ["1"],
   NEXT_PUBLIC_SHARES: ["0", "1"],
   NEXT_PUBLIC_COMMENTS: ["on", "off"],
   NEXT_PUBLIC_DOC_CHIPS: ["0", "1"],
@@ -103,10 +100,12 @@ describe(FLAGS_PATH, () => {
 
 describe("scripts/deploy.sh feature flags", () => {
   const copyHost = 'cp .env.production "$BUILD_DIR/"';
-  const copyFlags = `cp "$BUILD_DIR/${FLAGS_PATH}" "$BUILD_DIR/.env.production.local"`;
+  const flagsVar = `flags="$BUILD_DIR/${FLAGS_PATH}"`;
+  const copyFlags = 'cp "$flags" "$BUILD_DIR/.env.production.local"';
   const build = '(cd "$BUILD_DIR" && bun run build)';
 
   it("copies the commit's flags to .env.production.local before the build", () => {
+    expect(deployScript).toContain(flagsVar);
     expect(deployScript).toContain(copyFlags);
     expect(deployScript.indexOf(copyHost)).toBeLessThan(
       deployScript.indexOf(copyFlags),
@@ -123,6 +122,19 @@ describe("scripts/deploy.sh feature flags", () => {
       .split("\n")
       .filter((line) => !line.trim().startsWith("#"))
       .filter((line) => line.includes("production.env"));
-    expect(commands).toEqual([copyFlags]);
+    expect(commands).toEqual([flagsVar]);
+  });
+
+  // A revert of the file (or a rollback to a commit before it) must still
+  // deploy: under `set -e` an unguarded copy would fail every later deploy.
+  it("builds on the code defaults when the commit has no flags file", () => {
+    const guard = 'if [ -f "$flags" ]; then';
+    expect(deployScript).toContain(guard);
+    expect(deployScript.indexOf(flagsVar)).toBeLessThan(
+      deployScript.indexOf(guard),
+    );
+    expect(deployScript.indexOf(guard)).toBeLessThan(
+      deployScript.indexOf(copyFlags),
+    );
   });
 });

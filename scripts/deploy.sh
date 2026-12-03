@@ -110,8 +110,15 @@ trap cleanup EXIT
 cp .env.production "$BUILD_DIR/"
 # The feature flags production turns on (deploy/production.env, from the
 # commit being built). Next.js ranks .env.production.local above the host's
-# .env.production, which keeps its other values.
-cp "$BUILD_DIR/deploy/production.env" "$BUILD_DIR/.env.production.local"
+# .env.production, which keeps its other values. A commit without the file
+# (a revert, a rollback target) builds on the code defaults: failing here
+# would leave this script stuck in the live checkout.
+flags="$BUILD_DIR/deploy/production.env"
+if [ -f "$flags" ]; then
+  cp "$flags" "$BUILD_DIR/.env.production.local"
+else
+  log "No feature flags file in this commit: building on the code defaults"
+fi
 (cd "$BUILD_DIR" && bun run build)
 
 log "Updating the live checkout"
