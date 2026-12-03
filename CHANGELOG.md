@@ -121,7 +121,7 @@ apply from the deploy after the one that pulls them in.
   remote keystroke over 8,000 short rows under 250 ms (5.2 s before).
 - `table-fill.spec.ts`: two writable windows get a raw table of 14,000
   short rows at once, fill it without writing it and take each remote
-  keystroke within 800 ms (CI 2.4 s); at 2,000 rows they edit in turn,
+  keystroke within 1.5 s (CI 4.5 s); at 2,000 rows they edit in turn,
   match, and Yjs holds every row with two cells, none twice.
 
 ### Tests: two notice checks read the status pill only
