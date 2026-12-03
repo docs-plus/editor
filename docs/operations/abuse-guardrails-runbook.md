@@ -198,9 +198,16 @@ Search logs for these JSON event names:
     squatted clocks. Nothing is logged on the server for it.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
-    reconnecting. A squatter who plants at every fresh id can still pause
-    one person after five tries; look for `update_overlap_cut` or
-    connections writing under that person's ids.
+    reconnecting. A squatter who plants at every fresh id is not limited:
+    plants the session catches re-issue at once with no close (each drops
+    the person's undo history and costs work that grows with the
+    document), and plants the server refuses pause the person after five
+    tries. Look for `update_overlap_cut` or connections writing under that
+    person's ids.
+  - Not caught yet: a deleted or GC plant at a disconnected person's next
+    clock silently drops their keystrokes (#421), and a long squat under
+    an id from an earlier page load of the device's offline copy leaves
+    the copies apart (#422).
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

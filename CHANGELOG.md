@@ -64,17 +64,28 @@ since the previous tag.
 
 #### Known gaps
 
-- A plant with the person's placement and deleted content, made while
-  they're offline: their frames there are skipped and, on reconnect, the
-  server's delete set deletes them on their side too. The copies agree,
-  but those keystrokes are lost, and it looks like someone deleting their
-  text.
+- A plant at the person's next clock while they are disconnected (offline,
+  or just between their frame and the plant's broadcast) with deleted or
+  collected (GC) content: a GC plant needs no guessed placement, only
+  their id and next clock, which their last awareness state shows. Their
+  frames there are skipped and, on reconnect, the server's delete set
+  deletes them on their side too. The copies agree, but those keystrokes
+  are lost, and it looks like someone deleting their text (#421).
+- A reload with unsynced offline edits (a phone discarding the tab is
+  enough) gives the session a new client id, and it forgets the ids its
+  earlier loads wrote under. A squat at such an id's next clock, of any
+  length the attacker picks, then goes uncaught and leaves the copies
+  apart for good, the original #414 harm (#422: keep the device's ids and
+  acknowledged clocks with the offline copy).
 - Desktop has no reconnect re-send or receive check yet.
 - With Redis across several Hocus instances, a plant and the person's
   write reaching different instances can still leave the copies apart.
   This predates the change.
-- A squatter who plants again at every fresh id can still pause one person
-  after five tries.
+- A squatter who plants again at every fresh id is not limited: each plant
+  the receive check catches re-issues at once, with no close, and each
+  re-issue drops the person's undo history and rewrites every struct's
+  origins, work that grows with the document. Plants the server refuses
+  pause the person after five tries. Throttle and the logs are the answer.
 
 #### Deploy
 
