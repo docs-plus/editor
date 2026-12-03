@@ -6,13 +6,18 @@
  * before the table plugin's (higher priority), so prosemirror-tables never
  * maps, or fills out, a table wider or larger than `boundTableSpans`
  * allows, and the table view never draws its columns. Its budget covers
- * the whole document (`clampChangedSpans`), so many tables, or tables
+ * the whole document (`fixChangedTables`), so many tables, or tables
  * nested in each other, can't add up past it.
  *
- * A clamp of a change that came from Yjs is tagged as one too: it rides
+ * In a writable window it also fills out short rows the way
+ * prosemirror-tables would, in the same single step (#415, `fillTable`),
+ * so its table plugin finds nothing left to fix: that plugin's step per
+ * short row, on every remote change, took 14 s at 14,000 rows.
+ *
+ * A fix of a change that came from Yjs is tagged as one too: it rides
  * the same dispatch, which y-tiptap makes inside its mutex, so it is shown
  * here without writing to Yjs and passes `WriteGate` in a read-only
- * window. A writable window writes the clamped value with its next edit.
+ * window. A writable window writes the fixed table with its next edit.
  */
 import { Extension } from "@tiptap/core";
 import { isChangeOrigin } from "@tiptap/extension-collaboration";
@@ -21,9 +26,10 @@ import {
   type EditorState,
   Plugin,
   PluginKey,
+  type Selection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { Mapping } from "@tiptap/pm/transform";
+import { Mapping, StepMap } from "@tiptap/pm/transform";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
 import {
@@ -34,6 +40,8 @@ import {
   spanCost,
   spend,
 } from "@/lib/table-span";
+
+import { fillTable } from "./table-fill";
 
 /**
  * Calls `visit` for every node in `cur` that isn't shared with `old`,
@@ -125,19 +133,35 @@ function chargeUnchanged(
         chargeUnchanged(child, changed, budget);
 }
 
-/** `node` with each child through `map`, or `node` itself when none changed. */
-function mapChildren(
+/**
+ * A node with its changed tables fixed, and where cells went in: pairs of
+ * a position, from the node's start and as the node was before, and the
+ * size added there.
+ */
+type Fixed = { node: PMNode; added: readonly number[] };
+
+const UNCHANGED: readonly number[] = [];
+
+/**
+ * `node` with each child through `fix` (`node` itself when none changed),
+ * adding each child's insertions to `added`, offset by where the child
+ * starts. `start` is where `node`'s content starts: 1, or 0 for the doc.
+ */
+function fixChildren(
   node: PMNode,
-  map: (child: PMNode, index: number) => PMNode,
+  start: number,
+  added: number[],
+  fix: (child: PMNode, index: number) => Fixed,
 ): PMNode {
   let children: PMNode[] | null = null;
-  for (let i = 0; i < node.childCount; i += 1) {
-    const child = node.child(i);
-    const next = map(child, i);
-    if (next === child) continue;
+  node.forEach((child, offset, i) => {
+    const next = fix(child, i);
+    for (let k = 0; k < next.added.length; k += 2)
+      added.push(start + offset + next.added[k], next.added[k + 1]);
+    if (next.node === child) return;
     children ??= node.children.slice();
-    children[i] = next;
-  }
+    children[i] = next.node;
+  });
   return children ? node.copy(Fragment.fromArray(children)) : node;
 }
 
@@ -150,115 +174,277 @@ const withSpans = (cell: PMNode, { colspan, rowspan }: CellSpans) =>
         cell.marks,
       );
 
-const isSpannedTable = (node: PMNode) =>
-  node.type.spec.tableRole === "table" && hasSpans(node);
-
-/** A table's last bound: the budget it met, what it left and the result. */
-type LastBound = { met: SpanBudget; left: SpanBudget; table: PMNode };
+const isTable = (node: PMNode) => node.type.spec.tableRole === "table";
 
 /**
- * Each raw table's last bound. y-tiptap hands back a table the guard
- * narrowed, as Yjs holds it, on every remote change (it isn't written to
- * Yjs from a remote change or a read-only window). Building it bounded
+ * A table's last fix: the budget it met, whether it was filled, what it
+ * left and the result.
+ */
+type LastFix = {
+  met: SpanBudget;
+  fill: boolean;
+  left: SpanBudget;
+  fixed: Fixed;
+};
+
+/**
+ * Each raw table's last fix. y-tiptap hands back a table the guard
+ * narrowed or filled, as Yjs holds it, on every remote change (it isn't
+ * written to Yjs from a remote change or a read-only window). Building it
  * again made a new node each time, whose map prosemirror-tables rebuilt:
  * quadratic in rows once a rowspan is open (`findWidth`), 2 s per remote
  * keystroke for one cell of colspan 999 and rowspan 19,500. The same raw
- * table meeting the same budget is bounded the same way (`boundTableSpans`
- * is a pure function of both), so it gets the same node back, whose map
- * prosemirror-tables has cached, and leaves the budget as it did.
+ * table meeting the same budget is fixed the same way (`boundTableSpans`
+ * and `fillTable` are pure functions of both), so it gets the same node
+ * back, whose map prosemirror-tables has cached, and leaves the budget as
+ * it did.
  */
-const lastBounds = new WeakMap<PMNode, LastBound>();
+const lastFixes = new WeakMap<PMNode, LastFix>();
 
 const sameBudget = (a: SpanBudget, b: SpanBudget) =>
   a.fill === b.fill && a.map === b.map;
 
 /**
- * `node` with every changed table in it bounded (`boundTableSpans`,
- * spending `budget`) in document order, a table before the ones nested in
- * its cells; `node` itself when all are in range. Builds each changed
- * node once, so it costs the size of the changed tables, however many
- * cells narrow: one `setNodeMarkup` per cell rebuilt the table's rows
- * each time, which took 9 s on a stored table of 10,000 narrowed rows.
+ * One pass: the nodes that changed, the budget their tables share and
+ * whether to fill them out.
  */
-function boundChanged(
-  node: PMNode,
-  changed: ReadonlySet<PMNode>,
-  budget: SpanBudget,
-): PMNode {
-  if (!changed.has(node)) return node;
-  if (!isSpannedTable(node))
-    return mapChildren(node, (child) => boundChanged(child, changed, budget));
-  const last = lastBounds.get(node);
-  if (last && sameBudget(last.met, budget)) {
-    Object.assign(budget, last.left);
-    return last.table;
+type Pass = {
+  changed: ReadonlySet<PMNode>;
+  budget: SpanBudget;
+  fill: boolean;
+};
+
+/**
+ * `table` filled out (`fillTable`) when the pass fills, with where cells
+ * went in, from the table's start, added to `inner` (the nested tables').
+ * Their places come from `raw`, the table as it was before this pass:
+ * bounding keeps every size, so `raw`'s rows start where they did.
+ */
+function filled(
+  table: PMNode,
+  raw: PMNode,
+  inner: number[],
+  pass: Pass,
+): Fixed {
+  const fill = pass.fill ? fillTable(table) : null;
+  if (!fill) return { node: table, added: inner.length ? inner : UNCHANGED };
+  const { added } = fill;
+  let row = 0;
+  let offset = 1;
+  for (let k = 0; k < added.length; k += 3) {
+    for (; row < added[k]; row += 1) offset += raw.child(row).nodeSize;
+    const at = added[k + 1] ? offset + 1 : offset + raw.child(row).nodeSize - 1;
+    inner.push(at, added[k + 2]);
   }
-  const met = { ...budget };
-  const bounded = boundTableSpans(cellSpans(node), budget);
-  const table = mapChildren(node, (row, r) =>
-    mapChildren(row, (cell, i) =>
-      withSpans(boundChanged(cell, changed, budget), bounded[r][i]),
-    ),
-  );
-  lastBounds.set(node, { met, left: { ...budget }, table });
-  return table;
+  return { node: fill.table, added: inner };
 }
 
 /**
- * The transaction that bounds the spans of every changed table in
- * `newState`, nested ones too, or null when all are in range. They share
- * one budget with the whole document: the tables left alone are charged
- * first, then the changed ones spend the rest in document order. A table
- * within its allowance (`spanAllowance`, every honest one) spends nothing
- * of it, so only tables past theirs depend on that order. A table without
- * any span (most) costs one look at each cell.
- *
- * One replace step over the changed top-level blocks. Bounding changes
- * attributes only, so every node keeps its size and the selection is set
- * back where it was.
+ * `node` with every changed table in it bounded (`boundTableSpans`,
+ * spending `budget`) in document order, a table before the ones nested in
+ * its cells, then filled out the way prosemirror-tables would
+ * (`fillTable`), inner tables first; `node` itself when all are in range
+ * and whole. Builds each changed node once, so it costs the size of the
+ * changed tables, however many cells narrow or rows fill: one
+ * `setNodeMarkup` per cell rebuilt the table's rows each time, which took
+ * 9 s on a stored table of 10,000 narrowed rows, and prosemirror-tables'
+ * step per short row 14 s on 14,000 ragged rows.
  */
-function clampChangedSpans(
+function fixChanged(node: PMNode, pass: Pass): Fixed {
+  const { changed, budget } = pass;
+  if (!changed.has(node)) return { node, added: UNCHANGED };
+  if (!isTable(node)) {
+    const added: number[] = [];
+    const next = fixChildren(node, 1, added, (child) =>
+      fixChanged(child, pass),
+    );
+    return { node: next, added: added.length ? added : UNCHANGED };
+  }
+  const last = lastFixes.get(node);
+  if (last && last.fill === pass.fill && sameBudget(last.met, budget)) {
+    Object.assign(budget, last.left);
+    return last.fixed;
+  }
+  const met = { ...budget };
+  const fixed = fixTable(node, pass);
+  lastFixes.set(node, { met, fill: pass.fill, left: { ...budget }, fixed });
+  return fixed;
+}
+
+/** `table` bounded, then its cells fixed, then filled out. */
+function fixTable(table: PMNode, pass: Pass): Fixed {
+  const bounded = hasSpans(table)
+    ? boundTableSpans(cellSpans(table), pass.budget)
+    : null;
+  const added: number[] = [];
+  const next = fixChildren(table, 1, added, (row, r) => {
+    if (!bounded && !pass.changed.has(row))
+      return { node: row, added: UNCHANGED };
+    const inRow: number[] = [];
+    const cells = fixChildren(row, 1, inRow, (cell, i) => {
+      const inner = fixChanged(cell, pass);
+      return {
+        node: bounded ? withSpans(inner.node, bounded[r][i]) : inner.node,
+        added: inner.added,
+      };
+    });
+    return { node: cells, added: inRow };
+  });
+  return filled(next, table, added, pass);
+}
+
+/**
+ * The position map of cells going in at `added` (position and size pairs,
+ * as `Fixed` lists them), in position order: a nested table's are listed
+ * before the cells of the rows around it.
+ */
+function insertions(added: readonly number[]): Mapping {
+  const pairs: [number, number][] = [];
+  for (let k = 0; k < added.length; k += 2)
+    pairs.push([added[k], added[k + 1]]);
+  pairs.sort((a, b) => a[0] - b[0]);
+  return new Mapping([
+    new StepMap(pairs.flatMap(([at, size]) => [at, 0, size])),
+  ]);
+}
+
+/** Where `parent`'s child `index` starts, relative to `parent`'s content. */
+function childOffset(parent: PMNode, index: number): number {
+  let offset = 0;
+  for (let i = 0; i < index; i += 1) offset += parent.child(i).nodeSize;
+  return offset;
+}
+
+/**
+ * `oldState`'s selection, moved with the deepest node around it that is
+ * still the same object in `doc`, when this pass rebuilt the top-level
+ * block that holds it (`doc` holds another node there than `raw`);
+ * otherwise null. y-tiptap restores a remote change's selection through its
+ * own copy of the document, which holds the table as Yjs does, short rows
+ * and raw spans, so a caret in a cell filled in here lost its place on
+ * every collaborator keystroke. A remote edit elsewhere in the same table
+ * makes a new table node, but the caret's own row comes back as the same
+ * object (the fill caches rows), so the caret moves with its row.
+ *
+ * The depth comes from `$from`/`$to`, which for a CellSelection are its
+ * first range (one cell): a cell selection is shifted by the offset of
+ * the deepest unchanged node around that cell. Across rows that keeps it
+ * exactly; with an edit inside the selected rectangle it maps to a text
+ * range over the same cells (`main` collapsed it to a caret elsewhere).
+ */
+function keptInPlace(
+  oldState: EditorState,
+  doc: PMNode,
+  raw: PMNode,
+): Selection | null {
+  const { $from, $to } = oldState.selection;
+  const depth = $from.sharedDepth($to.pos);
+  if (depth === 0) return null;
+  const block = $from.node(1);
+  let top = -1;
+  for (let i = 0; i < doc.childCount && top < 0; i += 1)
+    if (doc.child(i) === block) top = i;
+  // A changed block is a new node: look in the same place. Only a node
+  // found by identity below decides, so a wrong guess just finds none.
+  if (top < 0 && $from.index(0) < doc.childCount) top = $from.index(0);
+  if (top < 0 || doc.child(top) === raw.child(top)) return null;
+
+  let node = doc.child(top);
+  let before = childOffset(doc, top);
+  let shift: number | null = null;
+  for (let d = 1; ; d += 1) {
+    if (node === $from.node(d)) shift = before - $from.before(d);
+    if (d === depth) break;
+    const index = $from.index(d);
+    if (index >= node.childCount) break;
+    before += 1 + childOffset(node, index);
+    node = node.child(index);
+  }
+  return shift === null
+    ? null
+    : oldState.selection.map(doc, StepMap.offset(shift));
+}
+
+/** y-tiptap's undo and redo restore the selection the undone edit had. */
+const isYjsUndoRedo = (tr: Transaction): boolean =>
+  !!tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation;
+
+/**
+ * The transaction that bounds the spans of every changed table in
+ * `newState`, nested ones too, and fills out each one prosemirror-tables
+ * would, or null when all are in range and whole. They share one budget
+ * with the whole document: the tables left alone are charged first, then
+ * the changed ones spend the rest in document order. A table within its
+ * allowance (`spanAllowance`, every honest one) spends nothing of it, so
+ * only tables past theirs depend on that order. A table without any span
+ * (most) costs one look at each cell, and a whole one a look at its
+ * cached map, which prosemirror-tables reads next anyway.
+ *
+ * One replace step over the changed top-level blocks. The selection and
+ * stored marks are mapped through the bound (which keeps every size) and
+ * the fill (cells at a row's start or end) as if each had its own step.
+ */
+function fixChangedTables(
   transactions: readonly Transaction[],
   oldState: EditorState,
   newState: EditorState,
+  fill: boolean,
 ): Transaction | null {
   if (!transactions.some((tr) => tr.docChanged)) return null;
   const changed = new Set<PMNode>([newState.doc]);
+  let tables = false;
   let spanned = false;
   changedDescendants(oldState.doc, newState.doc, 0, (node) => {
     // Text blocks and leaves hold no tables.
     if (node.isTextblock || node.isLeaf) return false;
     changed.add(node);
-    spanned ||= isSpannedTable(node);
+    if (isTable(node)) {
+      tables = true;
+      spanned ||= hasSpans(node);
+    }
     // A cell may hold a nested table.
     return true;
   });
-  if (!spanned) return null;
+  if (!tables) return null;
 
   const budget = spanBudget();
-  chargeUnchanged(newState.doc, changed, budget);
+  if (spanned) chargeUnchanged(newState.doc, changed, budget);
   const before = newState.doc;
-  const doc = boundChanged(before, changed, budget);
+  const added: number[] = [];
+  const pass = { changed, budget, fill };
+  const doc = fixChildren(before, 0, added, (child) => fixChanged(child, pass));
   if (doc === before) return null;
 
   let from = -1;
   let to = 0;
+  let first = 0;
+  let last = 0;
   let pos = 0;
   for (let i = 0; i < doc.childCount; i += 1) {
-    const size = doc.child(i).nodeSize;
+    const size = before.child(i).nodeSize;
     if (doc.child(i) !== before.child(i)) {
-      if (from < 0) from = pos;
+      if (from < 0) {
+        from = pos;
+        first = i;
+      }
       to = pos + size;
+      last = i;
     }
     pos += size;
   }
-  const result = newState.tr.replaceWith(from, to, doc.content.cut(from, to));
-  // Sizes are unchanged, so every position still points where it did.
-  result.setSelection(newState.selection.map(result.doc, new Mapping()));
+  const content = Fragment.fromArray(doc.children.slice(first, last + 1));
+  const result = newState.tr.replaceWith(from, to, content);
+  const fromYjs = transactions.some(isChangeOrigin);
+  result.setSelection(
+    (fromYjs &&
+      !transactions.some(isYjsUndoRedo) &&
+      keptInPlace(oldState, result.doc, before)) ||
+      newState.selection.map(result.doc, insertions(added)),
+  );
   if (newState.storedMarks) result.setStoredMarks(newState.storedMarks);
   // From Yjs: shown here without writing back and kept out of undo. After
-  // a local change, the clamp joins that change's undo step.
-  if (transactions.some(isChangeOrigin))
+  // a local change, the fix joins that change's undo step.
+  if (fromYjs)
     result
       .setMeta(ySyncPluginKey, { isChangeOrigin: true })
       .setMeta("addToHistory", false);
@@ -267,18 +453,36 @@ function clampChangedSpans(
 
 const tableSpanGuardKey = new PluginKey("tableSpanGuard");
 
-/** Bounds every changed table's spans before any table plugin maps them. */
-export const TableSpanGuard = Extension.create({
+export interface TableSpanGuardOptions {
+  /**
+   * Whether this window may change the document, as `WriteGate` reads it.
+   * A read-only window shows a short row short: prosemirror-tables' fill
+   * is a local change, which `WriteGate` drops there.
+   */
+  canWrite: () => boolean;
+}
+
+/**
+ * Bounds every changed table's spans, and fills out the short rows of each
+ * when writable, before any table plugin maps them.
+ */
+export const TableSpanGuard = Extension.create<TableSpanGuardOptions>({
   name: "tableSpanGuard",
   // Above the table extension's 100: its `tableEditing` plugin maps every
   // changed table in its own `appendTransaction`.
   priority: 150,
 
+  addOptions() {
+    return { canWrite: () => true };
+  },
+
   addProseMirrorPlugins() {
+    const { canWrite } = this.options;
     return [
       new Plugin({
         key: tableSpanGuardKey,
-        appendTransaction: clampChangedSpans,
+        appendTransaction: (transactions, oldState, newState) =>
+          fixChangedTables(transactions, oldState, newState, canWrite()),
       }),
     ];
   },

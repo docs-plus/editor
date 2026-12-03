@@ -418,8 +418,17 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   #397 and #401 lines above sum to 2,442 B; together they measure
  *   2,451 B. Clean builds, no flags, on `main` at 37e9b8d: +25,709 →
  *   +28,160 B (403,597 → 406,048 B gz). 11,748 + 2,451 = 14,199.
+ * - Ragged tables fill once (#415, `fix/table-fill-once-415`): +1,145 B.
+ *   `TableSpanGuard` (eager: it must run before the table plugin) fills
+ *   short rows the way prosemirror-tables' `fixTable` does, in its one
+ *   replace step (`extensions/table-span/table-fill.ts`), caches each raw
+ *   table's whole fix and each raw row's fill, maps the selection through
+ *   the inserted cells and keeps a remote change's caret with the deepest
+ *   unchanged node around it (not after undo or redo). Clean builds, no
+ *   flags, on `main` at 13dfbed: +28,160 → +29,305 B (406,048 → 407,193 B
+ *   gz). 14,199 + 1,145 = 15,344.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 14_199;
+export const EDITOR_CHUNK_LEDGER_BYTES = 15_344;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

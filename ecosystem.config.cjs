@@ -12,11 +12,12 @@
  * HOCUS_REDIS*, etc.
  * See docs/operations/abuse-guardrails-runbook.md.
  *
- * NEXT_PUBLIC_* values (NEXT_PUBLIC_HOCUS_URL, NEXT_PUBLIC_SITE_URL,
- * NEXT_PUBLIC_GA_MEASUREMENT_ID, NEXT_PUBLIC_PRIVACY_*,
- * NEXT_PUBLIC_SERVICE_WORKER) and SEO_NOINDEX are inlined by `bun run build`.
- * Put them in .env.production before building, then `bun run build` and
- * `pm2 restart editor-next`; setting them here has no effect.
+ * NEXT_PUBLIC_* values and SEO_NOINDEX are inlined by `bun run build`;
+ * setting them here has no effect. Feature flags live in
+ * deploy/production.env (in git; scripts/deploy.sh builds with it). Host
+ * values (NEXT_PUBLIC_HOCUS_URL, NEXT_PUBLIC_SITE_URL,
+ * NEXT_PUBLIC_GA_MEASUREMENT_ID, NEXT_PUBLIC_PRIVACY_*) live in the host's
+ * .env.production. Either takes effect with the next deploy's build.
  *
  * editor-purge is a daily job, not a server: PM2 runs it at `cron_restart`
  * (host-local time), it exits, and it is not restarted until the next run.
@@ -112,6 +113,21 @@ module.exports = {
         // Rewrites stored legacy highlight colours to tokens on load. Safe
         // since release N tabs are gone (on in production from 2026-11-15).
         HOCUS_REWRITE_LEGACY_HIGHLIGHTS: "1",
+        // Live shares (P4.2), their images (P4.4d; the purge's asset sweep
+        // cleans up after them) and comments in them (P4.9-P4.11). The web
+        // side is NEXT_PUBLIC_SHARES and NEXT_PUBLIC_COMMENTS in
+        // deploy/production.env. `readonly` keeps what exists and refuses
+        // new writes; `off` turns each off again. Images stay readonly (no
+        // uploads; owner, 2026-12-03): no shipped web client uploads them,
+        // so `on` would only serve scripted clients as image hosting.
+        HOCUS_SHARES: "on",
+        HOCUS_ASSETS: "readonly",
+        HOCUS_COMMENTS: "on",
+        // Origins allowed to call the share endpoints from a browser (CORS):
+        // the /s/ page and the web library, both on this site's origin until
+        // LIBRARY_HOST is set (then add https://<LIBRARY_HOST>). The desktop
+        // app calls them from its main process, which sends no Origin.
+        HOCUS_SHARE_ORIGINS: "https://tiny.docs.plus",
         ...adminEnv,
       },
       instances: 1,
@@ -123,7 +139,7 @@ module.exports = {
     {
       // Deletes documents idle for RETENTION_DAYS and expired tombstones,
       // then share asset files no share references any more (after
-      // ASSET_UNREFERENCED_GRACE_HOURS; nothing to do while shares are off).
+      // ASSET_UNREFERENCED_GRACE_HOURS).
       name: "editor-purge",
       cwd: __dirname,
       script: "bun",

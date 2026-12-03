@@ -16,7 +16,7 @@ a "backed" row in brand/press/claims.md.
 
 ## Website
 
-- [ ] `NEXT_PUBLIC_PRODUCT_PAGES=1` in `.env.production`, deployed: `/releases`, its feed, the desktop JSON-LD node and the `llms.txt` section are live
+- [ ] `NEXT_PUBLIC_PRODUCT_PAGES=1` in `deploy/production.env`, deployed: `/releases`, its feed, the desktop JSON-LD node and the `llms.txt` section are live
 - [ ] `/download` live; every link downloads; checksums verified on a second machine against `SHA256SUMS`
 - [ ] `/releases` shows `<version>`; the in-app What's New matches it
 - [ ] `/privacy` (all sections) and `/terms` live; controller and contact filled

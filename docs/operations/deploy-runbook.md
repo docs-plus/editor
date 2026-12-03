@@ -90,6 +90,52 @@ waiting. A release that needs extra operator steps says so in its CHANGELOG
 "Deploy" note. With automatic deploys on, turn them off before merging such a
 release, do the steps, deploy by hand, then turn them on again.
 
+## Production feature flags
+
+Features ship dark: each one's flag is off by code default, so CI, the e2e
+suites, the nightly production build and `make dev` test them off unless a
+test turns one on itself. Production turns them on in two tracked files:
+
+| What | Where | Takes effect |
+| --- | --- | --- |
+| Build-time flags (`NEXT_PUBLIC_*`) | `deploy/production.env` | the build of the deploy that runs a `deploy.sh` already containing the copy step |
+| Server settings (`HOCUS_SHARES`, `HOCUS_ASSETS`, `HOCUS_COMMENTS`, `HOCUS_SHARE_ORIGINS`) | `editor-hocus` `env` in `ecosystem.config.cjs` | every deploy (PM2 restarts with `--update-env`) |
+
+`scripts/deploy.sh` copies `deploy/production.env` from the build checkout
+(at the commit being deployed) to `.env.production.local` there, after the
+host's `.env.production` and before `bun run build`. Next.js ranks
+`.env.production.local` above `.env.production`, so the host file keeps the
+host's own values (`NEXT_PUBLIC_HOCUS_URL`, `NEXT_PUBLIC_SITE_URL`, the GA id,
+the privacy contacts) and the tracked flags win for any key both set. Bun
+loads neither file itself, because the deploy runs with `NODE_ENV` unset.
+
+`deploy/production.env` is in git and inlined into public JavaScript, so it
+holds only public switches. `tests/unit/ci/production-env.test.ts` allows
+only the keys it lists, each with a short flag value, and checks that only
+`deploy.sh` reads the file. Secrets stay on the host: the operator token in
+`secrets/` (share takedown runbook §3a), and anything else in the host's
+environment.
+
+**Turning a feature on or off.** Change its line in `deploy/production.env`
+(or the Hocus setting in `ecosystem.config.cjs`) in a pull request. The
+deploy after it merges builds with the new value. Server and web halves
+that belong together (shares, comments) go in the same pull request.
+
+- To switch one off fast, set it to its off value (`0`, `off`, or for the
+  Hocus modes `readonly` to keep what exists and refuse new writes) rather
+  than deleting the line, so the file still says what production runs.
+- Turning `HOCUS_SHARES` off keeps the `shares` table and the asset files on
+  disk; turning it on again brings the same shares back.
+- The host's `.env.production` should not set the feature flags. If it does,
+  the tracked file still wins, so removing them there is only tidying.
+
+**A change to `deploy.sh` itself** applies from the deploy after the one
+that pulls it in: the live checkout's old copy runs first. When this
+mechanism first landed, the first deploy after the merge restarted Hocus with
+the new `ecosystem.config.cjs` env but built Next.js without the flags; a
+second deploy of the same commit (`gh workflow run deploy.yml`) built with
+them. A later change to `deploy/production.env` alone needs one deploy.
+
 ## Scheduled jobs
 
 Production has one, defined in `ecosystem.config.cjs` and run by PM2:
