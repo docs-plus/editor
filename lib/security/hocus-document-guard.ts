@@ -66,7 +66,8 @@ import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
 import {
   findConflictingOverlap,
   type OverlapConflict,
-  pendingConflictCuts,
+  pendingOverlapCuts,
+  writtenRuns,
 } from "@/lib/security/update-overlap";
 import {
   createRootResolver,
@@ -838,10 +839,12 @@ export class DocumentGuard implements Extension {
   }
 
   /**
-   * Cuts the pending structs an update rewrites with another placement or
-   * content, so it lands instead of being refused (#414,
-   * {@link pendingConflictCuts}). Free while nothing is pending; otherwise
-   * the update is decoded once more. A cut stands even if a later check
+   * Before an update is applied: cuts the pending structs it overlaps
+   * without repeating them exactly, so it lands instead of being refused
+   * (#414, {@link pendingOverlapCuts}), and drops the pending deletes over
+   * every clock it writes, so none takes what it writes there (#413,
+   * `pending-deletes.ts`). Free while nothing is pending; otherwise the
+   * update is decoded once more. A cut stands even if a later check
    * refuses the update: pending structs are only ever lost to whoever
    * holds no copy, since an honest owner re-sends its own.
    */
@@ -851,30 +854,46 @@ export class DocumentGuard implements Extension {
     documentName: string,
     requestHeaders: Headers,
   ): void {
-    if (!document.store.pendingStructs) return;
+    const { pendingStructs, pendingDs } = document.store;
+    if (!pendingStructs && !pendingDs) return;
     let structs: readonly unknown[];
     try {
       structs = Y.decodeUpdate(payload).structs;
     } catch {
       return; // inspectUpdate refuses it
     }
-    const cuts = pendingConflictCuts(structs, document);
-    if (cuts.size === 0) return;
-    const { dropped } = rewritePendingStructs(document, cuts, new ClockRuns());
-    this.cutLogs.record(documentName, {
-      dropped,
-      ip: getPinnedClientIp(requestHeaders),
-    });
-    this.trimDeletes(document, documentName, requestHeaders);
+    const { cuts, conflict } = pendingOverlapCuts(structs, document);
+    if (cuts.size > 0) {
+      const { dropped } = rewritePendingStructs(
+        document,
+        cuts,
+        new ClockRuns(),
+      );
+      this.cutLogs.record(documentName, {
+        dropped,
+        // `deleted`: alike but for deleted content on one side, as an
+        // honest re-send of structs deleted since is too.
+        kind: conflict ? "conflict" : "deleted",
+        ip: getPinnedClientIp(requestHeaders),
+      });
+    }
+    this.trimDeletes(document, documentName, requestHeaders, structs);
   }
 
-  /** {@link trimPendingDeletes} before an update is applied, logged. */
+  /**
+   * {@link trimPendingDeletes} before an update is applied, logged; with
+   * the update's `structs`, also over the clocks they write.
+   */
   private trimDeletes(
     document: Y.Doc,
     documentName: string,
     requestHeaders: Headers,
+    structs?: readonly unknown[],
   ): void {
-    const trimmed = trimPendingDeletes(document);
+    const trimmed = trimPendingDeletes(
+      document,
+      structs && writtenRuns(structs),
+    );
     if (trimmed > 0)
       this.trimLogs.record(documentName, {
         phase: "update",

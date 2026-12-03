@@ -141,6 +141,28 @@ async function hub(
 
 const text = (doc: Y.Doc) => paragraphText(doc).toString();
 
+/**
+ * Bob's predicted anchor for the clock after his first keystroke at the end
+ * of "some text": his own last clock, and the right origin he typed before.
+ */
+function predictedAnchor(clock: number) {
+  const bob = clientOf(BOB, fuzzBase());
+  const first = Y.decodeUpdate(
+    captured(bob, () => paragraphText(bob).insert(9, "a")),
+  ).structs[0] as Y.Item;
+  return {
+    origin: { client: BOB, clock: clock - 1 },
+    ...(first.rightOrigin
+      ? {
+          rightOrigin: {
+            client: first.rightOrigin.client,
+            clock: first.rightOrigin.clock,
+          },
+        }
+      : {}),
+  };
+}
+
 /** A copy of `state` writing under `clientID`, as a squatter's would. */
 function squatter(clientID: number, state: Uint8Array): Y.Doc {
   const doc = clientOf(ATTACKER, state);
@@ -298,6 +320,138 @@ describe("pending deletes over clocks nobody has sent (#413)", () => {
       expect(text(viewer)).toBe("Hi some text");
       expect(server.store.pendingStructs).toBeNull();
       expect(server.store.pendingDs).toBeNull();
+    } finally {
+      done();
+    }
+  });
+
+  for (const content of [
+    { k: "deleted", len: 1 } as const,
+    { k: "string", s: "b" } as const,
+  ])
+    it(`go with a pending plant that matches the owner's write (${content.k})`, async () => {
+      // A struct at Bob's second clock, waiting on his first, anchored
+      // where he'll type next, and a delete over it. Deleted content agrees
+      // with anything; a guessed "b" is the very same struct.
+      const { server, viewer, send, logged, done } = await hub();
+      try {
+        const planted = encodeUpdate(
+          [
+            {
+              client: BOB,
+              clock: 1,
+              structs: [{ kind: "item", ...predictedAnchor(1), content }],
+            },
+          ],
+          [{ client: BOB, ranges: [[1, 1]] }],
+        );
+        expect(await send(planted)).toBe("ok");
+        expect(server.store.pendingDs).not.toBeNull();
+        const bob = clientOf(BOB, fuzzBase());
+        expect(
+          await send(captured(bob, () => paragraphText(bob).insert(9, "ab"))),
+        ).toBe("ok");
+        for (const doc of [server, viewer, bob])
+          expect(text(doc)).toBe("some textab");
+        expect(server.store.pendingStructs).toBeNull();
+        expect(server.store.pendingDs).toBeNull();
+        expect(compareFreshClient(server)).toBe("same");
+        expect(logged("pending_deletes_trimmed")).toMatchObject([
+          { phase: "update", trimmed: 1 },
+        ]);
+        // The deleted plant is cut; the exact repeat is kept and skipped.
+        expect(logged("update_overlap_cut")).toMatchObject(
+          content.k === "deleted" ? [{ kind: "deleted", dropped: 1 }] : [],
+        );
+      } finally {
+        done();
+      }
+    });
+
+  it("go with a deleted plant at the start of the owner's own pending write", async () => {
+    // Bob types in a paragraph the server lost, so his write waits too. A
+    // plant at his first clock, as he places it but deleted, would win
+    // Yjs's merge of the pending updates and delete his text on arrival.
+    const stored = fuzzBase();
+    const alice = clientOf(22, stored);
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("lost")]);
+    const lost = captured(alice, () =>
+      alice.getXmlFragment("default").push([paragraph]),
+    );
+    const bob = clientOf(BOB, Y.encodeStateAsUpdate(alice));
+    const inLost = () =>
+      (bob.getXmlFragment("default").get(2) as Y.XmlElement).get(
+        0,
+      ) as Y.XmlText;
+    const typed = captured(bob, () => inLost().insert(4, " more"));
+    const first = Y.decodeUpdate(typed).structs[0] as Y.Item;
+    const { server, viewer, send, done } = await hub(stored);
+    try {
+      const planted = encodeUpdate([
+        {
+          client: BOB,
+          clock: 0,
+          structs: [
+            {
+              kind: "item",
+              origin: {
+                client: first.origin?.client as number,
+                clock: first.origin?.clock as number,
+              },
+              content: { k: "deleted", len: 5 },
+            },
+          ],
+        },
+      ]);
+      expect(await send(planted)).toBe("ok");
+      expect(await send(typed)).toBe("ok");
+      expect(await send(lost)).toBe("ok");
+      for (const doc of [server, viewer])
+        expect(doc.getXmlFragment("default").get(2)?.toString()).toBe(
+          "<paragraph>lost more</paragraph>",
+        );
+      expect(server.store.pendingStructs).toBeNull();
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("keep an honest re-send's own deletes over its pending structs", async () => {
+    // Bob typed and deleted in a paragraph the server lost: pending. He
+    // reconnects and re-sends it all, the paragraph too: the server drops
+    // its copy of his delete, and his re-send brings it back.
+    const stored = fuzzBase();
+    const alice = clientOf(22, stored);
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("lost")]);
+    const lost = captured(alice, () =>
+      alice.getXmlFragment("default").push([paragraph]),
+    );
+    const bob = clientOf(BOB, Y.encodeStateAsUpdate(alice));
+    const inLost = () =>
+      (bob.getXmlFragment("default").get(2) as Y.XmlElement).get(
+        0,
+      ) as Y.XmlText;
+    const { server, send, sync, done } = await hub(stored);
+    try {
+      expect(
+        await send(
+          captured(bob, () => {
+            inLost().insert(4, " xyz");
+            inLost().delete(5, 1);
+          }),
+        ),
+      ).toBe("ok");
+      expect(server.store.pendingDs).not.toBeNull();
+      expect(await sync(bob)).toBe("ok");
+      expect(server.getXmlFragment("default").get(2)?.toString()).toBe(
+        "<paragraph>lost yz</paragraph>",
+      );
+      expect(server.store.pendingStructs).toBeNull();
+      expect(server.store.pendingDs).toBeNull();
+      expect(await send(lost)).toBe("ok");
     } finally {
       done();
     }
