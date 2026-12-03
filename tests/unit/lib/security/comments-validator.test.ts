@@ -2300,7 +2300,13 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
                 ? [pending, unchanged]
                 : [unchanged, pending];
             expect(await send(first)).toBe("applied");
-            expect(await send(second)).toBe("refused update_overlap");
+            // Pending first: the pending struct is cut and B lands (#414);
+            // integrated first: the pending one would land in B's chain.
+            expect(await send(second)).toBe(
+              order === "pending first" ? "applied" : "refused update_overlap",
+            );
+            if (order === "pending first")
+              expect(server.store.pendingStructs).toBeNull();
             expect(comments(server).get(key)).toEqual(value);
             expect(comments(fresh(server)).get(key)).toEqual(value);
             expect(comments(fresh(server)).toJSON()).toEqual(
