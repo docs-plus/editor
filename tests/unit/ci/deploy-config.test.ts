@@ -70,6 +70,45 @@ describe("ecosystem.config.cjs editor-purge", () => {
   });
 });
 
+// Production turns live shares on (deploy/production.env has the web side).
+// Each setting must be one the server accepts, images and comments only
+// with shares, and the share endpoints may answer only the site's origin.
+describe("ecosystem.config.cjs share server", () => {
+  const hocus = app("editor-hocus").env ?? {};
+
+  it("turns shares, their images and comments on with accepted values", () => {
+    const modes = ["on", "readonly", "off"];
+    expect(modes).toContain(String(hocus.HOCUS_SHARES));
+    expect(modes).toContain(String(hocus.HOCUS_ASSETS));
+    expect(modes).toContain(String(hocus.HOCUS_COMMENTS));
+    expect(hocus).toMatchObject({
+      HOCUS_SHARES: "on",
+      HOCUS_ASSETS: "on",
+      HOCUS_COMMENTS: "on",
+    });
+  });
+
+  it("lets only origins that may open sockets call the share endpoints", () => {
+    const list = (value: unknown) =>
+      String(value ?? "")
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean);
+    const shareOrigins = list(hocus.HOCUS_SHARE_ORIGINS);
+    expect(shareOrigins.length).toBeGreaterThan(0);
+    for (const origin of shareOrigins) {
+      expect(origin).toMatch(/^https:\/\/[a-z0-9.-]+$/);
+      expect(list(hocus.HOCUS_ALLOWED_ORIGINS)).toContain(origin);
+    }
+  });
+
+  // Hocus and the purge's asset sweep must agree on when a share expires.
+  it("sets SHARE_EXPIRY_DAYS only through the shared storageEnv", () => {
+    const purge = app("editor-purge").env ?? {};
+    expect(hocus.SHARE_EXPIRY_DAYS).toBe(purge.SHARE_EXPIRY_DAYS);
+  });
+});
+
 describe("scripts/deploy.sh PM2 commands", () => {
   const onlyNames = [...deployScript.matchAll(/--only (\S+)/g)].map(
     (match) => match[1],
