@@ -65,7 +65,8 @@ since the previous tag.
 #### Known gaps
 
 - A plant at the person's next clock while they are disconnected (offline,
-  or just between their frame and the plant's broadcast) with deleted or
+  or a disconnect that falls between their frame and the plant's
+  broadcast; a connected session catches the broadcast) with deleted or
   collected (GC) content: a GC plant needs no guessed placement, only
   their id and next clock, which their last awareness state shows. Their
   frames there are skipped and, on reconnect, the server's delete set

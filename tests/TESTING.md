@@ -175,7 +175,7 @@ Assert internal state of HeadingScale, HeadingFold, HeadingFilter, and HeadingDr
   - #414:
     - a pending plant is cut, and the owner's update lands;
     - an integrated plant is refused with a hint, for its placement or, with the owner's placement, for its content (live and on the reconnect's re-send), then re-issued under a fresh id;
-    - an integrated plant with the owner's placement and deleted content, which the server can't refuse: a session running `verifyOnSync` catches its broadcast before Yjs applies it, re-issues and deletes the squatted clocks, and the server, the viewer and the owner converge; the session's own echoes, deleted since or not, never trigger it;
+    - an integrated plant with the owner's placement and deleted content, which the server can't refuse: a session running `verifyOnSync` catches its broadcast before Yjs applies it, re-issues and deletes the squatted clocks, and the server, the viewer and the owner converge; the session's own echoes, deleted since or not, never trigger it, and a plant sent in one update with the attacker's own structs (two client blocks) is still decoded and caught;
     - a squat made while the owner was offline is caught by the reconnect's re-send, which stops at the server's clocks (a run past a clock the server collected would be refused);
     - an earlier session's id from the device copy is re-issued too, and comment anchors move with the items;
     - the owner then types next to the moved run, and the server, the viewer and the owner converge.
