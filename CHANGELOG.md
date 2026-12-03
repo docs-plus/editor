@@ -31,14 +31,17 @@ since the previous tag.
 - **The caret left a filled cell on each remote keystroke:** y-tiptap
   restores a remote change's selection through its copy of the table as
   Yjs holds it, short rows and all, so a caret in a cell the window had
-  filled in moved two rows on. A caret in a table the guard rebuilt
-  exactly as it was now keeps its place.
+  filled in moved two rows on. The caret now moves with the deepest
+  node around it that is unchanged: its table when the change was
+  elsewhere, its row when a collaborator edited another row of the same
+  table. Undo and redo keep y-tiptap's selection, where the undone edit
+  was. A remote edit in the caret's own row still moves it, as on `main`.
 - Nothing new reaches Yjs: the fill is still written with the window's
   next local edit, never from a remote change, so two windows that fill
   the same table at once can't add its cells twice. Writing it from
   every window as soon as it fills would: Yjs keeps both windows'
   inserts, the doubled row makes every other row short, and each window
-  would fill those again. Editor chunk: +1,035 B gz.
+  would fill those again. Editor chunk: +1,145 B gz.
 
 #### Tests
 
@@ -46,7 +49,8 @@ since the previous tag.
   `fillTable` matches `fixTables` on every problem shape and 300 seeded
   random tables; one step, the same node, no Yjs update and no undo
   entry per remote change; the caret in short rows, filled cells and a
-  nested table's filled cell; a remote cell edit refilling one row;
+  nested table's filled cell, while another row of its table changes,
+  and after undo; a remote cell edit refilling one row;
   read-only windows; the next local edit writing the fill once; pasted
   short and nested tables; two windows filling at once converging; and a
   remote keystroke over 8,000 short rows under 250 ms (5.2 s before).
