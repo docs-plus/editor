@@ -322,7 +322,7 @@ describe("retryable refusals (update_overlap)", () => {
     expect(closeWith(events, timers, reason)?.ms).toBe(2000);
   });
 
-  it("a squatted clock: re-issues under a fresh id, then rejoins (#414)", async () => {
+  it("a squatted clock: re-issues under a fresh id, then rejoins (#414)", () => {
     const { handle, events, calls, timers } = setup();
     const { doc, awareness } = handle;
     doc.getText("t").insert(0, "mine");
@@ -336,12 +336,11 @@ describe("retryable refusals (update_overlap)", () => {
       }),
     });
     const dialed = dials(calls);
-    closeWith(events, timers, reason)?.run();
-    // The rejoin waits for the re-issue, which loads on demand.
-    expect(dials(calls)).toBe(dialed);
-    for (let i = 0; i < 100 && dials(calls) === dialed; i++) await Bun.sleep(1);
-    expect(dials(calls)).toBe(dialed + 1);
+    const timer = closeWith(events, timers, reason);
+    // Re-issued at the close, before the rejoin dials.
     expect(doc.clientID).not.toBe(before);
+    timer?.run();
+    expect(dials(calls)).toBe(dialed + 1);
     expect(awareness.clientID).toBe(doc.clientID);
     expect(doc.getText("t").toString()).toBe("mine");
     expect(Y.getState(doc.store, before)).toBe(0);

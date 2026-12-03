@@ -46,6 +46,7 @@ import {
   type OverlapHint,
   parseOverlapHint,
 } from "@/lib/sync/overlap-hint";
+import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import { verifyOnSync } from "@/lib/sync/overlap-verify";
 import {
   RETRYABLE_CLOSE_REASONS,
@@ -173,8 +174,6 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
   let stopped = false;
   /** Which of this document's clocks someone else wrote first (#414). */
   let overlapHint: OverlapHint | null = null;
-  /** The re-issue of `overlapHint`'s clocks, awaited before the rejoin. */
-  let recovering: Promise<void> | null = null;
   /** Clocks the server acknowledged, per id this session wrote (#414). */
   const acknowledged = new Map<number, number>();
   const listeners = new Set<() => void>();
@@ -234,24 +233,9 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     void provider.disconnect();
     cancelRetry = setTimer(() => {
       cancelRetry = null;
-      const rejoin = () => {
-        reconnecting = false;
-        if (!stopped) void provider.connect();
-      };
-      if (recovering) void recovering.then(rejoin);
-      else rejoin();
+      reconnecting = false;
+      if (!stopped) void provider.connect();
     }, delayMs);
-  };
-  // Disconnected, so the re-issue goes out with the rejoin's sync step 2.
-  const recover = (hint: OverlapHint) => {
-    recovering = import("@/lib/sync/overlap-recovery")
-      .then(({ reissueClocks }) => {
-        reissueClocks(doc, hint, { awareness, acknowledged });
-      })
-      .catch(() => {})
-      .finally(() => {
-        recovering = null;
-      });
   };
 
   provider.on("authenticated", ({ scope }: { scope: string }) => {
@@ -281,9 +265,12 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
       }
       const retryInMs = retryDelay(retryTries - 1, options.random);
       setConnection({ kind: "retrying", reason, retryInMs });
-      if (overlapHint && reason === "update_overlap") recover(overlapHint);
+      const hint = reason === "update_overlap" ? overlapHint : null;
       overlapHint = null;
-      return reconnect(retryInMs);
+      reconnect(retryInMs);
+      // Disconnected, so the re-issue goes out with the rejoin's sync step 2.
+      if (hint) reissueClocks(doc, hint, { awareness, acknowledged });
+      return;
     }
     setConnection({ kind: "connecting" });
     reconnect(retryDelay(attempt++, options.random));

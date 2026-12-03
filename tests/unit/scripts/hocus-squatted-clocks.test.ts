@@ -104,6 +104,23 @@ function sendRaw(provider: Provider, update: Uint8Array): void {
   provider.configuration.websocketProvider.send(encoding.toUint8Array(encoder));
 }
 
+/**
+ * Holds what `socket` receives until the returned release: Bob's copy of a
+ * broadcast still on its way while he types.
+ */
+function holdIncoming(socket: {
+  emit: (event: string, ...args: unknown[]) => unknown;
+}) {
+  const emit = socket.emit.bind(socket);
+  const held: unknown[][] = [];
+  socket.emit = (event: string, ...args: unknown[]) =>
+    event === "message" ? held.push(args) : emit(event, ...args);
+  return () => {
+    socket.emit = emit;
+    for (const args of held.splice(0)) emit("message", ...args);
+  };
+}
+
 async function bobSession() {
   hocus = await spawnHocus({});
   window.__HOCUS_URL = hocus.url;
@@ -208,6 +225,59 @@ describe("a struct planted at Bob's next clock (#414)", () => {
       expect(text(bob)).toBe(">Hi all some text");
       expect(await stored(name)).toBe(">Hi all some text");
       expect((hocus as SpawnedHocus).logs()).toContain('"kind":"placement"');
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "integrated with Bob's placement and deleted, while he types: his session catches it",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      const attacker = await client(name);
+      const release = holdIncoming(socket as never);
+      // Where Bob types next, as he'd place it, deleted: the server can't
+      // tell it from his own repeat, and skips his frames there.
+      sendRaw(
+        attacker,
+        encodeUpdate([
+          {
+            client: before,
+            clock: next,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next - 1 },
+                content: { k: "deleted", len: 2 },
+              },
+            ],
+          },
+        ]),
+      );
+      await waitFor(
+        () => Y.getState(attacker.document.store, before) === next + 2,
+        "plant applied",
+      );
+      paragraphText(bob).insert(9, "b");
+      paragraphText(bob).insert(10, "c");
+      await Bun.sleep(300);
+      expect(await stored(name)).toBe("some text");
+      // The broadcast reaches Bob: his session moves his clocks before Yjs
+      // applies it, and deletes the squatted ones on the server.
+      release();
+      await waitFor(
+        () => bob.clientID !== before && !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("some textbc");
+      expect(await stored(name)).toBe("some textbc");
+      expect(session.rejectedReason).toBeNull();
+      expect(session.provider.awareness?.clientID).toBe(bob.clientID);
+      paragraphText(bob).insert(11, "d");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("some textbcd");
+      await waitFor(() => text(attacker.document) === "some textbcd", "peer");
     },
     TIMEOUT_MS,
   );

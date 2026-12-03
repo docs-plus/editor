@@ -35,7 +35,9 @@ import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
   type AcknowledgedClocks,
   acknowledge,
+  squattedClock,
   unverifiedUpdate,
+  verifyOnSync,
 } from "@/lib/sync/overlap-verify";
 import {
   captured,
@@ -160,6 +162,57 @@ function predictedAnchor(clock: number) {
           },
         }
       : {}),
+  };
+}
+
+/**
+ * A session's provider as `verifyOnSync` sees it: received updates go
+ * through its `message` event, then into the document; what it sends (its
+ * own edits, and what the check sends) goes to `deliver`, in order.
+ */
+function session(doc: Y.Doc, deliver: (update: Uint8Array) => Promise<Sent>) {
+  const handlers = new Set<(event: unknown) => void>();
+  let queue: Promise<unknown> = Promise.resolve();
+  const results: Sent[] = [];
+  const out = (update: Uint8Array) => {
+    queue = queue.then(async () => results.push(await deliver(update)));
+  };
+  const provider = {
+    isAttached: true,
+    isSynced: true,
+    effectiveName: FUZZ_DOCUMENT,
+    awareness: new Awareness(doc),
+    incrementUnsyncedChanges() {},
+    on(event: string, handler: (event: unknown) => void) {
+      if (event === "message") handlers.add(handler);
+    },
+    off(_event: string, handler: (event: unknown) => void) {
+      handlers.delete(handler);
+    },
+    send(_message: unknown, { update }: { update: Uint8Array }) {
+      out(update);
+    },
+  };
+  doc.on("update", (update: Uint8Array, origin: unknown) => {
+    if (origin !== provider) out(update);
+  });
+  const acknowledged: AcknowledgedClocks = new Map();
+  const stop = verifyOnSync(provider as never, doc, acknowledged);
+  return {
+    acknowledged,
+    results,
+    /** Everything sent so far has been handled. */
+    flushed: () => queue,
+    /** An update from the server, as the provider handles one. */
+    receive(update: Uint8Array) {
+      const data = syncFrame(FUZZ_DOCUMENT, update);
+      for (const handler of handlers) handler({ event: { data } });
+      Y.applyUpdate(doc, update, provider);
+    },
+    stop: () => {
+      stop();
+      provider.awareness.destroy();
+    },
   };
 }
 
@@ -646,6 +699,106 @@ describe("a struct planted at someone's next clock (#414)", () => {
     } finally {
       done();
     }
+  });
+
+  it("integrated with the owner's placement, deleted: the session catches it", async () => {
+    const { server, viewer, send, done } = await hub();
+    const broadcasts: Uint8Array[] = [];
+    server.on("update", (update: Uint8Array) => broadcasts.push(update));
+    const bob = clientOf(BOB, fuzzBase());
+    const live = session(bob, send);
+    try {
+      paragraphText(bob).insert(9, "a");
+      await live.flushed();
+      acknowledge(bob, live.acknowledged);
+      // The echo of his own frame is his: nothing happens.
+      for (const update of broadcasts.splice(0)) live.receive(update);
+      expect(bob.clientID).toBe(BOB);
+
+      // Deleted content agrees with anything: the server can't tell.
+      const planted = encodeUpdate([
+        {
+          client: BOB,
+          clock: 1,
+          structs: [
+            {
+              kind: "item",
+              ...predictedAnchor(1),
+              content: { k: "deleted", len: 2 },
+            },
+          ],
+        },
+      ]);
+      expect(await send(planted)).toBe("ok");
+      const plant = broadcasts.splice(0);
+      // Bob types before the broadcast reaches him; the server skips both.
+      paragraphText(bob).insert(10, "b");
+      paragraphText(bob).insert(11, "c");
+      await live.flushed();
+      expect(live.results).toEqual(["ok", "ok", "ok"]);
+      expect(text(server)).toBe("some texta");
+
+      // The broadcast: his clocks hold someone else's deleted items. He
+      // moves his own to a fresh id before Yjs applies it, and deletes the
+      // squatted clocks on the server.
+      for (const update of plant) live.receive(update);
+      await live.flushed();
+      expect(bob.clientID).not.toBe(BOB);
+      expect(live.results.slice(3)).toEqual(["ok", "ok"]);
+      for (const update of broadcasts.splice(0)) live.receive(update);
+      for (const doc of [server, viewer, bob])
+        expect(text(doc)).toBe("some textabc");
+      expect(compareFreshClient(server)).toBe("same");
+
+      // Bob keeps typing, under the fresh id.
+      paragraphText(bob).insert(12, "d");
+      await live.flushed();
+      for (const update of broadcasts.splice(0)) live.receive(update);
+      for (const doc of [server, viewer, bob])
+        expect(text(doc)).toBe("some textabcd");
+    } finally {
+      live.stop();
+      done();
+    }
+  });
+
+  it("a session's own echoes, also after it deleted them, are its own", () => {
+    const bob = clientOf(BOB, fuzzBase());
+    const acknowledged: AcknowledgedClocks = new Map();
+    const typed = captured(bob, () => paragraphText(bob).insert(9, "ab"));
+    const split = captured(bob, () => paragraphText(bob).insert(10, "-"));
+    paragraphText(bob).delete(9, 2);
+    expect(text(bob)).toBe("some textb");
+    for (const echo of [typed, split, Y.encodeStateAsUpdate(bob)])
+      expect(squattedClock(bob, echo, acknowledged)).toBeNull();
+    // Someone else's id: the header says so, nothing is decoded.
+    const carol = clientOf(ATTACKER, fuzzBase());
+    expect(
+      squattedClock(
+        bob,
+        captured(carol, () => paragraphText(carol).insert(0, "x")),
+        acknowledged,
+      ),
+    ).toBeNull();
+    // A live struct over his deleted one is someone else's only if it
+    // isn't placed as his was.
+    const moved = encodeUpdate([
+      {
+        client: BOB,
+        clock: 0,
+        structs: [
+          {
+            kind: "item",
+            origin: { client: NOBODY, clock: 0 },
+            content: { k: "string", s: "ab" },
+          },
+        ],
+      },
+    ]);
+    expect(squattedClock(bob, moved, acknowledged)).toEqual({
+      client: BOB,
+      clock: 0,
+    });
   });
 
   it("an earlier session's id from the device copy is re-issued too", async () => {

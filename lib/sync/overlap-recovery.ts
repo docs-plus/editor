@@ -6,8 +6,10 @@ import { followClientId, type OverlapHint } from "@/lib/sync/overlap-hint";
 import type { AcknowledgedClocks } from "@/lib/sync/overlap-verify";
 
 /**
- * Recovery from a squatted client id (#414). Loaded only when the server
- * sends an overlap hint, so no session pays for it up front.
+ * Recovery from a squatted client id (#414), on the server's overlap hint
+ * or when a session sees someone else's items at clocks it wrote
+ * (`overlap-verify.ts`). Loads with the session: that check re-issues
+ * before Yjs applies the update it found, which a lazy load would miss.
  *
  * Client ids aren't authenticated: someone who reads a person's client id
  * and next clock (awareness and broadcasts show both) can write there
@@ -53,13 +55,21 @@ function freshClientId(doc: Y.Doc): number {
 }
 
 /**
- * Whether the hinted clocks belong to this session to re-issue: its own
- * client id, or an id no other live session shows in awareness (an
- * earlier session's, from the device copy). Another open tab re-issues its
- * own; re-issuing them here too would copy them twice.
+ * Whether the hinted clocks belong to this session to re-issue: an id it
+ * wrote under (its own, or one the server acknowledged), or an id no other
+ * live session shows in awareness (an earlier session's, from the device
+ * copy). Another open tab re-issues its own; re-issuing them here too would
+ * copy them twice. Awareness isn't authenticated either, so it never
+ * overrides an id this session wrote.
  */
-function ownsClient(doc: Y.Doc, client: number, awareness: Awareness | null) {
-  if (client === doc.clientID || !awareness) return true;
+function ownsClient(
+  doc: Y.Doc,
+  client: number,
+  awareness: Awareness | null,
+  acknowledged: AcknowledgedClocks | undefined,
+) {
+  if (client === doc.clientID || acknowledged?.has(client) || !awareness)
+    return true;
   return client === awareness.clientID || !awareness.getStates().has(client);
 }
 
@@ -67,8 +77,10 @@ export type ReissueOptions = {
   /** The session's presence: it follows a new id, and shows other tabs' ids. */
   awareness?: Awareness | null;
   /**
-   * The session's acknowledged clocks (`overlap-verify.ts`): the hinted
-   * client is given up, so a reconnect never sends its items again.
+   * The session's acknowledged clocks (`overlap-verify.ts`): the ids it
+   * wrote under, which are its own to re-issue whatever awareness shows.
+   * The hinted client is given up, so a reconnect never sends its items
+   * again.
    */
   acknowledged?: AcknowledgedClocks;
 };
@@ -89,7 +101,11 @@ export function reissueClocks(
   const end = Y.getState(doc.store, client);
   const gaveUp = givenUp.get(doc) ?? new Set<number>();
   // Frames sent before the close replay on the rejoin and repeat the hint.
-  if (clock >= end || gaveUp.has(client) || !ownsClient(doc, client, awareness))
+  if (
+    clock >= end ||
+    gaveUp.has(client) ||
+    !ownsClient(doc, client, awareness, acknowledged)
+  )
     return null;
   const next = freshClientId(doc);
   doc.transact((transaction) => {

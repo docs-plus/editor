@@ -20,6 +20,7 @@ import {
   type OverlapHint,
   parseOverlapHint,
 } from "@/lib/sync/overlap-hint";
+import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
   type AcknowledgedClocks,
   verifyOnSync,
@@ -294,20 +295,22 @@ function retryAfterRefusal(entry: Entry, name: string, reason: string): void {
     reject(entry, reason);
     return;
   }
-  // Detached, so the re-issue goes out with the rejoin's sync step 2.
-  const recovered = hint ? recoverFromOverlap(entry, hint) : null;
-  const rejoin = () => {
+  // Someone else wrote this document's clocks from `hint` on first (#414):
+  // re-issued under a fresh client id while detached, so the re-issue goes
+  // out with the rejoin's sync step 2.
+  if (hint)
+    reissueClocks(entry.doc, hint, {
+      awareness: (entry.provider.awareness as Awareness | null) ?? null,
+      acknowledged: entry.acknowledged,
+    });
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = undefined;
     // Edits made during the wait can run out the offline budget; that
     // pause lifts only on a sync, so rejoin through it.
     const paused =
       entry.rejectedReason !== null &&
       entry.rejectedReason !== OFFLINE_BUDGET_REASON;
     if (sessions.get(name) === entry && !paused) entry.provider.attach();
-  };
-  entry.retryTimer = setTimeout(() => {
-    entry.retryTimer = undefined;
-    if (recovered) void recovered.then(rejoin);
-    else rejoin();
   }, retryableDelayMs(entry.retryTries));
 }
 
@@ -322,27 +325,6 @@ function detachClosed(provider: HocuspocusProvider): void {
     provider.effectiveName,
   );
   provider.detach();
-}
-
-/**
- * Someone else wrote this document's clocks from `hint` on first (#414):
- * re-issues them under a fresh client id (`overlap-recovery.ts`, loaded
- * now). A failed load leaves the plain retry, which pauses once the tries
- * run out.
- */
-async function recoverFromOverlap(
-  entry: Entry,
-  hint: OverlapHint,
-): Promise<void> {
-  try {
-    const { reissueClocks } = await import("@/lib/sync/overlap-recovery");
-    reissueClocks(entry.doc, hint, {
-      awareness: (entry.provider.awareness as Awareness | null) ?? null,
-      acknowledged: entry.acknowledged,
-    });
-  } catch {
-    // The retry below still runs.
-  }
 }
 
 /**
