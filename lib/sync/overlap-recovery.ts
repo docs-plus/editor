@@ -2,6 +2,7 @@ import * as encoding from "lib0/encoding";
 import type { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
+import { anchorKey, COMMENT_ORIGIN, COMMENTS_ROOT } from "@/lib/comments/model";
 import { followClientId, type OverlapHint } from "@/lib/sync/overlap-hint";
 import type { AcknowledgedClocks } from "@/lib/sync/overlap-verify";
 
@@ -33,6 +34,7 @@ import type { AcknowledgedClocks } from "@/lib/sync/overlap-verify";
  * replay on the rejoin. What the squatter wrote past the session's own
  * clocks stays, as if written under any other id.
  *
+ * Comment anchors (Yjs relative positions) on the moved items follow them.
  * Undo steps recorded before the move name the old ids, so undoing them
  * does nothing (the items there now are the squatter's, deleted and
  * collected), rather than restoring anything of the squatter's.
@@ -124,7 +126,63 @@ export function reissueClocks(
     doc.clientID = next;
     if (awareness) followClientId(awareness, doc);
   }
+  // After the switch, so the rewrite goes out under the fresh id.
+  remapAnchors(doc, (id) =>
+    id && id.client === client && id.clock >= clock
+      ? Y.createID(next, id.clock - clock)
+      : null,
+  );
   return next;
+}
+
+/** Comment anchor keys: `a:<thread id>`. */
+const ANCHOR_PREFIX = anchorKey("");
+
+/**
+ * Rewrites every comment anchor (`lib/comments/anchors.ts`) whose relative
+ * position names a moved item, or the item holding a moved type, so the
+ * thread stays on the text it was on. Free without comments.
+ */
+function remapAnchors(doc: Y.Doc, move: (id: Y.ID | null) => Y.ID | null) {
+  if (!doc.share.has(COMMENTS_ROOT)) return;
+  const comments = doc.getMap<unknown>(COMMENTS_ROOT);
+  const remapped: [string, Record<string, unknown>][] = [];
+  comments.forEach((value, key) => {
+    if (!key.startsWith(ANCHOR_PREFIX) || !value || typeof value !== "object")
+      return;
+    const next: Record<string, unknown> = { ...value };
+    let changed = false;
+    for (const [field, bytes] of Object.entries(value)) {
+      if (!(bytes instanceof Uint8Array)) continue;
+      const moved = movePosition(bytes, move);
+      if (!moved) continue;
+      next[field] = moved;
+      changed = true;
+    }
+    if (changed) remapped.push([key, next]);
+  });
+  if (remapped.length === 0) return;
+  doc.transact(() => {
+    for (const [key, value] of remapped) comments.set(key, value);
+  }, COMMENT_ORIGIN);
+}
+
+/** `bytes` (an encoded relative position) through `move`, or null if unmoved. */
+function movePosition(
+  bytes: Uint8Array,
+  move: (id: Y.ID | null) => Y.ID | null,
+): Uint8Array | null {
+  try {
+    const position = Y.decodeRelativePosition(bytes);
+    const item = move(position.item);
+    const type = move(position.type);
+    if (!item && !type) return null;
+    if (item) position.item = item;
+    if (type) position.type = type;
+    return Y.encodeRelativePosition(position);
+  } catch {
+    return null;
+  }
 }
 
 /**

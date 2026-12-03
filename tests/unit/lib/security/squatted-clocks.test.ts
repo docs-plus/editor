@@ -849,6 +849,35 @@ describe("a struct planted at someone's next clock (#414)", () => {
     }
   });
 
+  it("moves comment anchors with the items they name", () => {
+    const bob = clientOf(BOB, fuzzBase());
+    paragraphText(bob).insert(9, "abc");
+    const type = paragraphText(bob);
+    const anchor = (index: number) =>
+      Y.encodeRelativePosition(
+        Y.createRelativePositionFromTypeIndex(type, index),
+      );
+    const comments = bob.getMap<unknown>("comments");
+    comments.set("a:thread", { s: anchor(10), e: anchor(11) });
+    const before = Y.getState(bob.store, BOB);
+    const next = reissueClocks(bob, { client: BOB, clock: 0 }) as number;
+    expect(next).not.toBeNull();
+    const moved = comments.get("a:thread") as { s: Uint8Array; e: Uint8Array };
+    for (const [field, index] of [
+      ["s", 10],
+      ["e", 11],
+    ] as const) {
+      const position = Y.decodeRelativePosition(moved[field]);
+      expect(position.item?.client).toBe(next);
+      expect(
+        Y.createAbsolutePositionFromRelativePosition(position, bob)?.index,
+      ).toBe(index);
+    }
+    // Written under the fresh id, never the squatted one.
+    expect(Y.getState(bob.store, BOB)).toBe(0);
+    expect(before).toBeGreaterThan(0);
+  });
+
   it("an earlier session's id from the device copy is re-issued too", async () => {
     const { server, viewer, send, reconnect, hints, done } = await hub();
     try {
