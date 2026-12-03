@@ -9,6 +9,90 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
+
+#### Security
+
+- **Deletes aimed at clocks nobody has written (#413):** client ids aren't
+  authenticated, and awareness shows each person's id and next clock. A
+  delete over clocks someone hasn't typed yet waited in Yjs's pending
+  deletes and erased their keystrokes as they arrived, on the server and
+  on every client. Hocus now keeps a pending delete only over the clocks
+  its pending structs hold, and trims the rest after every update and when
+  a document loads (`pending_deletes_trimmed`). It trims instead of
+  refusing, the way it cuts other forged pending input, because honest
+  clients relay pending deletes in their encoded state. Sync step 2 no
+  longer sends the server's pending deletes either.
+  - A pending struct planted where the person types next, matching their
+    write (their predicted anchor with deleted content, or the very
+    character), no longer keeps such a delete alive. Before an update is
+    applied,
+    Hocus drops pending deletes over every clock it writes, and cuts
+    pending structs it overlaps unless it repeats them exactly. An honest
+    re-send carries its own deletes, and an exact repeat (an old device
+    copy relaying pending structs) stays.
+- **A struct planted at someone's next clock (#414):** every update of
+  theirs then overlapped it and was refused, so they lost each later edit
+  until they reloaded, after five tries.
+  - Pending plant: Hocus now cuts a pending plant and applies their update
+    (`update_overlap_cut`, with a `kind`).
+  - Integrated plant: Hocus still refuses (`ws_update_overlap`, with a
+    `kind`), first sending the client a hint with the squatted client id
+    and clock. That now includes a plant with the person's own placement
+    and other live content (`kind: "content"`), which used to be skipped
+    silently. The session then moves its own items from that clock to a
+    fresh client id (`lib/sync/overlap-recovery.ts`), deletes what the
+    server holds there, and rejoins. Every edit survives, with no reload,
+    and presence and comment anchors follow the new id.
+  - A plant with the person's own placement and deleted content agrees
+    with anything, so Hocus skips their frames there. The session now
+    checks each update it receives under an id it wrote against its own
+    items, before Yjs applies it, and on a mismatch re-issues at once and
+    deletes the squatted clocks on the server. An update holding only
+    someone else's structs is ruled out from its header, undecoded.
+  - Squats made while a session was offline: a reconnect now re-sends the
+    session's clocks the server holds past their last acknowledgement
+    (`lib/sync/overlap-verify.ts`), up to the server's state, so a run
+    past a clock the server collected isn't refused. These squats used to
+    be skipped, leaving the person's copy apart from everyone else's for
+    good; now they are refused with a hint.
+  - The sandbox and the web `/s/` view do all of this. The desktop app
+    re-issues on a hint only.
+- Rejoining after `update_overlap` no longer asks the server to close the
+  document again; on the shared socket that close waited and ended the
+  rejoin (`provider_initiated`).
+
+#### Known gaps
+
+- A plant at the person's next clock while they are disconnected (offline,
+  or a disconnect that falls between their frame and the plant's
+  broadcast; a connected session catches the broadcast) with deleted or
+  collected (GC) content: a GC plant needs no guessed placement, only
+  their id and next clock, which their last awareness state shows. Their
+  frames there are skipped and, on reconnect, the server's delete set
+  deletes them on their side too. The copies agree, but those keystrokes
+  are lost, and it looks like someone deleting their text (#421).
+- A reload with unsynced offline edits (a phone discarding the tab is
+  enough) gives the session a new client id, and it forgets the ids its
+  earlier loads wrote under. A squat at such an id's next clock, of any
+  length the attacker picks, then goes uncaught and leaves the copies
+  apart for good, the original #414 harm (#422: keep the device's ids and
+  acknowledged clocks with the offline copy).
+- Desktop has no reconnect re-send or receive check yet.
+- With Redis across several Hocus instances, a plant and the person's
+  write reaching different instances can still leave the copies apart.
+  This predates the change.
+- A squatter who plants again at every fresh id is not limited: each plant
+  the receive check catches re-issues at once, with no close, and each
+  re-issue drops the person's undo history and rewrites every struct's
+  origins, work that grows with the document. Plants the server refuses
+  pause the person after five tries. Throttle and the logs are the answer.
+
+#### Deploy
+
+- Hocus and the web client deploy together as usual. An older client
+  ignores the hint and keeps today's behaviour.
+
 ### Tests: the paste rules' growth check measures the fastest of three
 
 #### Fixed

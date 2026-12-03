@@ -49,6 +49,7 @@ import {
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import {
+  ClockRuns,
   checkMapEntries,
   collectPendingEntries,
   hasPendingEntries,
@@ -57,8 +58,17 @@ import {
   rewritePendingStructs,
 } from "@/lib/security/map-entry-shape";
 import { watchMapEntrySplits } from "@/lib/security/map-entry-split";
+import {
+  trimPendingDeletes,
+  watchPendingDeletes,
+} from "@/lib/security/pending-deletes";
 import { repairTabsArray } from "@/lib/security/tabs-doc-repair";
-import { hasConflictingOverlap } from "@/lib/security/update-overlap";
+import {
+  findConflictingOverlap,
+  type OverlapConflict,
+  pendingOverlapCuts,
+  writtenRuns,
+} from "@/lib/security/update-overlap";
 import {
   createRootResolver,
   createTypeRootLookup,
@@ -69,6 +79,7 @@ import {
 } from "@/lib/security/update-roots";
 import { isShareNamespace } from "@/lib/sharing/share-name";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
+import { encodeOverlapHint } from "@/lib/sync/overlap-hint";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 /** Close code for an update that would push a document past its cap. */
@@ -123,8 +134,11 @@ export const COMMENT_ORPHAN_ORIGIN = "comments-orphan-sweep";
 /**
  * Close for an update rewriting clocks the server holds with another
  * placement or content (`update-overlap.ts`). Retryable, unlike
- * `schema_rejected`: an honest client hits it only in a race with its own
- * sync step 2, and its retry diffs against the server's new state.
+ * `schema_rejected`: an honest client hits it in a race with its own sync
+ * step 2, and its retry diffs against the server's new state; or when
+ * someone else wrote its next clocks first, and then the server tells it
+ * where (`lib/sync/overlap-hint.ts`) so it re-issues them under a fresh
+ * client id.
  */
 export const UPDATE_OVERLAP = {
   code: 4423,
@@ -165,6 +179,12 @@ const MAP_ENTRY_SPLIT_EVENT = "map_entry_split_repaired";
 
 /** A forged map entry released from pending, collected or dropped (#399). */
 const MAP_ENTRY_COLLECT_EVENT = "map_entry_collected";
+
+/** Pending structs an update rewrote with another placement, cut (#414). */
+const OVERLAP_CUT_EVENT = "update_overlap_cut";
+
+/** Pending deletes over clocks nobody has sent, trimmed (#413). */
+const DELETES_TRIMMED_EVENT = "pending_deletes_trimmed";
 
 /** Sweeps of one document since its last logged line, not logged one by one. */
 type SweepLogWindow = {
@@ -281,10 +301,11 @@ export type UpdateInspection = {
   ds: UpdateDeleteSet;
   /**
    * The update rewrites clocks the server holds, integrated or pending,
-   * with another placement or content ({@link hasConflictingOverlap});
-   * checked only with `document`.
+   * with another placement or content; checked only with `document`.
    */
   overlap: boolean;
+  /** Where and how it first does ({@link findConflictingOverlap}). */
+  conflict: OverlapConflict | null;
   /**
    * Pending structs the update releases as forged map entries, to take
    * out before it is applied ({@link checkMapEntries}); checked only with
@@ -349,7 +370,7 @@ export function inspectUpdate(
   const changes = comments ? emptyCommentChanges() : null;
   let ds: UpdateDeleteSet;
   let rootsFailed = false;
-  let overlap = false;
+  let conflict: OverlapConflict | null = null;
   let entries = noMapEntries();
   /** The root half, apart from names and comments: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
@@ -365,9 +386,9 @@ export function inspectUpdate(
     // Yjs keeps one block per client: never check structs it would drop.
     if (hasRepeatedClientBlock(update, decoded.structs)) return null;
     ds = decoded.ds;
-    overlap = document
-      ? hasConflictingOverlap(decoded.structs, document)
-      : false;
+    conflict = document
+      ? findConflictingOverlap(decoded.structs, document)
+      : null;
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
@@ -441,7 +462,8 @@ export function inspectUpdate(
   return {
     names,
     roots: rootsFailed ? null : roots,
-    overlap,
+    overlap: conflict !== null,
+    conflict,
     entries,
     comments: changes,
     ds,
@@ -610,6 +632,8 @@ export class DocumentGuard implements Extension {
   private readonly repairLogs: WindowedEventLog;
   private readonly splitLogs: WindowedEventLog;
   private readonly collectLogs: WindowedEventLog;
+  private readonly cutLogs: WindowedEventLog;
+  private readonly trimLogs: WindowedEventLog;
 
   private get commentsMode(): CommentsMode {
     return this.options.comments ?? "off";
@@ -631,6 +655,8 @@ export class DocumentGuard implements Extension {
       windowMs,
       now,
     );
+    this.cutLogs = new WindowedEventLog(OVERLAP_CUT_EVENT, windowMs, now);
+    this.trimLogs = new WindowedEventLog(DELETES_TRIMMED_EVENT, windowMs, now);
   }
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
@@ -645,6 +671,18 @@ export class DocumentGuard implements Extension {
     // Every kind: a map entry anywhere can be split (#378 fuzz).
     watchMapEntrySplits(document, (removed, origin) =>
       this.splitLogs.record(documentName, { removed, ...senderIp(origin) }),
+    );
+    // Every kind, from the stored state on: a pending delete over clocks
+    // nobody has sent would delete them as they're written (#413).
+    const trimmed = trimPendingDeletes(document);
+    if (trimmed > 0)
+      this.trimLogs.record(documentName, { phase: "load", trimmed });
+    watchPendingDeletes(document, (dropped, origin) =>
+      this.trimLogs.record(documentName, {
+        phase: "update",
+        trimmed: dropped,
+        ...senderIp(origin),
+      }),
     );
     if (isTabsDocumentId(documentName)) {
       const removed = repairTabsArray(
@@ -745,6 +783,8 @@ export class DocumentGuard implements Extension {
     if (payload.byteLength <= EMPTY_UPDATE_BYTES) return;
     // Size first: arithmetic, and a delete-only update decodes to no structs.
     this.refuseOverCap(payload, update, document, documentName, requestHeaders);
+    // Before the checks, which then see the pending structs it keeps.
+    this.cutPendingConflicts(payload, document, documentName, requestHeaders);
     // Share documents keep to the share floor's names (plan §6, P4.6).
     const floor = isShareNamespace(documentName)
       ? SHARE_SCHEMA_FLOOR
@@ -764,7 +804,13 @@ export class DocumentGuard implements Extension {
     // `on` it stops sync (`schema_rejected`) even when it also overlaps.
     if (found.roots === null || found.roots.length > 0)
       this.refuseRoots(requestHeaders, documentName, found.roots, mode);
-    if (found.overlap) this.refuseOverlap(requestHeaders, documentName);
+    if (found.conflict)
+      this.refuseOverlap(
+        requestHeaders,
+        documentName,
+        found.conflict,
+        connection,
+      );
     if (found.comments)
       this.checkComments(found.comments, {
         document,
@@ -787,6 +833,73 @@ export class DocumentGuard implements Extension {
         ip: getPinnedClientIp(requestHeaders),
       });
     }
+    // Pending deletes over clocks a cut or a collect just freed would
+    // delete the update's own structs there as it lands (#413).
+    this.trimDeletes(document, documentName, requestHeaders);
+  }
+
+  /**
+   * Before an update is applied: cuts the pending structs it overlaps
+   * without repeating them exactly, so it lands instead of being refused
+   * (#414, {@link pendingOverlapCuts}), and drops the pending deletes over
+   * every clock it writes, so none takes what it writes there (#413,
+   * `pending-deletes.ts`). Free while nothing is pending; otherwise the
+   * update is decoded once more. A cut stands even if a later check
+   * refuses the update: pending structs are only ever lost to whoever
+   * holds no copy, since an honest owner re-sends its own.
+   */
+  private cutPendingConflicts(
+    payload: Uint8Array,
+    document: Y.Doc,
+    documentName: string,
+    requestHeaders: Headers,
+  ): void {
+    const { pendingStructs, pendingDs } = document.store;
+    if (!pendingStructs && !pendingDs) return;
+    let structs: readonly unknown[];
+    try {
+      structs = Y.decodeUpdate(payload).structs;
+    } catch {
+      return; // inspectUpdate refuses it
+    }
+    const { cuts, conflict } = pendingOverlapCuts(structs, document);
+    if (cuts.size > 0) {
+      const { dropped } = rewritePendingStructs(
+        document,
+        cuts,
+        new ClockRuns(),
+      );
+      this.cutLogs.record(documentName, {
+        dropped,
+        // `deleted`: alike but for deleted content on one side, as an
+        // honest re-send of structs deleted since is too.
+        kind: conflict ? "conflict" : "deleted",
+        ip: getPinnedClientIp(requestHeaders),
+      });
+    }
+    this.trimDeletes(document, documentName, requestHeaders, structs);
+  }
+
+  /**
+   * {@link trimPendingDeletes} before an update is applied, logged; with
+   * the update's `structs`, also over the clocks they write.
+   */
+  private trimDeletes(
+    document: Y.Doc,
+    documentName: string,
+    requestHeaders: Headers,
+    structs?: readonly unknown[],
+  ): void {
+    const trimmed = trimPendingDeletes(
+      document,
+      structs && writtenRuns(structs),
+    );
+    if (trimmed > 0)
+      this.trimLogs.record(documentName, {
+        phase: "update",
+        trimmed,
+        ip: getPinnedClientIp(requestHeaders),
+      });
   }
 
   /**
@@ -894,15 +1007,25 @@ export class DocumentGuard implements Extension {
     throw SCHEMA_REJECTED;
   }
 
-  /** Closes with `update_overlap` (retryable): see {@link UPDATE_OVERLAP}. */
+  /**
+   * Closes with `update_overlap` (retryable): see {@link UPDATE_OVERLAP}.
+   * For a `placement` or `content` conflict, first tells the sender which
+   * of its clocks someone else wrote (`lib/sync/overlap-hint.ts`); the
+   * hint goes on the same socket, so it arrives before the close.
+   */
   private refuseOverlap(
     requestHeaders: beforeHandleMessagePayload["requestHeaders"],
     documentName: string,
+    { client, clock, kind }: OverlapConflict,
+    connection: beforeHandleMessagePayload["connection"] | undefined,
   ): never {
     logAbuseEvent("ws_update_overlap", {
       ip: getPinnedClientIp(requestHeaders),
       documentName,
+      kind,
     });
+    if (kind === "placement" || kind === "content")
+      connection?.sendStateless?.(encodeOverlapHint({ client, clock }));
     throw UPDATE_OVERLAP;
   }
 
@@ -1015,6 +1138,8 @@ export class DocumentGuard implements Extension {
     this.repairLogs.flush(documentName);
     this.splitLogs.flush(documentName);
     this.collectLogs.flush(documentName);
+    this.cutLogs.flush(documentName);
+    this.trimLogs.flush(documentName);
     this.commentTallies.get(documentName)?.stop();
     this.commentTallies.delete(documentName);
     this.sizes.delete(documentName);
@@ -1034,6 +1159,8 @@ export class DocumentGuard implements Extension {
     this.repairLogs.flushAll();
     this.splitLogs.flushAll();
     this.collectLogs.flushAll();
+    this.cutLogs.flushAll();
+    this.trimLogs.flushAll();
     for (const { stop } of this.commentTallies.values()) stop();
     this.commentTallies.clear();
   }

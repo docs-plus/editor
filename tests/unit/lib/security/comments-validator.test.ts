@@ -1267,13 +1267,15 @@ describe("forged structs a hop must not trust (§7.3)", () => {
 
   it("never counts a duplicate struct as a write", () => {
     const server = headServer();
-    // A different A:0 under the same key: Yjs keeps the server's own.
+    // A different A:0 under the same key: someone else's write at A's
+    // clock (#414), refused as an overlap rather than counted. Applied
+    // anyway, Yjs keeps the server's own.
     const forged = new Y.Doc();
     forged.clientID = A;
     const update = updateOf(forged, () =>
       comments(forged).set(`t:${T1}`, new Y.Text("forged")),
     );
-    expect(verdict(update, server)).toBe("ok");
+    expect(verdict(update, server)).toBe("schema_rejected:forged_overlap");
     Y.applyUpdate(server, update);
     expect(comments(server).get(`t:${T1}`)).toEqual(head());
   });
@@ -2300,7 +2302,13 @@ describe("seventh review: pending overlap and caps after apply (§7.3)", () => {
                 ? [pending, unchanged]
                 : [unchanged, pending];
             expect(await send(first)).toBe("applied");
-            expect(await send(second)).toBe("refused update_overlap");
+            // Pending first: the pending struct is cut and B lands (#414);
+            // integrated first: the pending one would land in B's chain.
+            expect(await send(second)).toBe(
+              order === "pending first" ? "applied" : "refused update_overlap",
+            );
+            if (order === "pending first")
+              expect(server.store.pendingStructs).toBeNull();
             expect(comments(server).get(key)).toEqual(value);
             expect(comments(fresh(server)).get(key)).toEqual(value);
             expect(comments(fresh(server)).toJSON()).toEqual(

@@ -1,5 +1,15 @@
 import * as Y from "yjs";
 
+import {
+  anchorAt,
+  encodedParent,
+  firstContentDifference,
+  integratedParent,
+  isCollected,
+  sameAnchor,
+  sameContent,
+} from "@/lib/sync/struct-agreement";
+
 /**
  * Overlap between an incoming update and what the server already holds for
  * the same client: its integrated structs and the structs Yjs keeps pending
@@ -16,100 +26,56 @@ import * as Y from "yjs";
  * key or as loose text in the editor fragment for fresh clients only, while
  * the live document stays clean.
  *
- * An honest client never writes two placements for one clock. Its re-sends
- * (a reconnect while the server holds its update pending, a race between a
+ * An honest client never writes one clock twice. Its re-sends (a
+ * reconnect while the server holds its update pending, a race between a
  * live update and sync step 2, merged offline updates) repeat the same item
  * chain, perhaps cut at other clocks, and content it deleted since may come
- * back as deleted content. So an overlap is allowed when both sides place
- * every shared clock the same way, and for pending structs (which Yjs may
- * still integrate either way) also hold the same content there, deleted
- * content matching anything. A refusal closes with `update_overlap`, which
- * clients retry a few times with backoff: a fresh sync step 2 diffs against
- * the server's new state vector, so an honest client recovers in one
- * reconnect, and an attacker looping runs out of tries.
+ * back as deleted content. So an overlap with integrated structs is
+ * allowed when both sides place every shared clock the same way and, where
+ * both still hold it, hold the same content there
+ * (`lib/sync/struct-agreement.ts`).
+ *
+ * Client ids aren't authenticated, so the first writer of a clock wins
+ * (#414), and which one of two copies is forged can't be told:
+ * - Against pending structs, the update wins unless it repeats them
+ *   exactly: {@link pendingOverlapCuts} names the pending structs to cut
+ *   before it is applied. Nobody else holds them (sync step 2 leaves
+ *   pending structs out), and an honest owner re-sends its own, with their
+ *   deletes, until they land. A struct planted at someone's next clock
+ *   with their predicted anchor and deleted content agrees with anything
+ *   they type there, so agreeing isn't enough to stay (#413).
+ * - Against an integrated struct, the update is refused with
+ *   `update_overlap`, which clients retry a few times with backoff: a
+ *   fresh sync step 2 diffs against the server's new state vector, so an
+ *   honest client recovers in one reconnect, and an attacker looping runs
+ *   out of tries. A `placement` or `content` conflict
+ *   ({@link OverlapConflict}) means someone else wrote that clock first;
+ *   the server tells the sender where, and the client re-issues its clocks
+ *   from there under a fresh client id (`lib/sync/overlap-recovery.ts`).
  */
 
 type Raw = Y.Item | Y.GC;
 
-/** Where the item holding clock `clock` is anchored, as Yjs encodes it. */
-type Anchor = {
-  origin: Y.ID | null;
-  right: Y.ID | null;
-  /** A root name, or the id of the item holding a nested type. */
-  parent: string | Y.ID | null;
-  sub: string | null;
+/** Where an update first rewrites clocks the server holds, and how. */
+export type OverlapConflict = {
+  client: number;
+  /** The first clock the update rewrites. */
+  clock: number;
+  /**
+   * - `placement`: the server integrated this clock with another
+   *   placement. Honest replicas never disagree on a placement, so someone
+   *   else wrote it first (a squatter, #414): the sender's clocks from here
+   *   on are not on the server.
+   * - `content`: the same, with the same placement and other content. Only
+   *   compared where both still hold it: a delete collects it.
+   * - `collected`: the update runs past a clock the server collected. An
+   *   honest re-send racing a concurrent delete lands here too.
+   * - `pending`: against the structs Yjs holds pending. The guard cuts
+   *   those first ({@link pendingOverlapCuts}), so it sees this only as a
+   *   backstop.
+   */
+  kind: "placement" | "content" | "collected" | "pending";
 };
-
-const sameId = (a: Y.ID | null, b: Y.ID | null) =>
-  a === null || b === null ? a === b : Y.compareIDs(a, b);
-
-function sameAnchor(a: Anchor, b: Anchor): boolean {
-  if (!sameId(a.origin, b.origin) || !sameId(a.right, b.right)) return false;
-  // With an origin, the parent is the origin's: Yjs encodes none.
-  if (a.origin !== null || a.right !== null) return true;
-  if (a.sub !== b.sub) return false;
-  if (typeof a.parent === "string" || typeof b.parent === "string")
-    return a.parent === b.parent;
-  return sameId(a.parent, b.parent);
-}
-
-/** The anchor of `item` at `clock`, inside it: a cut there anchors left. */
-function anchorAt(item: Y.Item, clock: number, parent: Anchor["parent"]) {
-  if (clock === item.id.clock)
-    return {
-      origin: item.origin,
-      right: item.rightOrigin,
-      parent,
-      sub: item.parentSub,
-    };
-  return {
-    origin: Y.createID(item.id.client, clock - 1),
-    right: item.rightOrigin,
-    parent: null,
-    sub: null,
-  };
-}
-
-/** A decoded (not integrated) item's parent, as encoded. */
-const encodedParent = (item: Y.Item): Anchor["parent"] =>
-  (item.parent as unknown as string | Y.ID | null) ?? null;
-
-/** An integrated item's parent, in the form an update encodes it. */
-function integratedParent(item: Y.Item): Anchor["parent"] {
-  const parent = item.parent;
-  if (!(parent instanceof Y.AbstractType)) return null;
-  if (parent._item !== null) return parent._item.id;
-  return Y.findRootTypeKey(parent);
-}
-
-/** The bytes of `item`'s content over `[from, to)` (absolute clocks). */
-function contentBytes(item: Y.Item, from: number, to: number): Uint8Array {
-  let content = item.content;
-  const start = from - item.id.clock;
-  const end = to - item.id.clock;
-  if (start > 0 || end < item.length) {
-    content = content.copy();
-    if (start > 0) content = content.splice(start);
-    if (end - start < content.getLength()) content.splice(end - start);
-  }
-  const encoder = new Y.UpdateEncoderV1();
-  content.write(encoder, 0);
-  return encoder.toUint8Array();
-}
-
-function sameContent(a: Y.Item, b: Y.Item, from: number, to: number) {
-  if (
-    a.content instanceof Y.ContentDeleted ||
-    b.content instanceof Y.ContentDeleted
-  )
-    return true;
-  if (a.content.constructor !== b.content.constructor) return false;
-  const left = contentBytes(a, from, to);
-  const right = contentBytes(b, from, to);
-  return (
-    left.length === right.length && left.every((byte, i) => byte === right[i])
-  );
-}
 
 /** Decoded pending structs, per pending update. */
 const pendingCache = new WeakMap<Uint8Array, Map<number, Raw[]>>();
@@ -150,16 +116,16 @@ const referencesHeld = (item: Y.Item, document: Y.Doc) =>
     (id) => id.clock < Y.getState(document.store, id.client),
   );
 
-/** Whether `incoming` agrees with the server's integrated structs. */
-function agreesWithIntegrated(
+/** Where `incoming` first disagrees with the server's integrated structs. */
+function integratedConflict(
   incoming: Y.Item,
   document: Y.Doc,
   state: number,
-): boolean {
+): OverlapConflict | null {
   const { client, clock } = incoming.id;
   const end = clock + incoming.length;
   const structs = document.store.clients.get(client);
-  if (!structs) return true;
+  if (!structs) return null;
   const shared = Math.min(end, state);
   for (
     let index = Y.findIndexSS(structs, clock);
@@ -178,7 +144,7 @@ function agreesWithIntegrated(
     // the server's new state vector and no longer overlaps.
     if (!(server instanceof Y.Item)) {
       if (end <= state && referencesHeld(incoming, document)) continue;
-      return false;
+      return { client, clock: at, kind: "collected" };
     }
     if (
       !sameAnchor(
@@ -186,13 +152,24 @@ function agreesWithIntegrated(
         anchorAt(server, at, integratedParent(server)),
       )
     )
-      return false;
+      return { client, clock: at, kind: "placement" };
+    if (isCollected(incoming) || isCollected(server)) continue;
+    const differs = firstContentDifference(
+      incoming,
+      server,
+      at,
+      Math.min(shared, server.id.clock + server.length),
+    );
+    if (differs !== null) return { client, clock: differs, kind: "content" };
   }
-  return true;
+  return null;
 }
 
 /** Index of the first of `pending` (in clock order) that ends after `clock`. */
-function firstEndingAfter(pending: readonly Raw[], clock: number): number {
+export function firstEndingAfter(
+  pending: readonly Raw[],
+  clock: number,
+): number {
   let low = 0;
   let high = pending.length;
   while (low < high) {
@@ -205,11 +182,16 @@ function firstEndingAfter(pending: readonly Raw[], clock: number): number {
 }
 
 /**
- * Whether `incoming` agrees with the structs Yjs holds pending for its
- * client (in clock order): only those it overlaps are visited, so a
- * frame of many structs over many pending ones stays linear.
+ * The first of the structs Yjs holds pending for `incoming`'s client (in
+ * clock order) that `incoming` disagrees with, or null: only those it
+ * overlaps are visited, so a frame of many structs over many pending ones
+ * stays linear. `exact`: deleted content matches only deleted content.
  */
-function agreesWithPending(incoming: Raw, pending: readonly Raw[]): boolean {
+function pendingConflict(
+  incoming: Raw,
+  pending: readonly Raw[],
+  exact = false,
+): Raw | null {
   const { clock } = incoming.id;
   const end = clock + incoming.length;
   for (
@@ -220,49 +202,137 @@ function agreesWithPending(incoming: Raw, pending: readonly Raw[]): boolean {
     const held = pending[index];
     const from = Math.max(clock, held.id.clock);
     const to = Math.min(end, held.id.clock + held.length);
-    // Collected against pending: refused, even from an honest client (a
-    // restart that lost updates, then one client re-sends a run another
-    // collected), since letting it through breaks what fresh clients see.
-    // Its retry re-sends the same run while the struct is still pending.
+    // Collected against pending conflicts too (a restart that lost
+    // updates, then one client re-sends a run another collected): letting
+    // both through breaks what fresh clients see.
     if (incoming instanceof Y.GC || held instanceof Y.GC) {
       if (incoming instanceof Y.GC && held instanceof Y.GC) continue;
-      return false;
+      return held;
     }
     if (
       !sameAnchor(
         anchorAt(incoming, from, encodedParent(incoming)),
         anchorAt(held, from, encodedParent(held)),
       ) ||
-      !sameContent(incoming, held, from, to)
+      !(exact
+        ? sameExactContent(incoming, held, from, to)
+        : sameContent(incoming, held, from, to))
     )
-      return false;
+      return held;
   }
-  return true;
+  return null;
+}
+
+/** Live content alike, or both collected. */
+function sameExactContent(a: Y.Item, b: Y.Item, from: number, to: number) {
+  if (isCollected(a) || isCollected(b)) return isCollected(a) && isCollected(b);
+  return firstContentDifference(a, b, from, to) === null;
 }
 
 /**
- * Whether any struct of a decoded update rewrites clocks the server already
- * holds, integrated or pending, with another placement (or, pending, other
- * content). Costs a state lookup per struct; the pending structs are
- * decoded only while some are held, once per change.
+ * Where a decoded update first rewrites clocks the server already holds,
+ * integrated or pending, with another placement or content, or null.
+ * Costs a state lookup per struct; the pending structs
+ * are decoded only while some are held, once per change.
  */
-export function hasConflictingOverlap(
+export function findConflictingOverlap(
   structs: readonly unknown[],
   document: Y.Doc,
-): boolean {
+): OverlapConflict | null {
   const pending = pendingByClient(document);
   for (const struct of structs) {
     if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
     const { client, clock } = struct.id;
     const state = Y.getState(document.store, client);
-    if (
-      clock < state &&
-      struct instanceof Y.Item &&
-      !agreesWithIntegrated(struct, document, state)
-    )
-      return true;
+    if (clock < state && struct instanceof Y.Item) {
+      const conflict = integratedConflict(struct, document, state);
+      if (conflict) return conflict;
+    }
     const held = pending?.get(client);
-    if (held && !agreesWithPending(struct, held)) return true;
+    const conflict = held && pendingConflict(struct, held);
+    if (conflict)
+      return {
+        client,
+        clock: Math.max(clock, conflict.id.clock),
+        kind: "pending",
+      };
   }
-  return false;
+  return null;
+}
+
+/** Whether {@link findConflictingOverlap} finds a conflict. */
+export function hasConflictingOverlap(
+  structs: readonly unknown[],
+  document: Y.Doc,
+): boolean {
+  return findConflictingOverlap(structs, document) !== null;
+}
+
+/**
+ * Per client, the clock from which the server's pending structs must be
+ * cut before a decoded update is applied: the start of the first pending
+ * struct it overlaps without repeating it exactly (`rewritePendingStructs`
+ * cuts whole structs, and everything after them). `conflict` says whether
+ * one also disagreed under the lenient rule. Empty without pending
+ * structs, or when every overlap repeats them.
+ *
+ * Why the update wins (#413, #414): an attacker who reads a person's
+ * client id and next clock can plant a struct there that waits pending
+ * forever on a parent nobody sends. One that disagrees with the person's
+ * write would get it refused; one that agrees but for its deleted content
+ * (their predicted anchor) would keep a delete over that clock pending,
+ * and Yjs, merging pending updates, may keep its deleted content over
+ * theirs. The update can't be both checked and let through next to the
+ * pending struct (see the file comment), so the pending one goes, with
+ * the deletes over it. Nobody else holds it, and an honest owner whose
+ * pending structs are cut this way re-sends them, deletes and all, from
+ * its device copy; if the attacker's copy integrated meanwhile, that
+ * re-send is a `placement` or `content` conflict, which the owner recovers
+ * from under a fresh client id.
+ *
+ * An exact repeat stays: a device copy synced before sync step 2 left
+ * pending structs out (#399) relays them, and cut, they would be checked
+ * as its own writes. Deletes over what an update writes go anyway
+ * ({@link writtenRuns}, `pending-deletes.ts`).
+ */
+export function pendingOverlapCuts(
+  structs: readonly unknown[],
+  document: Y.Doc,
+): { cuts: Map<number, number>; conflict: boolean } {
+  const cuts = new Map<number, number>();
+  let conflict = false;
+  const pending = pendingByClient(document);
+  if (!pending) return { cuts, conflict };
+  for (const struct of structs) {
+    if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
+    const held = pending.get(struct.id.client);
+    const cut = held && pendingConflict(struct, held, true);
+    if (!cut) continue;
+    conflict ||= pendingConflict(struct, held) !== null;
+    const { client } = struct.id;
+    const from = cuts.get(client);
+    if (from === undefined || cut.id.clock < from)
+      cuts.set(client, cut.id.clock);
+  }
+  return { cuts, conflict };
+}
+
+/**
+ * Per client, the clock runs `[from, to)` a decoded update's structs write:
+ * one per client unless it skips clocks.
+ */
+export function writtenRuns(
+  structs: readonly unknown[],
+): Map<number, [from: number, to: number][]> {
+  const runs = new Map<number, [number, number][]>();
+  for (const struct of structs) {
+    if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
+    const { client, clock } = struct.id;
+    const list = runs.get(client) ?? [];
+    const last = list.at(-1);
+    if (last && last[1] === clock) last[1] = clock + struct.length;
+    else list.push([clock, clock + struct.length]);
+    runs.set(client, list);
+  }
+  return runs;
 }

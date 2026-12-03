@@ -73,13 +73,17 @@ function readSyncStep2(frame: Uint8Array) {
 }
 
 describe("encodeStateWithoutPending", () => {
-  it("sends what is integrated and the pending deletes, and keeps the store", () => {
+  it("sends only what is integrated, and keeps the store", () => {
     const server = serverWithPending();
     const pending = server.store.pendingStructs;
+    const pendingDs = server.store.pendingDs;
+    expect(pendingDs).not.toBeNull();
     const fresh = clientOf(98, encodeStateWithoutPending(server));
     expect(fresh.store.pendingStructs).toBeNull();
-    // Pending deletes don't integrate anything: they stay in.
-    expect(fresh.store.pendingDs).not.toBeNull();
+    // Pending deletes too (#413): a client's copy would outlive the
+    // server's trim, and the server broadcasts every delete it applies.
+    expect(fresh.store.pendingDs).toBeNull();
+    expect(server.store.pendingDs).toBe(pendingDs);
     expect(fresh.getXmlFragment("default").toString()).toBe(
       server.getXmlFragment("default").toString(),
     );

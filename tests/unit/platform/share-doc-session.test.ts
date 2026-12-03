@@ -7,6 +7,8 @@
 import { describe, expect, it } from "bun:test";
 import { EventEmitter } from "node:events";
 
+import * as Y from "yjs";
+
 import {
   CLIENT_OUTDATED_REASON,
   createShareSession,
@@ -318,6 +320,30 @@ describe("retryable refusals (update_overlap)", () => {
     expect(dials(calls)).toBe(before + 1);
     // Retry starts the count over.
     expect(closeWith(events, timers, reason)?.ms).toBe(2000);
+  });
+
+  it("a squatted clock: re-issues under a fresh id, then rejoins (#414)", () => {
+    const { handle, events, calls, timers } = setup();
+    const { doc, awareness } = handle;
+    doc.getText("t").insert(0, "mine");
+    const before = doc.clientID;
+    events.emit("synced", {});
+    events.emit("stateless", {
+      payload: JSON.stringify({
+        type: "tinydocy:update_overlap",
+        client: before,
+        clock: 0,
+      }),
+    });
+    const dialed = dials(calls);
+    const timer = closeWith(events, timers, reason);
+    // Re-issued at the close, before the rejoin dials.
+    expect(doc.clientID).not.toBe(before);
+    timer?.run();
+    expect(dials(calls)).toBe(dialed + 1);
+    expect(awareness.clientID).toBe(doc.clientID);
+    expect(doc.getText("t").toString()).toBe("mine");
+    expect(Y.getState(doc.store, before)).toBe(0);
   });
 
   it("an honest client's one refusal is followed by a live sync", () => {

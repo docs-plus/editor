@@ -42,6 +42,13 @@ import {
 } from "@/lib/sharing/share-reasons";
 import type { JoinTokens } from "@/lib/sharing/share-web-tokens";
 import {
+  followClientId,
+  type OverlapHint,
+  parseOverlapHint,
+} from "@/lib/sync/overlap-hint";
+import { reissueClocks } from "@/lib/sync/overlap-recovery";
+import { verifyOnSync } from "@/lib/sync/overlap-verify";
+import {
   RETRYABLE_CLOSE_REASONS,
   RETRYABLE_TRIES,
 } from "@/lib/sync/retryable-refusals";
@@ -165,6 +172,10 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
   /** Resets the backoff once the session has stayed synced a while. */
   let cancelStable: (() => void) | null = null;
   let stopped = false;
+  /** Which of this document's clocks someone else wrote first (#414). */
+  let overlapHint: OverlapHint | null = null;
+  /** Clocks the server acknowledged, per id this session wrote (#414). */
+  const acknowledged = new Map<number, number>();
   const listeners = new Set<() => void>();
 
   const notify = () => {
@@ -254,17 +265,31 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
       }
       const retryInMs = retryDelay(retryTries - 1, options.random);
       setConnection({ kind: "retrying", reason, retryInMs });
-      return reconnect(retryInMs);
+      const hint = reason === "update_overlap" ? overlapHint : null;
+      overlapHint = null;
+      reconnect(retryInMs);
+      // Disconnected, so the re-issue goes out with the rejoin's sync step 2.
+      if (hint) reissueClocks(doc, hint, { awareness, acknowledged });
+      return;
     }
     setConnection({ kind: "connecting" });
     reconnect(retryDelay(attempt++, options.random));
   });
+  // Yjs takes a fresh client id when a remote update writes at its own,
+  // and so does a re-issue (#414): presence moves with it.
+  doc.on("afterTransactionCleanup", () => followClientId(awareness, doc));
+  // A reconnect re-sends what the server took past its last acknowledgement,
+  // so someone writing those clocks first is refused, not skipped.
+  verifyOnSync(provider as HocuspocusProvider, doc, acknowledged);
   provider.on("stateless", ({ payload }: { payload: string }) => {
+    const hint = parseOverlapHint(payload);
+    if (hint) overlapHint = hint;
     const hex = assetAvailableHex(payload);
     if (hex && !stopped) options.onAssetAvailable?.(hex);
   });
   provider.on("synced", () => {
     synced = true;
+    overlapHint = null;
     if (!stopped) options.onSynced?.();
     cancelStable?.();
     cancelStable = setTimer(() => {

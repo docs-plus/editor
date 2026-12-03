@@ -10,9 +10,11 @@
  * throws, so new visitors can't open the document) or a value at the map key.
  * That state is what sync step 2 sends fresh clients and what is stored.
  *
- * The guard refuses an update rewriting clocks the server holds, integrated
- * or pending, with another placement (or, pending, other content). Re-sends
- * of honest clients repeat the same item chain and pass.
+ * The guard refuses an update rewriting integrated clocks with another
+ * placement, and cuts pending structs an update rewrites with another
+ * placement or content before applying it (#414): either way only one of
+ * the two is ever held. Re-sends of honest clients repeat the same item
+ * chain and pass.
  */
 import { describe, expect, it } from "bun:test";
 
@@ -42,7 +44,7 @@ const pendingForever = (
 ) => encodeUpdate([{ client: ATTACKER, clock: 0, structs: [content] }]);
 
 describe("updates overlapping pending structs", () => {
-  it("refuses loose text for fresh clients, in either order", async () => {
+  it("keeps loose text from fresh clients, in either order", async () => {
     const restore = quiet();
     try {
       const A = pendingForever({
@@ -63,13 +65,15 @@ describe("updates overlapping pending structs", () => {
           ],
         },
       ]);
-      for (const [first, second] of [
-        [A, B],
-        [B, A],
-      ]) {
+      for (const [first, second, outcome] of [
+        // Pending first: A is cut and B lands.
+        [A, B, "ok"],
+        [B, A, "update_overlap"],
+      ] as const) {
         const { server, send } = await guardedServer();
         expect(await send(first)).toBe("ok");
-        expect(await send(second)).toBe("update_overlap");
+        expect(await send(second)).toBe(outcome);
+        expect(server.store.pendingStructs).toBeNull();
         expect(compareFreshClient(server)).toBe("same");
         const fresh = new Y.Doc();
         Y.applyUpdate(fresh, Y.encodeStateAsUpdate(server));
@@ -80,7 +84,7 @@ describe("updates overlapping pending structs", () => {
     }
   });
 
-  it("refuses a value landing at another person's map key", async () => {
+  it("keeps a value from landing at another person's map key", async () => {
     const restore = quiet();
     try {
       for (const order of ["pending first", "pending second"]) {
@@ -108,7 +112,10 @@ describe("updates overlapping pending structs", () => {
         ]);
         const [first, second] = order === "pending first" ? [A, B] : [B, A];
         expect(await send(first)).toBe("ok");
-        expect(await send(second)).toBe("update_overlap");
+        expect(await send(second)).toBe(
+          order === "pending first" ? "ok" : "update_overlap",
+        );
+        expect(server.store.pendingStructs).toBeNull();
         const fresh = new Y.Doc();
         Y.applyUpdate(fresh, Y.encodeStateAsUpdate(server));
         expect(fresh.getMap("comments").get("k")).toBe("alice");
@@ -274,21 +281,38 @@ describe("an overlap that also writes a disallowed root", () => {
         const { send } = await guardedServer(fuzzBase(), {
           rootAllowlist: mode,
         });
-        // A pending struct, then the same clock at a root nobody allows.
+        // An integrated struct, then an update overlapping it that also
+        // writes a root nobody allows. (Against a pending struct there is no
+        // overlap left: the pending one is cut, #414.)
         expect(
           await send(
-            pendingForever({
-              kind: "item",
-              parent: { client: NOBODY, clock: 3 },
-              content: { k: "string", s: "zz" },
-            }),
+            encodeUpdate([
+              {
+                client: ATTACKER,
+                clock: 0,
+                structs: [
+                  {
+                    kind: "item",
+                    parent: "default",
+                    content: { k: "type", ref: 3, name: "paragraph" },
+                  },
+                ],
+              },
+            ]),
           ),
         ).toBe("ok");
+        // Clock 0 placed elsewhere, then clock 1 at a root nobody allows.
         const evil = encodeUpdate([
           {
             client: ATTACKER,
             clock: 0,
             structs: [
+              {
+                kind: "item",
+                parent: "comments",
+                parentSub: "q",
+                content: { k: "any", vals: [1] },
+              },
               {
                 kind: "item",
                 parent: "evilroot",

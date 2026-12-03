@@ -1,0 +1,345 @@
+import type { HocuspocusProvider } from "@hocuspocus/provider";
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
+import * as Y from "yjs";
+
+import type { OverlapHint } from "@/lib/sync/overlap-hint";
+import { reissueClocks } from "@/lib/sync/overlap-recovery";
+import {
+  anchorAt,
+  encodedParent,
+  firstContentDifference,
+  integratedParent,
+  isCollected,
+  sameAnchor,
+} from "@/lib/sync/struct-agreement";
+
+/**
+ * Catching a squat a reconnect would skip (#414).
+ *
+ * A session's sync step 2 sends only the clocks the server's state vector
+ * lacks. If someone wrote this session's next clocks while it was away
+ * (offline, or with frames in flight), the server's vector already covers
+ * them, so the session's own items there are never sent, nothing is
+ * refused, and the session and the server show different text for good.
+ *
+ * So a session remembers, per client id it wrote under, the clock the
+ * server last acknowledged. When the server's sync step 1 shows more of
+ * such an id than that, the session sends its own items from that clock
+ * again. An honest server already holds them (frames that landed before a
+ * disconnect), and the overlap check lets a repeat through; a squatter's
+ * items there are a `placement` conflict, refused with a hint, and the
+ * session re-issues them (`overlap-recovery.ts`).
+ *
+ * An id it holds more of than the server without having written it (an
+ * earlier page load's offline edits, from the device copy) has no
+ * acknowledged clock, so everything the server holds of it is sent again.
+ * Left uncaught: a squat at least as long as such offline edits, which
+ * leaves the server ahead of the copy, as it is for any id someone else
+ * kept writing under.
+ *
+ * The re-send stops at what the server holds: past that, the session's
+ * sync step 2 already sends its items, and a run reaching past a clock the
+ * server collected would be refused (`collected`) for nothing.
+ *
+ * While connected, the server can't refuse a squat that agrees with the
+ * session's own placement: its frames are skipped as repeats. So the
+ * session also checks every update it receives, before Yjs applies it:
+ * structs under an id it wrote, at clocks it holds, must be its own
+ * ({@link squattedClock}). If they aren't, it re-issues its clocks from
+ * there at once and sends the server a delete over the squatted ones.
+ */
+
+/** Clock the server last acknowledged, per client id this session wrote. */
+export type AcknowledgedClocks = Map<number, number>;
+
+/** y-protocols' message type and sync steps. */
+const MESSAGE_SYNC = 0;
+const SYNC_STEP_1 = 0;
+const SYNC_STEP_2 = 1;
+const SYNC_UPDATE = 2;
+
+/** A sync frame's step and payload, or null for any other frame. */
+function syncPayload(
+  data: ArrayBuffer | Uint8Array,
+): { step: number; payload: Uint8Array } | null {
+  try {
+    const decoder = decoding.createDecoder(
+      data instanceof Uint8Array ? data : new Uint8Array(data),
+    );
+    decoding.readVarString(decoder);
+    if (decoding.readVarUint(decoder) !== MESSAGE_SYNC) return null;
+    const step = decoding.readVarUint(decoder);
+    return { step, payload: decoding.readVarUint8Array(decoder) };
+  } catch {
+    return null;
+  }
+}
+
+/** The state vector in a server's sync step 1 frame, or null for any other. */
+function serverStateVector(
+  data: ArrayBuffer | Uint8Array,
+): Map<number, number> | null {
+  const frame = syncPayload(data);
+  if (frame?.step !== SYNC_STEP_1) return null;
+  try {
+    return Y.decodeStateVector(frame.payload);
+  } catch {
+    return null;
+  }
+}
+
+/** After every acknowledgement: what the server now holds of `doc`'s own id. */
+export function acknowledge(doc: Y.Doc, clocks: AcknowledgedClocks): void {
+  clocks.set(doc.clientID, Y.getState(doc.store, doc.clientID));
+}
+
+/**
+ * This session's items the server holds past their last acknowledgement,
+ * as an update to send again, or null when there are none.
+ */
+export function unverifiedUpdate(
+  doc: Y.Doc,
+  server: ReadonlyMap<number, number>,
+  clocks: AcknowledgedClocks,
+): Uint8Array | null {
+  const runs = new Map<number, [from: number, to: number]>();
+  for (const client of doc.store.clients.keys()) {
+    const state = Y.getState(doc.store, client);
+    // The document's own id: every clock is this session's.
+    const acknowledged =
+      clocks.get(client) ?? (client === doc.clientID ? 0 : undefined);
+    const held = Math.min(server.get(client) ?? 0, state);
+    if (acknowledged !== undefined && held > acknowledged)
+      runs.set(client, [acknowledged, held]);
+    else if (acknowledged === undefined && held > 0 && state > held)
+      runs.set(client, [0, held]);
+  }
+  return runs.size === 0 ? null : encodeRuns(doc, runs);
+}
+
+/**
+ * `doc`'s structs over each client's `[from, to)`, as a V1 update without
+ * deletes: `encodeStateAsUpdate` can't stop at a clock.
+ */
+function encodeRuns(
+  doc: Y.Doc,
+  runs: ReadonlyMap<number, [from: number, to: number]>,
+): Uint8Array {
+  const encoder = new Y.UpdateEncoderV1();
+  encoding.writeVarUint(encoder.restEncoder, runs.size);
+  for (const [client, [from, to]] of runs) {
+    const structs = doc.store.clients.get(client) ?? [];
+    const first = Y.findIndexSS(structs, from);
+    const last = Y.findIndexSS(structs, to - 1);
+    encoding.writeVarUint(encoder.restEncoder, last - first + 1);
+    encoder.writeClient(client);
+    encoding.writeVarUint(encoder.restEncoder, from);
+    for (let index = first; index <= last; index++) {
+      const struct = structs[index];
+      const offset = index === first ? from - struct.id.clock : 0;
+      endingAt(struct, to).write(encoder, offset);
+    }
+  }
+  encoding.writeVarUint(encoder.restEncoder, 0); // no deletes
+  return encoder.toUint8Array();
+}
+
+/** `struct`, or a copy of it that ends at `to`. */
+function endingAt(struct: Y.Item | Y.GC, to: number): Y.Item | Y.GC {
+  const length = to - struct.id.clock;
+  if (length >= struct.length) return struct;
+  if (!(struct instanceof Y.Item)) return new Y.GC(struct.id, length);
+  const content = struct.content.copy();
+  content.splice(length);
+  return new Y.Item(
+    struct.id,
+    null,
+    struct.origin,
+    null,
+    struct.rightOrigin,
+    struct.parent,
+    struct.parentSub,
+    content,
+  );
+}
+
+/** Whether `client` is an id this session wrote under and still holds. */
+const wroteUnder = (doc: Y.Doc, clocks: AcknowledgedClocks, client: number) =>
+  client === doc.clientID ||
+  (clocks.get(client) ?? Number.MAX_SAFE_INTEGER) < Number.MAX_SAFE_INTEGER;
+
+/**
+ * Whether an update (V1) holds only one client's structs, under an id
+ * `wrote` rejects: read from its header, so the common case, an update of
+ * someone else's, decodes nothing.
+ */
+function onlyOthers(update: Uint8Array, wrote: (client: number) => boolean) {
+  try {
+    const decoder = decoding.createDecoder(update);
+    const blocks = decoding.readVarUint(decoder);
+    if (blocks === 0) return true;
+    if (blocks > 1) return false;
+    decoding.readVarUint(decoder); // structs in the block
+    return !wrote(decoding.readVarUint(decoder));
+  } catch {
+    return true; // Yjs refuses it too
+  }
+}
+
+/**
+ * Where a received update (V1) writes clocks this session wrote with
+ * something it didn't write there: another placement, other content, or
+ * deleted or collected content over its live items. Honest copies of its
+ * items only ever repeat them (the server echoes every update to its
+ * sender too), and its own deleted items match anything. Null when every
+ * overlap is its own.
+ */
+export function squattedClock(
+  doc: Y.Doc,
+  update: Uint8Array,
+  clocks: AcknowledgedClocks,
+): OverlapHint | null {
+  const wrote = (client: number) => wroteUnder(doc, clocks, client);
+  if (onlyOthers(update, wrote)) return null;
+  let structs: readonly unknown[];
+  try {
+    structs = Y.decodeUpdate(update).structs;
+  } catch {
+    return null;
+  }
+  for (const struct of structs) {
+    if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
+    if (!wrote(struct.id.client)) continue;
+    const clock = firstForeign(doc, struct);
+    if (clock !== null) return { client: struct.id.client, clock };
+  }
+  return null;
+}
+
+/** The first clock `incoming` holds that isn't `doc`'s own item there. */
+function firstForeign(doc: Y.Doc, incoming: Y.Item | Y.GC): number | null {
+  const { client, clock } = incoming.id;
+  const end = Math.min(clock + incoming.length, Y.getState(doc.store, client));
+  const structs = doc.store.clients.get(client);
+  if (!structs || clock >= end) return null;
+  for (
+    let index = Y.findIndexSS(structs, clock);
+    index < structs.length && structs[index].id.clock < end;
+    index++
+  ) {
+    const own = structs[index];
+    // Collected here: nothing left to compare.
+    if (!(own instanceof Y.Item)) continue;
+    const at = Math.max(clock, own.id.clock);
+    if (!(incoming instanceof Y.Item)) {
+      if (!own.deleted) return at;
+      continue;
+    }
+    if (
+      !sameAnchor(
+        anchorAt(incoming, at, encodedParent(incoming)),
+        anchorAt(own, at, integratedParent(own)),
+      )
+    )
+      return at;
+    if (isCollected(own)) continue;
+    if (isCollected(incoming)) {
+      if (!own.deleted) return at;
+      continue;
+    }
+    const differs = firstContentDifference(
+      incoming,
+      own,
+      at,
+      Math.min(end, own.id.clock + own.length),
+    );
+    if (differs !== null) return differs;
+  }
+  return null;
+}
+
+/** A delete-only update (V1) over one client's run of clocks. */
+function deleteUpdate(client: number, clock: number, length: number) {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, 0); // no structs
+  encoding.writeVarUint(encoder, 1);
+  encoding.writeVarUint(encoder, client);
+  encoding.writeVarUint(encoder, 1);
+  encoding.writeVarUint(encoder, clock);
+  encoding.writeVarUint(encoder, length);
+  return encoding.toUint8Array(encoder);
+}
+
+/** The provider's update message, for an update the document didn't emit. */
+class UpdateFrame {
+  readonly encoder = encoding.createEncoder();
+  get({ documentName, update }: { documentName: string; update: Uint8Array }) {
+    encoding.writeVarString(this.encoder, documentName);
+    encoding.writeVarUint(this.encoder, MESSAGE_SYNC);
+    encoding.writeVarUint(this.encoder, SYNC_UPDATE);
+    encoding.writeVarUint8Array(this.encoder, update);
+    return this.encoder;
+  }
+  toUint8Array() {
+    return encoding.toUint8Array(this.encoder);
+  }
+}
+
+/**
+ * Watches `provider` for the server's sync step 1 and, right after the
+ * provider answers it, sends the items {@link unverifiedUpdate} finds; and
+ * checks every update it receives for someone else's items at this
+ * session's clocks ({@link squattedClock}), re-issuing before Yjs applies
+ * it. Returns the stop.
+ */
+export function verifyOnSync(
+  provider: HocuspocusProvider,
+  doc: Y.Doc,
+  clocks: AcknowledgedClocks,
+): () => void {
+  const send = (update: Uint8Array) => {
+    if (!provider.isAttached) return;
+    provider.incrementUnsyncedChanges();
+    provider.send(UpdateFrame as never, {
+      documentName: provider.effectiveName,
+      update,
+    });
+  };
+  const onMessage = ({ event }: { event: MessageEvent }) => {
+    const frame = syncPayload(event.data);
+    if (!frame) return;
+    if (frame.step === SYNC_STEP_1) {
+      const server = serverStateVector(event.data);
+      if (!server) return;
+      // The provider sends its sync step 2 right after this event.
+      queueMicrotask(() => {
+        const update = unverifiedUpdate(doc, server, clocks);
+        if (update) send(update);
+      });
+      return;
+    }
+    if (frame.step !== SYNC_STEP_2 && frame.step !== SYNC_UPDATE) return;
+    // The provider applies the frame right after this event.
+    const hint = squattedClock(doc, frame.payload, clocks);
+    if (!hint) return;
+    const end = Y.getState(doc.store, hint.client);
+    const moved = reissueClocks(doc, hint, {
+      awareness: provider.awareness,
+      acknowledged: clocks,
+    });
+    // The re-issue's own update carries the moved items; the server still
+    // holds the squatter's at those clocks.
+    if (moved !== null)
+      send(deleteUpdate(hint.client, hint.clock, end - hint.clock));
+  };
+  const onAcknowledged = ({ number }: { number: number }) => {
+    if (number === 0 && provider.isSynced) acknowledge(doc, clocks);
+  };
+  provider.on("message", onMessage);
+  provider.on("unsyncedChanges", onAcknowledged);
+  return () => {
+    provider.off("message", onMessage);
+    provider.off("unsyncedChanges", onAcknowledged);
+  };
+}

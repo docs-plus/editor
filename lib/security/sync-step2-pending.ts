@@ -5,7 +5,8 @@ import * as Y from "yjs";
 import { HOCUS_SYNC_MESSAGE_TYPES } from "@/lib/security/hocus-frame";
 
 /**
- * The server's sync step 2 without its pending structs (#399 review).
+ * The server's sync step 2 without its pending structs (#399 review) and
+ * pending deletes (#413).
  *
  * Yjs puts a document's pending structs (`store.pendingStructs`, waiting on
  * an id the server lacks) in `encodeStateAsUpdate`, and Hocuspocus answers
@@ -21,12 +22,17 @@ import { HOCUS_SYNC_MESSAGE_TYPES } from "@/lib/security/hocus-frame";
  * structs included, and Hocuspocus sends it to every connection, the
  * sender's too), so a client loses nothing by not holding them earlier.
  * The stored state keeps them: Hocus still retries them after a restart.
- * Pending deletes (`pendingDs`) stay in: they don't integrate anything.
+ *
+ * Pending deletes (`pendingDs`) are left out for the same reason: the
+ * server trims them (`pending-deletes.ts`), and a client holding a copy
+ * would still apply it, deleting what someone writes at those clocks on
+ * that client only. Deletes the server applies are in the transaction it
+ * broadcasts, so a client never needs them earlier either.
  */
 
 /**
- * Documents whose pending structs were cut, collected or dropped while
- * loaded. Hocuspocus encodes sync step 2 in an async handler and sends it
+ * Documents whose pending structs were cut, collected or dropped, or whose
+ * pending deletes were trimmed, while loaded. Hocuspocus encodes sync step 2 in an async handler and sends it
  * one `await` later, so a frame can hold pending structs the guard has
  * since removed: `pendingStructs` may be null at send time, and the
  * removed clocks may even be integrated by then (a GC, or the writer's own
@@ -36,7 +42,7 @@ import { HOCUS_SYNC_MESSAGE_TYPES } from "@/lib/security/hocus-frame";
  */
 const rewritten = new WeakSet<Y.Doc>();
 
-/** Records that `document`'s pending structs lost or changed structs. */
+/** Records that `document`'s pending structs or deletes lost some. */
 export function markPendingRewritten(document: Y.Doc): void {
   rewritten.add(document);
 }
@@ -45,21 +51,24 @@ export function markPendingRewritten(document: Y.Doc): void {
 const SYNC_STEP_2 = 1;
 
 /**
- * `encodeStateAsUpdate(document, stateVector)` without the pending structs.
- * Synchronous, so nothing sees the store without them.
+ * `encodeStateAsUpdate(document, stateVector)` without the pending structs
+ * and deletes. Synchronous, so nothing sees the store without them.
  */
 export function encodeStateWithoutPending(
   document: Y.Doc,
   stateVector?: Uint8Array,
 ): Uint8Array {
   const { store } = document;
-  const pending = store.pendingStructs;
-  if (!pending) return Y.encodeStateAsUpdate(document, stateVector);
+  const { pendingStructs, pendingDs } = store;
+  if (!pendingStructs && !pendingDs)
+    return Y.encodeStateAsUpdate(document, stateVector);
   store.pendingStructs = null;
+  store.pendingDs = null;
   try {
     return Y.encodeStateAsUpdate(document, stateVector);
   } finally {
-    store.pendingStructs = pending;
+    store.pendingStructs = pendingStructs;
+    store.pendingDs = pendingDs;
   }
 }
 
@@ -82,8 +91,8 @@ function answeredStateVector(document: Y.Doc, update: Uint8Array): Uint8Array {
 
 /**
  * `frame` (one the server sends) unchanged, or, for a sync step 2 of a
- * document holding pending structs (or whose pending structs the guard
- * rewrote), the same answer encoded now, without them.
+ * document holding pending structs or deletes (or whose pending structs or
+ * deletes the guard rewrote), the same answer encoded now, without them.
  * `documentOf` finds the open document by name. Every other frame costs a
  * few varint reads.
  */
@@ -107,8 +116,8 @@ export function withoutPendingStructs(
       separator === -1 ? key : key.substring(0, separator),
     );
     if (!document) return frame;
-    if (!document.store.pendingStructs && !rewritten.has(document))
-      return frame;
+    const { pendingStructs, pendingDs } = document.store;
+    if (!pendingStructs && !pendingDs && !rewritten.has(document)) return frame;
     decoder.pos = keyEnd;
     decoding.readVarUint(decoder);
     decoding.readVarUint(decoder);
