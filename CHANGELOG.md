@@ -9,6 +9,47 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
+
+#### Security
+
+- **Deletes aimed at clocks nobody has written (#413):** client ids aren't
+  authenticated, and awareness shows each person's id and next clock. A
+  delete over clocks someone hasn't typed yet waited in Yjs's pending
+  deletes and erased their keystrokes as they arrived, on the server and
+  on every client. Hocus now keeps a pending delete only over the clocks
+  its pending structs hold, and trims the rest after every update and when
+  a document loads (`pending_deletes_trimmed`). It trims instead of
+  refusing, the way it cuts other forged pending input, because honest
+  clients relay pending deletes in their encoded state. Sync step 2 no
+  longer sends the server's pending deletes either.
+- **A struct planted at someone's next clock (#414):** every update of
+  theirs then overlapped it and was refused, so they lost each later edit
+  until they reloaded, after five tries.
+  - Pending plant: Hocus now cuts a pending plant and applies their update
+    (`update_overlap_cut`).
+  - Integrated plant: Hocus still refuses (`ws_update_overlap`, with a
+    `kind`), first sending the client a hint with the squatted client id
+    and clock. The session then moves its own items from that clock to a
+    fresh client id (`lib/sync/overlap-recovery.ts`), deletes what the
+    server holds there, and rejoins. Every edit survives, with no reload,
+    and presence follows the new id.
+  - Squats made while a session was offline: a reconnect now re-sends the
+    session's clocks the server holds past their last acknowledgement
+    (`lib/sync/overlap-verify.ts`). These squats used to be skipped, leaving
+    the person's copy apart from everyone else's for good; now they are
+    refused with a hint.
+  - The sandbox and the web `/s/` view do all three. The desktop app
+    re-issues on a hint.
+- Rejoining after `update_overlap` no longer asks the server to close the
+  document again; on the shared socket that close waited and ended the
+  rejoin (`provider_initiated`).
+
+#### Deploy
+
+- Hocus and the web client deploy together as usual. An older client
+  ignores the hint and keeps today's behaviour.
+
 ### Tests: two notice checks read the status pill only
 
 #### Fixed
