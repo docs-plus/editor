@@ -308,13 +308,23 @@ function insertions(added: readonly number[]): Mapping {
   ]);
 }
 
+/** Where `parent`'s child `index` starts, relative to `parent`'s content. */
+function childOffset(parent: PMNode, index: number): number {
+  let offset = 0;
+  for (let i = 0; i < index; i += 1) offset += parent.child(i).nodeSize;
+  return offset;
+}
+
 /**
- * `oldState`'s selection, moved with the top-level block that holds it,
- * when this pass built that block again exactly as it was (`doc` holds the
- * same node where `raw` held another); otherwise null. y-tiptap restores a
- * remote change's selection through its own copy of the document, which
- * holds the table as Yjs does, short rows and raw spans, so a caret in a
- * cell filled in here lost its place on every collaborator keystroke.
+ * `oldState`'s selection, moved with the deepest node around it that is
+ * still the same object in `doc`, when this pass rebuilt the top-level
+ * block that holds it (`doc` holds another node there than `raw`);
+ * otherwise null. y-tiptap restores a remote change's selection through its
+ * own copy of the document, which holds the table as Yjs does, short rows
+ * and raw spans, so a caret in a cell filled in here lost its place on
+ * every collaborator keystroke. A remote edit elsewhere in the same table
+ * makes a new table node, but the caret's own row comes back as the same
+ * object (the fill caches rows), so the caret moves with its row.
  */
 function keptInPlace(
   oldState: EditorState,
@@ -322,19 +332,36 @@ function keptInPlace(
   raw: PMNode,
 ): Selection | null {
   const { $from, $to } = oldState.selection;
-  if ($from.depth === 0 || $from.index(0) !== $to.index(0)) return null;
+  const depth = $from.sharedDepth($to.pos);
+  if (depth === 0) return null;
   const block = $from.node(1);
-  let pos = 0;
-  for (let i = 0; i < doc.childCount; i += 1) {
-    const child = doc.child(i);
-    if (child === block)
-      return child === raw.child(i)
-        ? null
-        : oldState.selection.map(doc, StepMap.offset(pos - $from.before(1)));
-    pos += child.nodeSize;
+  let top = -1;
+  for (let i = 0; i < doc.childCount && top < 0; i += 1)
+    if (doc.child(i) === block) top = i;
+  // A changed block is a new node: look in the same place. Only a node
+  // found by identity below decides, so a wrong guess just finds none.
+  if (top < 0 && $from.index(0) < doc.childCount) top = $from.index(0);
+  if (top < 0 || doc.child(top) === raw.child(top)) return null;
+
+  let node = doc.child(top);
+  let before = childOffset(doc, top);
+  let shift: number | null = null;
+  for (let d = 1; ; d += 1) {
+    if (node === $from.node(d)) shift = before - $from.before(d);
+    if (d === depth) break;
+    const index = $from.index(d);
+    if (index >= node.childCount) break;
+    before += 1 + childOffset(node, index);
+    node = node.child(index);
   }
-  return null;
+  return shift === null
+    ? null
+    : oldState.selection.map(doc, StepMap.offset(shift));
 }
+
+/** y-tiptap's undo and redo restore the selection the undone edit had. */
+const isYjsUndoRedo = (tr: Transaction): boolean =>
+  !!tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation;
 
 /**
  * The transaction that bounds the spans of every changed table in
@@ -403,7 +430,9 @@ function fixChangedTables(
   const result = newState.tr.replaceWith(from, to, content);
   const fromYjs = transactions.some(isChangeOrigin);
   result.setSelection(
-    (fromYjs && keptInPlace(oldState, result.doc, before)) ||
+    (fromYjs &&
+      !transactions.some(isYjsUndoRedo) &&
+      keptInPlace(oldState, result.doc, before)) ||
       newState.selection.map(result.doc, insertions(added)),
   );
   if (newState.storedMarks) result.setStoredMarks(newState.storedMarks);

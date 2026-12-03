@@ -368,6 +368,66 @@ describe("TableSpanGuard fills once (#415)", () => {
     expect(ydoc.getXmlFragment("default").toString()).toContain("typed");
   });
 
+  it("a caret in a filled cell stays there while a collaborator edits another row of the table", async () => {
+    const ydoc = seeded(docWith(ragged(40)));
+    const { editor } = await open(ydoc);
+    // Into the empty cell filled in after "r20".
+    editor.commands.setTextSelection(at(editor, "r20") + 7);
+    expect(editor.state.selection.$from.parent.textContent).toBe("");
+    const remote = collaborator(ydoc);
+    const tableXml = remote.fragment.get(1) as Y.XmlElement;
+    // A row after the caret's, then one before it (positions shift).
+    for (const [row, value] of [
+      [31, "r30"],
+      [6, "r5"],
+    ] as const) {
+      const rowXml = tableXml.get(row) as Y.XmlElement;
+      const paragraph = (rowXml.get(0) as Y.XmlElement).get(0) as Y.XmlElement;
+      (paragraph.get(0) as Y.XmlText).insert(0, "x");
+      remote.sync();
+      expect(at(editor, `x${value}`)).toBeGreaterThan(0);
+      const { $from } = editor.state.selection;
+      expect($from.parent.textContent).toBe("");
+      expect($from.node(-2).firstChild?.textContent).toBe("r20");
+    }
+  });
+
+  it("undo puts the caret back where the undone edit was, not in the filled cell", async () => {
+    const ydoc = seeded(docWith());
+    const { editor } = await open(ydoc);
+    editor.commands.setTextSelection(1);
+    editor.commands.insertContent("My ");
+    expect(editor.state.doc.child(0).textContent).toBe("My Title");
+    // A collaborator adds a ragged table; this window fills it, unwritten.
+    const remote = collaborator(ydoc);
+    const element = (name: string, ...children: Y.XmlElement[]) => {
+      const node = new Y.XmlElement(name);
+      node.insert(0, children);
+      return node;
+    };
+    const textCell = (value: string) => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText(value)]);
+      return element("tableCell", paragraph);
+    };
+    remote.fragment.insert(remote.fragment.length, [
+      element(
+        "table",
+        element("tableRow", textCell("a"), textCell("b")),
+        ...Array.from({ length: 20 }, (_, i) =>
+          element("tableRow", textCell(`r${i}`)),
+        ),
+      ),
+    ]);
+    remote.sync();
+    expect(rowWidths(editor.state.doc).every((n) => n === 2)).toBe(true);
+    editor.commands.setTextSelection(at(editor, "r3") + 6);
+    expect(editor.state.selection.$from.parent.textContent).toBe("");
+    editor.commands.undo();
+    expect(editor.state.doc.child(0).textContent).toBe("Title");
+    expect(editor.state.selection.$from.parent.type.name).toBe("heading");
+  });
+
   it("a remote edit in a cell refills only that cell's row", async () => {
     const ydoc = seeded(docWith(ragged(200)));
     const { editor } = await open(ydoc);
