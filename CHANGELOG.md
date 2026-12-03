@@ -9,6 +9,52 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: a ragged table is filled once, not on every remote keystroke (#415)
+
+#### Fixed
+
+- **A collaborator's keystroke took 9–14 s in a writable window holding a
+  large ragged table (#415):** prosemirror-tables' `fixTables` fills a
+  short row with a step of its own, and y-tiptap hands the raw table
+  back, as Yjs holds it, on every remote change until the window's next
+  local edit writes the fill, so each keystroke refilled it, and Tiptap's
+  `getChangedRanges` is quadratic in steps too. `TableSpanGuard` now
+  fills a changed table the way `fixTable` does (same cells, same places,
+  the same attribute fixes; `extensions/table-span/table-fill.ts`) in its
+  one replace step, and keeps each raw table's whole fix and each raw
+  row's fill, so a remote change that leaves the table alone gets the
+  same node back and one in a cell refills only its row. The selection
+  is mapped through the inserted cells. At 14,000 short rows with two
+  windows open, a remote keystroke takes about 335 ms instead of
+  9.4–9.9 s; at 7,000 rows it costs what the same table already whole
+  does (about 130 ms). Read-only windows still show short rows short.
+- **The caret left a filled cell on each remote keystroke:** y-tiptap
+  restores a remote change's selection through its copy of the table as
+  Yjs holds it, short rows and all, so a caret in a cell the window had
+  filled in moved two rows on. A caret in a table the guard rebuilt
+  exactly as it was now keeps its place.
+- Nothing new reaches Yjs: the fill is still written with the window's
+  next local edit, never from a remote change, so two windows that fill
+  the same table at once can't add its cells twice. Writing it from
+  every window as soon as it fills would: Yjs keeps both windows'
+  inserts, the doubled row makes every other row short, and each window
+  would fill those again. Editor chunk: +1,035 B gz.
+
+#### Tests
+
+- `tests/unit/extensions/table-fill.test.ts` (serial: timing budget):
+  `fillTable` matches `fixTables` on every problem shape and 300 seeded
+  random tables; one step, the same node, no Yjs update and no undo
+  entry per remote change; the caret in short rows, filled cells and a
+  nested table's filled cell; a remote cell edit refilling one row;
+  read-only windows; the next local edit writing the fill once; pasted
+  short and nested tables; two windows filling at once converging; and a
+  remote keystroke over 8,000 short rows under 250 ms (5.2 s before).
+- `table-fill.spec.ts`: two writable windows get a raw table of 14,000
+  short rows at once, fill it without writing it and take each remote
+  keystroke within 800 ms (CI 2.4 s); at 2,000 rows they edit in turn,
+  match, and Yjs holds every row with two cells, none twice.
+
 ### Tests: two notice checks read the status pill only
 
 #### Fixed
