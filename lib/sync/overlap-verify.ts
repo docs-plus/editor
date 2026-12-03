@@ -38,6 +38,10 @@ import {
  * leaves the server ahead of the copy, as it is for any id someone else
  * kept writing under.
  *
+ * The re-send stops at what the server holds: past that, the session's
+ * sync step 2 already sends its items, and a run reaching past a clock the
+ * server collected would be refused (`collected`) for nothing.
+ *
  * While connected, the server can't refuse a squat that agrees with the
  * session's own placement: its frames are skipped as repeats. So the
  * session also checks every update it receives, before Yjs applies it:
@@ -99,26 +103,65 @@ export function unverifiedUpdate(
   server: ReadonlyMap<number, number>,
   clocks: AcknowledgedClocks,
 ): Uint8Array | null {
-  const vector = new Map<number, number>();
-  let any = false;
+  const runs = new Map<number, [from: number, to: number]>();
   for (const client of doc.store.clients.keys()) {
     const state = Y.getState(doc.store, client);
     // The document's own id: every clock is this session's.
     const acknowledged =
       clocks.get(client) ?? (client === doc.clientID ? 0 : undefined);
     const held = Math.min(server.get(client) ?? 0, state);
-    if (acknowledged !== undefined && held > acknowledged) {
-      vector.set(client, acknowledged);
-      any = true;
-    } else if (acknowledged === undefined && held > 0 && state > held) {
-      vector.set(client, 0);
-      any = true;
-    } else {
-      vector.set(client, state);
+    if (acknowledged !== undefined && held > acknowledged)
+      runs.set(client, [acknowledged, held]);
+    else if (acknowledged === undefined && held > 0 && state > held)
+      runs.set(client, [0, held]);
+  }
+  return runs.size === 0 ? null : encodeRuns(doc, runs);
+}
+
+/**
+ * `doc`'s structs over each client's `[from, to)`, as a V1 update without
+ * deletes: `encodeStateAsUpdate` can't stop at a clock.
+ */
+function encodeRuns(
+  doc: Y.Doc,
+  runs: ReadonlyMap<number, [from: number, to: number]>,
+): Uint8Array {
+  const encoder = new Y.UpdateEncoderV1();
+  encoding.writeVarUint(encoder.restEncoder, runs.size);
+  for (const [client, [from, to]] of runs) {
+    const structs = doc.store.clients.get(client) ?? [];
+    const first = Y.findIndexSS(structs, from);
+    const last = Y.findIndexSS(structs, to - 1);
+    encoding.writeVarUint(encoder.restEncoder, last - first + 1);
+    encoder.writeClient(client);
+    encoding.writeVarUint(encoder.restEncoder, from);
+    for (let index = first; index <= last; index++) {
+      const struct = structs[index];
+      const offset = index === first ? from - struct.id.clock : 0;
+      endingAt(struct, to).write(encoder, offset);
     }
   }
-  if (!any) return null;
-  return Y.encodeStateAsUpdate(doc, Y.encodeStateVector(vector));
+  encoding.writeVarUint(encoder.restEncoder, 0); // no deletes
+  return encoder.toUint8Array();
+}
+
+/** `struct`, or a copy of it that ends at `to`. */
+function endingAt(struct: Y.Item | Y.GC, to: number): Y.Item | Y.GC {
+  const length = to - struct.id.clock;
+  if (length >= struct.length) return struct;
+  if (!(struct instanceof Y.Item)) return new Y.GC(struct.id, length);
+  const content = struct.content.copy();
+  content.splice(length);
+  return new Y.Item(
+    struct.id,
+    null,
+    struct.origin,
+    null,
+    struct.rightOrigin,
+    struct.parent,
+    struct.parentSub,
+    content,
+  );
 }
 
 /** Whether `client` is an id this session wrote under and still holds. */

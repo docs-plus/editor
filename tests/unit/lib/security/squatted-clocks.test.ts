@@ -801,6 +801,54 @@ describe("a struct planted at someone's next clock (#414)", () => {
     });
   });
 
+  it("the re-send stops at the server's clocks", async () => {
+    const { server, send, hints, done } = await hub();
+    try {
+      // Bob writes a paragraph; the server acknowledges it.
+      const bob = clientOf(BOB, fuzzBase());
+      const acknowledged: AcknowledgedClocks = new Map();
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText("a")]);
+      expect(
+        await send(
+          captured(bob, () => bob.getXmlFragment("default").push([paragraph])),
+        ),
+      ).toBe("ok");
+      acknowledge(bob, acknowledged);
+      const inside = () =>
+        (bob.getXmlFragment("default").get(2) as Y.XmlElement).get(
+          0,
+        ) as Y.XmlText;
+      // "b" lands unacknowledged; Carol deletes the paragraph, which
+      // collects it; Bob, offline, types "c": one item "abc" on his side.
+      expect(await send(captured(bob, () => inside().insert(1, "b")))).toBe(
+        "ok",
+      );
+      const carol = clientOf(ATTACKER, Y.encodeStateAsUpdate(server));
+      expect(
+        await send(
+          captured(carol, () => carol.getXmlFragment("default").delete(2, 1)),
+        ),
+      ).toBe("ok");
+      inside().insert(2, "c");
+      const again = unverifiedUpdate(
+        bob,
+        Y.decodeStateVector(Y.encodeStateVector(server)),
+        acknowledged,
+      );
+      // Whole, "bc" would run past the clock the server collected.
+      expect(await send(again as Uint8Array)).toBe("ok");
+      expect(hints).toEqual([]);
+      // Only "b": "c" is past the server's clocks, sent by sync step 2.
+      const resent = Y.decodeUpdate(again as Uint8Array).structs;
+      expect(resent.map((s) => [s.id.clock, s.length])).toEqual([
+        [Y.getState(bob.store, BOB) - 2, 1],
+      ]);
+    } finally {
+      done();
+    }
+  });
+
   it("an earlier session's id from the device copy is re-issued too", async () => {
     const { server, viewer, send, reconnect, hints, done } = await hub();
     try {
