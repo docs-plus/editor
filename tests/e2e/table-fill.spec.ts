@@ -139,7 +139,9 @@ async function twoWindowsGetRaggedTable(browser: Browser, rows: number) {
   await flushed(writer);
   for (const page of pages)
     await page.waitForFunction(
-      (n) => window.__tiptap_editor?.state.doc.child(2)?.childCount === n + 1,
+      // maybeChild: child() throws until the table has arrived.
+      (n) =>
+        window.__tiptap_editor?.state.doc.maybeChild(2)?.childCount === n + 1,
       rows,
       { timeout: 60_000 },
     );
@@ -185,7 +187,9 @@ test("two writable windows fill 14,000 short rows once and take remote keystroke
   console.info(
     `${ROWS} short rows, two writable windows: remote keystrokes ${times.map((list) => list.join(", ")).join(" / ")} ms`,
   );
-  for (const list of times) expect(list[1]).toBeLessThan(budget(800));
+  // About 335 ms locally; a busy shared runner has measured 2.4 s. The
+  // budget still fails the old refill (9-14 s) by a wide margin.
+  for (const list of times) expect(list[1]).toBeLessThan(budget(1500));
   // Still nothing written.
   expect(tally(yRowWidths(writer))).toEqual({ 1: ROWS, 2: 1 });
   for (const page of pages)
