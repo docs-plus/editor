@@ -98,7 +98,7 @@ test turns one on itself. Production turns them on in two tracked files:
 
 | What | Where | Takes effect |
 | --- | --- | --- |
-| Build-time flags (`NEXT_PUBLIC_*`, plus `LIBRARY_ALLOW_SHARED_ORIGIN`) | `deploy/production.env` | the build of the deploy that runs a `deploy.sh` already containing the copy step |
+| Build-time flags (`NEXT_PUBLIC_*`) | `deploy/production.env` | the build of the deploy that runs a `deploy.sh` already containing the copy step |
 | Server settings (`HOCUS_SHARES`, `HOCUS_ASSETS`, `HOCUS_COMMENTS`, `HOCUS_SHARE_ORIGINS`) | `editor-hocus` `env` in `ecosystem.config.cjs` | every deploy (PM2 restarts with `--update-env`) |
 
 `scripts/deploy.sh` copies `deploy/production.env` from the build checkout

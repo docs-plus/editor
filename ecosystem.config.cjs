@@ -117,9 +117,11 @@ module.exports = {
         // cleans up after them) and comments in them (P4.9-P4.11). The web
         // side is NEXT_PUBLIC_SHARES and NEXT_PUBLIC_COMMENTS in
         // deploy/production.env. `readonly` keeps what exists and refuses
-        // new writes; `off` turns each off again.
+        // new writes; `off` turns each off again. Images stay readonly (no
+        // uploads; owner, 2026-12-03): no shipped web client uploads them,
+        // so `on` would only serve scripted clients as image hosting.
         HOCUS_SHARES: "on",
-        HOCUS_ASSETS: "on",
+        HOCUS_ASSETS: "readonly",
         HOCUS_COMMENTS: "on",
         // Origins allowed to call the share endpoints from a browser (CORS):
         // the /s/ page and the web library, both on this site's origin until

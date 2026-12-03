@@ -76,14 +76,14 @@ describe("ecosystem.config.cjs editor-purge", () => {
 describe("ecosystem.config.cjs share server", () => {
   const hocus = app("editor-hocus").env ?? {};
 
-  it("turns shares, their images and comments on with accepted values", () => {
+  it("turns shares and comments on, share images read-only", () => {
     const modes = ["on", "readonly", "off"];
     expect(modes).toContain(String(hocus.HOCUS_SHARES));
     expect(modes).toContain(String(hocus.HOCUS_ASSETS));
     expect(modes).toContain(String(hocus.HOCUS_COMMENTS));
     expect(hocus).toMatchObject({
       HOCUS_SHARES: "on",
-      HOCUS_ASSETS: "on",
+      HOCUS_ASSETS: "readonly",
       HOCUS_COMMENTS: "on",
     });
   });

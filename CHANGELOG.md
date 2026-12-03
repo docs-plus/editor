@@ -23,9 +23,7 @@ since the previous tag.
   own values (Hocus URL, site URL, GA id, privacy contacts). Code defaults
   stay off, so CI, the e2e suites and the nightly production build are
   unchanged.
-- **On in production:** My documents at `/library` (`NEXT_PUBLIC_LIBRARY`,
-  on the sandbox's origin with `LIBRARY_ALLOW_SHARED_ORIGIN=1` until
-  `LIBRARY_HOST` exists), live shares (`NEXT_PUBLIC_SHARES`), comments
+- **On in production:** live shares (`NEXT_PUBLIC_SHARES`), comments
   (`NEXT_PUBLIC_COMMENTS=on`), smart chips (`NEXT_PUBLIC_DOC_CHIPS`),
   presence (`NEXT_PUBLIC_PRESENCE`), the web Settings dialog
   (`NEXT_PUBLIC_WEB_SETTINGS`), touch organise
@@ -33,10 +31,19 @@ since the previous tag.
   (`NEXT_PUBLIC_TABLET_INPUT`), phone autocorrect
   (`NEXT_PUBLIC_PROSE_AUTOCORRECT=on`) and the product pages `/download`
   and `/releases` (`NEXT_PUBLIC_PRODUCT_PAGES`).
+- **Held (owner, 2026-12-03):** My documents stays off
+  (`NEXT_PUBLIC_LIBRARY=0`) until it has its own origin (`LIBRARY_HOST`,
+  D11): on the sandbox's origin the sandbox's scripts could read it.
 - **Hocus in production** (`ecosystem.config.cjs`): `HOCUS_SHARES=on`,
-  `HOCUS_ASSETS=on` (the P4.4d-1b asset sweep, #338, is on `main` and
-  runs in `editor-purge`), `HOCUS_COMMENTS=on` and
-  `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus`.
+  `HOCUS_ASSETS=readonly` (no uploads: no shipped web client uploads share
+  images, so `on` would only serve scripted clients),
+  `HOCUS_COMMENTS=on` and `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus`.
+- **Known gaps, turned on anyway (owner):** `/download` says the desktop
+  app isn't out yet and offers no download, `/releases` and its feed are
+  empty, and the product pages' My documents links point to
+  `my.tiny.docs.plus`, which has no DNS yet.
+- `scripts/deploy.sh` builds on the code defaults when the deployed commit
+  has no `deploy/production.env`, so a revert or rollback still deploys.
 - Docs: the deploy runbook's new "Production feature flags" section (how
   to turn one off again), the README's configuration tables and the share
   takedown runbook say where production's values live.
@@ -47,18 +54,20 @@ apply from the deploy after the one that pulls them in.
    route sends every path and method to Hocus (`/api/shares/*`, PUT
    included), that `dirname(DB_PATH)/assets` has room for
    `MAX_ASSET_STORE_BYTES` with more than 1 GiB free
-   (`SHARE_DISK_MIN_FREE_BYTES`). Optionally create the operator token
+   (`SHARE_DISK_MIN_FREE_BYTES`), and that the host backup copies
+   `dirname(DB_PATH)/assets` along with `db.sqlite` (P4.4d Deploy note:
+   `rsync --ignore-existing` plus `VACUUM INTO`). Optionally create the operator token
    (share takedown runbook §3a) and set up `SHARE_ALERT_WEBHOOK_URL`.
-2. Merge. The automatic deploy restarts Hocus with shares, images and
-   comments on, and builds Next.js **without** the flags (the live
+2. Merge. The automatic deploy restarts Hocus with shares and comments
+   on and share images read-only, and builds Next.js **without** the flags (the live
    checkout's old `deploy.sh` runs).
 3. Deploy the same commit again: `gh workflow run deploy.yml`. Its log
    shows `- Environments: .env.production.local, .env.production` in the
    build, and the site then serves the flags.
 4. Check: `curl -s https://ws.tiny.docs.plus/api/info` lists
-   `"features":{"shares":"on","comments":"on","assets":"on"}`;
-   `https://tiny.docs.plus/library`, `/releases` and `/download` answer
-   200; `/s/<a uuid>` shows the share handoff.
+   `"features":{"shares":"on","comments":"on","assets":"readonly"}`;
+   `/releases` and `/download` answer 200 (both 404 with the flag off);
+   `/s/<a uuid>` shows the share handoff (404 with the flag off).
 5. To turn one feature off later: its line in `deploy/production.env` (or
    its Hocus mode in `ecosystem.config.cjs`) in a pull request, then one
    deploy.
