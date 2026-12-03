@@ -40,8 +40,10 @@ since the previous tag.
   `HOCUS_COMMENTS=on` and `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus`.
 - **Known gaps, turned on anyway (owner):** `/download` says the desktop
   app isn't out yet and offers no download, `/releases` and its feed are
-  empty, and the product pages' My documents links point to
-  `my.tiny.docs.plus`, which has no DNS yet.
+  empty, the product pages' My documents links point to
+  `my.tiny.docs.plus`, which has no DNS yet, and the sandbox intro,
+  `llms.txt` and `/download` still describe My documents while it is
+  held. Smart chips (`NEXT_PUBLIC_DOC_CHIPS`) show nowhere until it is on.
 - `scripts/deploy.sh` builds on the code defaults when the deployed commit
   has no `deploy/production.env`, so a revert or rollback still deploys.
 - Docs: the deploy runbook's new "Production feature flags" section (how
