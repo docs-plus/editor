@@ -9,6 +9,7 @@ import * as Y from "yjs";
 
 import {
   COMMENTS_ROOT_NAME,
+  cloneDocumentInto,
   countThreads,
   documentOnlyState,
   stateWithoutComments,
@@ -74,6 +75,26 @@ describe("copies without comments", () => {
     const copy = decoded(documentOnlyState(client.doc));
     expect(copy.share.has("comments")).toBe(false);
     expect(yDocToJSON(copy)).toEqual(yDocToJSON(client.doc));
+  });
+
+  it("clones into another Y.Doc in one transaction, under its client id", () => {
+    const client = createHarnessClient();
+    client.createThread({ from: 14, to: 18 }, SECRET);
+    const target = new Y.Doc();
+    const origins: unknown[] = [];
+    target.on("update", (_update: Uint8Array, origin: unknown) =>
+      origins.push(origin),
+    );
+    const origin = Symbol("copy");
+    cloneDocumentInto(client.doc, target, origin);
+    expect(origins).toEqual([origin]);
+    expect(target.share.has("comments")).toBe(false);
+    expect(yDocToJSON(target)).toEqual(yDocToJSON(client.doc));
+    const { structs } = Y.decodeUpdate(Y.encodeStateAsUpdate(target));
+    expect(structs.every((s) => s.id.client === target.clientID)).toBe(true);
+    // An empty source writes nothing.
+    cloneDocumentInto(new Y.Doc(), target, origin);
+    expect(origins).toHaveLength(1);
   });
 
   it("names the same root as the model", () => {

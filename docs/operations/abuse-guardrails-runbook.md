@@ -24,7 +24,13 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
 - `MAX_DOC_SIZE_BYTES=1048576` (encoded Yjs state; oversized stores are skipped and the
   document unloads once its last client leaves). Enforced on incoming updates too:
   a client whose update would push a document past its cap is disconnected
-  (`ws_update_too_large`) before the document grows in memory.
+  (`ws_update_too_large`) before the document grows in memory. The count includes
+  history: every deleted paragraph stays as a tombstone of about 19 bytes (Yjs keeps
+  it so concurrent and offline edits merge), so paste-and-clear cycles can reach the
+  cap with almost no content left (#431: 40 cycles of an 8 KiB paste of one-word
+  lines store 2 MiB, 0.1 KiB of it content; `bun scripts/measure-paste-clear-growth.ts`).
+  That is real memory and storage, so it stays counted; the refused document's notice
+  offers **Copy to a new document**, its content without history in a new tab.
 - `MAX_PLAYGROUND_DOC_SIZE_BYTES=4194304`, `MAX_TABS_DOC_SIZE_BYTES=262144`: caps for
   the shared `playground` and `global-tabs` documents (no shared document is unlimited)
 - `HOCUS_MAX_PAYLOAD_BYTES=2097152` (larger frames close with 1009),

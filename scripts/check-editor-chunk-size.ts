@@ -432,8 +432,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   2g2j); the editor imports DOMPurify for Mermaid SVG. Clean builds, no
  *   flags, on `main` at 3ba2a2b: +29,304 → +29,839 B (407,192 → 407,727 B
  *   gz). 15,344 + 535 = 15,879.
+ * - Copy to a new document (#431, `t3/document-size-recovery-copy`):
+ *   +412 B. The size notice's button, its status line (Still saving,
+ *   offline, failed and tab-limit messages) and the `onCopyToNewDocument`
+ *   prop; it reuses the Copy icon already in the group, and the copy
+ *   itself (`lib/tab-copy.ts`) is a lazy chunk of the tab bar's. Clean
+ *   builds, no flags, on `main` at ebc2a0a: +29,839 → +30,251 B (407,727
+ *   → 408,139 B gz). 15,879 + 412 = 16,291.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 15_879;
+export const EDITOR_CHUNK_LEDGER_BYTES = 16_291;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
