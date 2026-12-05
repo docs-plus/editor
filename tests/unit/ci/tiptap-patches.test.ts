@@ -31,7 +31,10 @@ const pkg = readJson("package.json") as {
 };
 
 /** Present only in the patched dist (both builds), one per change. */
-const MARKERS: Record<string, { files: string[]; markers: string[] }> = {
+const MARKERS: Record<
+  string,
+  { files: string[]; markers: string[]; absent?: string[] }
+> = {
   "@tiptap/core": {
     files: ["dist/index.js", "dist/index.cjs"],
     markers: ["const nextNonEmpty = nextNonBlank[i];"],
@@ -48,6 +51,10 @@ const MARKERS: Record<string, { files: string[]; markers: string[] }> = {
       'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
       "const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);",
     ],
+    // Upstream merges a block's texts on render (`mergeNextYText`, directly
+    // or deferred through `pendingTextMerges`), deleting one another window
+    // still types into (#436). The patch removes the calls and the helper.
+    absent: ["mergeNextYText(", "pendingTextMerges", "deferTextMerge"],
   },
 };
 
@@ -100,6 +107,13 @@ describe("Tiptap patches", () => {
                 marker.replace("getSchema(", "(0, _tiptap_core.getSchema)("),
               ),
           }).toEqual({ file, marker, applied: true });
+        }
+        for (const marker of MARKERS[name].absent ?? []) {
+          expect({ file, marker, present: source.includes(marker) }).toEqual({
+            file,
+            marker,
+            present: false,
+          });
         }
       }
     });
