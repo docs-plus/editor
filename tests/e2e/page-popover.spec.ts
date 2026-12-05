@@ -482,7 +482,12 @@ test.describe("Page popover", () => {
       page,
       browserName,
     }) => {
-      // axe's pass over the open popover crashed Gecko on every nightly.
+      // Playwright's Linux Gecko build crashed its content process ("Page
+      // crashed") during axe's `runPartial` on the first attempt (nightly
+      // 47024202232), then passed on retry. Not a page error (#431): stock
+      // Firefox 161 over WebDriver BiDi and Playwright's macOS Gecko run
+      // this check clean, 10 of 10 and 20 of 20, with no page or console
+      // errors and no child frames.
       test.skip(browserName === "firefox", GECKO_ROLE_CRASH);
       await open(page, "new", { dark });
       await openPopover(page);

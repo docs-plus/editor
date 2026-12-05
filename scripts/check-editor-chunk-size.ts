@@ -439,8 +439,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   itself (`lib/tab-copy.ts`) is a lazy chunk of the tab bar's. Clean
  *   builds, no flags, on `main` at ebc2a0a: +29,839 → +30,251 B (407,727
  *   → 408,139 B gz). 15,879 + 412 = 16,291.
+ * - Separated table borders (#437, `t3/firefox-large-table-render`):
+ *   +43 B. CSS only: editor tables draw each cell's right and bottom edge
+ *   and the table's top and left in place of `border-collapse: collapse`,
+ *   which Gecko computes in time quadratic in a rowspan's length (14,000
+ *   rows under one cell: 1.7 s before the table showed). Clean builds, no
+ *   flags, on `main` at ebc2a0a: +29,839 → +29,882 B (407,727 → 407,770 B
+ *   gz). On `main` at 45748a8, after #433's 412 B: 16,291 + 43 = 16,334.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 16_291;
+export const EDITOR_CHUNK_LEDGER_BYTES = 16_334;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
