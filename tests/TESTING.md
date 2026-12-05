@@ -76,6 +76,7 @@ tests/
 │   │   ├── soak-bot.ts                   # Weighted-random action generator (10 action types)
 │   │   └── soak-journeys.ts              # 2 scripted journeys, 3 results (typing at 100 ms, commands at 200 ms)
 │   ├── collaboration.spec.ts             # 2-user collaboration (join + real-time sync)
+│   ├── concurrent-first-typing.spec.ts   # 2 windows type first into one empty paragraph at once (#436)
 │   ├── drag.spec.ts                      # Heading drag handle visibility
 │   ├── extensions.spec.ts                # docs.plus extensions: link popovers, inline code, indent, Mermaid, media embeds, image resize gripper
 │   ├── filter.spec.ts                    # Heading filter open + query + highlight
@@ -565,12 +566,14 @@ Two tests with distinct strategies:
 
 Each user gets a unique identity via `window.__HOCUS_TOKEN` injected through `page.addInitScript()`.
 
+**Concurrent first typing (`concurrent-first-typing.spec.ts`, #436).** A raw client on the dev Hocus (`E2E_HOCUS_URL`) writes a title and an empty paragraph; two windows open it, wait for the server sync, put the caret in the paragraph and type `alpha` and `bravo` at the same time. Both editors, both windows' Yjs copies and the server must settle on `alphabravo` or `bravoalpha`. Before the y-tiptap patch's `alignTextRuns` it lost or mangled text in 11 of 30 runs; run it with `--repeat-each=30` after touching the sync or that patch. Its headless twin `tests/unit/lib/y-concurrent-first-typing.test.ts` gives each window its own server and crosses their updates on demand (every keystroke, 300 seeded random schedules, a bold word, a replace and a clear across both words with a crossing keystroke, surrogate pairs; each fails on the patch before #441); its words share no letter, because y-tiptap writes a keystroke by diffing the text and a letter typed next to the same letter can land on either side of it. Client ids are random, so a failing seed may not replay; loop the test.
+
 ### Schema Safety Tests (`schema-safety.spec.ts`)
 
 Covers the rollout guards in `docs/operations/schema-rollout-runbook.md`: outdated clients, ingress refusal (`4422` `schema_rejected`) and schema repair. It spawns its own Hocus with `HOCUS_MIN_CLIENT_SCHEMA=2` through `spawnHocus()` (`tests/helpers/spawn-hocus.ts`), which starts `bun run hocus` on a random port with a temp `DB_PATH`, the e2e socket limits and Throttle/Logger off, and returns `{ url, dbPath, pid, logs(), stderr(), stop() }` (`stderr()` alone holds abuse events and hook errors). Unit tests use the same helper: `tests/unit/scripts/hocus-client-gate.test.ts` also checks that a guardrail refusal (`document_deleted` at connect, `invalid_document_name` at load) writes its one `ws_guardrail_rejected` line and nothing else to stderr, read after `stop()` because the pipe drains asynchronously. `stop()` sends SIGTERM, SIGKILLs after 12 s and removes the temp DB (pass your own `DB_PATH` to read it afterwards). Servers never outlive the test process: they are killed on its exit, SIGINT or SIGTERM, and each exits when its stdin pipe closes (`HOCUS_EXIT_ON_STDIN_EOF=1`, set only by this helper), which covers a SIGKILLed runner.
 
 - `window.__HOCUS_SCHEMA` (set in `page.addInitScript()`) overrides the `schema` value the client sends, to impersonate an older bundle.
-- `E2E_BASE_URL` (default `http://localhost:3000`) points Playwright at a dev server on another port. `E2E_HOCUS_URL` (default `ws://127.0.0.1:1234`) is read only by `global-tabs-poison.spec.ts`, `table-span.spec.ts` and `table-fill.spec.ts`, which talk to the dev Hocus directly.
+- `E2E_BASE_URL` (default `http://localhost:3000`) points Playwright at a dev server on another port. `E2E_HOCUS_URL` (default `ws://127.0.0.1:1234`) is read only by `global-tabs-poison.spec.ts`, `table-span.spec.ts`, `table-fill.spec.ts` and `concurrent-first-typing.spec.ts`, which talk to the dev Hocus directly.
 
 ### Copy to a new document (`document-size-copy.spec.ts`)
 

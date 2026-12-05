@@ -48,8 +48,9 @@ function collect(
   }
   for (const child of childrenOf(node)) {
     collect(child, out, max);
-    // Block boundaries read as spaces ("Item one Item two").
-    out.text += " ";
+    // Block boundaries read as spaces ("Item one Item two"); side-by-side
+    // texts of one paragraph (two windows' first typing, #436) don't.
+    if (child instanceof Y.XmlElement) out.text += " ";
     if (out.text.length >= max) return;
   }
 }
