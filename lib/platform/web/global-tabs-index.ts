@@ -9,6 +9,7 @@ import {
 } from "@/lib/collab-session";
 import { PLAYGROUND_ID } from "@/lib/constants";
 import { sweepLocalCopies } from "@/lib/offline";
+import { isNewDocumentId } from "@/lib/platform/document-id";
 import type {
   DocumentEntry,
   DocumentIndex,
@@ -281,9 +282,9 @@ export class GlobalTabsIndex implements DocumentIndex {
     for (const listener of [...this.listeners]) listener(type, snapshot);
   }
 
-  /** A non-empty id not in the shared array. */
+  /** A UUID not in the shared array. */
   private isNewId(id: string): boolean {
-    return id !== "" && findRawTabIndex(this.tabs.toArray(), id) < 0;
+    return isNewDocumentId(id) && findRawTabIndex(this.tabs.toArray(), id) < 0;
   }
 
   private writable(): boolean {

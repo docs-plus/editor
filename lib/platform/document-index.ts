@@ -125,7 +125,7 @@ export interface DocumentIndex {
   subscribe(listener: DocumentIndexListener): () => void;
   /**
    * Lists a new document; null when refused (not ready, full, or `id`
-   * already known). Without `id` it gets a new one and is empty; with one,
+   * already known or not a UUID). Without `id` it gets a new one and is empty; with one,
    * it lists a document whose content was written first (Copy to a new
    * document, #431), so no one opens it before its content is there.
    */

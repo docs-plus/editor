@@ -58,6 +58,7 @@ import {
   MAX_TAGS_PER_DOC,
 } from "@/lib/library/tag-rules";
 import type { Backlink, BacklinkPage } from "@/lib/platform/backlinks";
+import { isNewDocumentId } from "@/lib/platform/document-id";
 import type {
   DocumentEntry,
   DocumentIndexEventType,
@@ -1167,7 +1168,7 @@ export class RpcLibraryIndex implements LibraryIndex {
   private isNewId(id: string): boolean {
     const { docs, trashed, templates } = this.view;
     return (
-      id !== "" &&
+      isNewDocumentId(id) &&
       ![docs, trashed, templates].some((list) =>
         list.some((doc) => doc.id === id),
       )

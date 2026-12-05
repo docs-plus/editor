@@ -19,6 +19,7 @@ import {
   type BacklinkSource,
   MAX_BACKLINKS,
 } from "@/lib/platform/backlinks";
+import { isNewDocumentId } from "@/lib/platform/document-id";
 import type {
   DocumentEntry,
   FolderEntry,
@@ -177,7 +178,7 @@ export class MemoryDocumentIndex implements LibraryIndex, BacklinkSource {
     const id = init?.id;
     if (
       id !== undefined &&
-      (id === "" ||
+      (!isNewDocumentId(id) ||
         this.items.some((item) => item.id === id) ||
         this.trashBin.has(id))
     )

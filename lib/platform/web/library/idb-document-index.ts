@@ -37,6 +37,7 @@ import {
   MAX_TAGS_PER_DOC,
   tagNameKey,
 } from "@/lib/library/tag-rules";
+import { isNewDocumentId } from "@/lib/platform/document-id";
 import type {
   DocumentEntry,
   FolderEntry,
@@ -498,7 +499,10 @@ export class IdbDocumentIndex implements LibraryIndex {
   }): DocumentEntry | null {
     if (!this.writable()) return null;
     // Any row, trashed ones included, keeps its id.
-    if (init?.id !== undefined && (init.id === "" || this.docs.has(init.id)))
+    if (
+      init?.id !== undefined &&
+      (!isNewDocumentId(init.id) || this.docs.has(init.id))
+    )
       return null;
     const folderId = init?.folderId ?? null;
     if (folderId !== null && !this.liveFolder(folderId)) return null;

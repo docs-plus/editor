@@ -168,6 +168,8 @@ export function describeDocumentIndexContract(
         expect(index.create({ id })).toBeNull();
         expect(index.create({ id: a.id })).toBeNull();
         expect(index.create({ id: "" })).toBeNull();
+        for (const name of ["playground", "global-tabs", "../etc", "notes"])
+          expect(index.create({ id: name })).toBeNull();
         expect(ids()).toEqual([...fixed, a.id, b.id, c.id, id]);
       });
 
@@ -472,6 +474,8 @@ export function describeLibraryIndexContract(
         expect(doc(id)?.title).toBe("Copy");
         expect(index.create({ id })).toBeNull();
         expect(index.create({ id: "" })).toBeNull();
+        for (const name of ["playground", "global-tabs", "../etc", "notes"])
+          expect(index.create({ id: name })).toBeNull();
         await index.trash([notes.id]);
         expect(index.create({ id: notes.id })).toBeNull();
       });
