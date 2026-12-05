@@ -9,6 +9,30 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: the exit watcher no longer kills a slow but healthy quit (#449)
+
+#### Fixed
+
+- **A healthy quit could be killed and reported as a forced exit.** The
+  exit watcher (#430) killed main if it was still alive 1 s after
+  `app.exit()`. On the macOS runner Electron's ordinary teardown took
+  longer than that after a clean quit (storage closed `clean`), so the
+  self-test's app was SIGKILLed (exit 137); on a user's machine the next
+  launch would have logged `exit_forced_last_run`.
+  - **Fix:** `EXIT_BACKSTOP_MS` is now 5 s. In recent Desktop shell runs,
+    teardown after `app.exit()` took up to 2.9 s on Windows
+    (`quit-large-doc.spec.ts`), 1.5 s on macOS and under 0.1 s on Linux;
+    a hung join lasts forever, so waiting longer costs nothing. On
+    Windows the watcher's `Wait-Process` waits 5 s.
+  - `desktop/build/self-test.ts` now says what ended the app: its own
+    120 s limit (`timed out after 120000 ms`), a signal from elsewhere
+    (`killed by SIGKILL`), or the exit watcher (when `exit-watcher.log`
+    is in its temporary userData). It used to report every signal as
+    `killed after 120000 ms`.
+  - `quit-exit-watcher.spec.ts` blocks `beforeExit` for
+    `EXIT_BACKSTOP_MS` + 1 s (was twice the backstop) and gives up on a
+    hung app after 20 s (was 15 s).
+
 ### Test: stored-table opens wait for the table again (#447)
 
 #### Fixed

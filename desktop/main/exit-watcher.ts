@@ -13,7 +13,7 @@
  * `app.exit()`, after the updater's install step (`beforeExit`, which can
  * take seconds). On the normal path storage has closed or been terminated
  * by then; on the watchdog's (6 s) it may still be running a checkpoint or
- * the daily copy, which the watcher can cut short 1 s later (SQLite's WAL
+ * the daily copy, which the watcher can cut short 5 s later (SQLite's WAL
  * keeps every committed row). The watcher waits `delayMs`; if main is
  * still alive then, it kills main (SIGKILL; on Windows `Stop-Process`,
  * which calls `TerminateProcess` with -1, a non-zero code Node reports as
@@ -47,8 +47,13 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 
-/** After `app.exit()`, a main still alive this long is killed by the watcher. */
-export const EXIT_BACKSTOP_MS = 1000;
+/**
+ * After `app.exit()`, a main still alive this long is killed by the watcher.
+ * Electron's ordinary teardown after `app.exit()` took up to 2.9 s on a
+ * loaded Windows runner and 1.5 s on macOS (#449: 1 s killed a healthy
+ * quit), while a hung join lasts forever, so waiting longer costs nothing.
+ */
+export const EXIT_BACKSTOP_MS = 5000;
 
 /** The file in `userData` the watcher appends a line to when it kills main. */
 export const EXIT_WATCHER_LOG = "exit-watcher.log";

@@ -100,7 +100,7 @@ describe("exitWatcherCommand", () => {
       expect(command.options.env as Record<string, string>).toEqual({
         PATH: "/usr/bin:/bin:/run/current-system/sw/bin",
         TINYDOCY_EXIT_PID: "4321",
-        TINYDOCY_EXIT_DELAY_S: "1",
+        TINYDOCY_EXIT_DELAY_S: "5",
         TINYDOCY_EXIT_LOG: "/data/exit-watcher.log",
       });
       expect(
@@ -142,7 +142,7 @@ describe("exitWatcherCommand", () => {
     expect(command.options.env).toMatchObject({
       SystemRoot: "D:\\Win",
       TINYDOCY_EXIT_PID: "4321",
-      TINYDOCY_EXIT_DELAY_S: "1",
+      TINYDOCY_EXIT_DELAY_S: "5",
       TINYDOCY_EXIT_LOG: "/data/exit-watcher.log",
       TINYDOCY_EXIT_SPAWNED_AT: "2026-12-05T10:00:00.000Z",
     });
