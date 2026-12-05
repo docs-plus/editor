@@ -176,7 +176,7 @@ describe("two windows typing first into one empty paragraph", () => {
     }
   });
 
-  it("keep one window's marks on its own word", () => {
+  it("keep both words whole, and one window's marks on its own word", () => {
     const sites = twoSites();
     sites.a.editor.commands.setMark("bold");
     typeCrossing(sites);
@@ -186,12 +186,15 @@ describe("two windows typing first into one empty paragraph", () => {
       .map((node) => node.text)
       .join("");
     expect(bold).toBe(WORDS[0]);
+    expect([WORDS.join(""), WORDS[1] + WORDS[0]]).toContain(bodyText(sites.a));
   });
 
   it("replace text that spans both windows' words, and keep what crosses it", () => {
     const sites = twoSites();
     typeCrossing(sites, { crossEach: false });
-    expectConverged(sites);
+    // One crossing: the paragraph holds both windows' texts, and the edit
+    // below crosses the other window's next keystroke.
+    sites.cross();
 
     // A replaces the whole body with "x" while B types on after its word.
     const { a, b } = sites;
