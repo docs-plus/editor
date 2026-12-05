@@ -1,3 +1,4 @@
+import type { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import {
@@ -25,6 +26,8 @@ type DeviceSide = {
    * and re-issues them, so this one leaves them alone.
    */
   elsewhere: Set<number>;
+  /** Without Web Locks: hinted ids no live session shows in awareness. */
+  adopted: Set<number>;
   /** Asks the device copy for a save (the clocks moved). */
   changed: () => void;
 };
@@ -37,14 +40,17 @@ const isOwned = (clock: number | undefined) =>
 /**
  * Whether this session owns `client`'s clocks, to re-send and re-issue: an
  * id it wrote under or took in (and hasn't given up), or one whose device
- * lock it holds.
+ * lock it holds (without Web Locks: one it adopted, {@link claimClientId}).
  */
 export function ownsClientId(
   clocks: AcknowledgedClocks,
   client: number,
 ): boolean {
+  const side = sides.get(clocks);
   return (
-    isOwned(clocks.get(client)) || !!sides.get(clocks)?.locks.holds(client)
+    isOwned(clocks.get(client)) ||
+    !!side?.locks.holds(client) ||
+    !!side?.adopted.has(client)
   );
 }
 
@@ -54,18 +60,31 @@ export const heldElsewhere = (clocks: AcknowledgedClocks, client: number) =>
 
 /**
  * Before re-issuing an id the server hinted that this session doesn't own
- * yet (an earlier page load's, with no stored clock): takes its device
- * lock. When another session holds it, the id is left to that session and
- * not re-sent from here again.
+ * yet (an earlier page load's): takes its device lock. When another
+ * session holds it, the id is left to that session and not re-sent from
+ * here again.
+ *
+ * Without Web Locks, the rule from before #422: the id is this session's
+ * unless a live session shows it in `awareness`. Two tabs restoring one
+ * copy at once can then both re-issue it, as before #422.
  */
 export async function claimClientId(
   doc: Y.Doc,
   clocks: AcknowledgedClocks,
   client: number,
+  awareness: Awareness | null = null,
 ): Promise<boolean> {
   if (client === doc.clientID || ownsClientId(clocks, client)) return true;
   const side = sides.get(clocks);
   if (!side) return false;
+  if (!side.locks.supported) {
+    const shown =
+      awareness !== null &&
+      client !== awareness.clientID &&
+      awareness.getStates().has(client);
+    if (!shown) side.adopted.add(client);
+    return !shown;
+  }
   if (await side.locks.claim(client)) {
     side.elsewhere.delete(client);
     return true;
@@ -86,6 +105,11 @@ export async function claimClientId(
  * - Restored: an id is taken in only if its device lock is free, so one
  *   session re-sends and re-issues it, however many tabs restore the copy.
  *   Given-up ids are kept as given up.
+ * - Without Web Locks nothing is taken in, and nothing is left to another
+ *   session: the copy's earlier ids are checked as before #422 (everything
+ *   the server holds of one is sent again, and a hint re-issues it unless
+ *   awareness shows it), so a squat longer than its offline edits goes
+ *   uncaught there.
  */
 export function deviceClocks(
   doc: Y.Doc,
@@ -96,6 +120,7 @@ export function deviceClocks(
     locks,
     restored: new Set(),
     elsewhere: new Set(),
+    adopted: new Set(),
     changed: () => {},
   };
   sides.set(clocks, side);
@@ -117,6 +142,7 @@ export function deviceClocks(
       return { own, restored };
     },
     async restore(stored: ClientClocks) {
+      if (!locks.supported) return;
       const fresh = stored.filter(
         ([client]) => client !== doc.clientID && !clocks.has(client),
       );

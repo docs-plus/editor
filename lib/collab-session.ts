@@ -309,10 +309,16 @@ function retryAfterRefusal(entry: Entry, name: string, reason: string): void {
     rejoinAfter(entry, name);
     return;
   }
-  void claimClientId(entry.doc, entry.acknowledged, hint.client).then(() => {
+  const awareness = (entry.provider.awareness as Awareness | null) ?? null;
+  void claimClientId(
+    entry.doc,
+    entry.acknowledged,
+    hint.client,
+    awareness,
+  ).then(() => {
     if (sessions.get(name) !== entry) return;
     reissueClocks(entry.doc, hint, {
-      awareness: (entry.provider.awareness as Awareness | null) ?? null,
+      awareness,
       acknowledged: entry.acknowledged,
     });
     rejoinAfter(entry, name);

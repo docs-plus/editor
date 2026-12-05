@@ -18,9 +18,8 @@ import {
  * page that goes away releases them with it.
  *
  * Without Web Locks (Lockdown Mode, Safari before 15.4) nothing is
- * claimed: a session then owns only the ids it wrote itself, so ids from
- * the device copy go unchecked as before #422, rather than being re-issued
- * twice by two tabs.
+ * claimed ({@link supported} is false), and the session falls back to the
+ * rule from before #422 (`acknowledged-clocks.ts`).
  */
 export class ClientLocks {
   /** Claims under way or granted, per id; a refused claim is forgotten. */
@@ -33,6 +32,11 @@ export class ClientLocks {
     private readonly documentName: string,
     private readonly locks: LocksLike | null = browserLocks(),
   ) {}
+
+  /** Whether this browser has Web Locks. */
+  get supported(): boolean {
+    return this.locks !== null;
+  }
 
   /** Whether this session holds `client`'s lock. */
   holds(client: number): boolean {
