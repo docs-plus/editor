@@ -461,25 +461,40 @@ describe("share.join (P4.5)", () => {
     }
   });
 
-  test("a joined document reads as joining until it holds content", async () => {
+  test("a joined document reads as joining until it stored the server's content", async () => {
     const remote = {
       shareId: SHARE,
       role: "edit",
       owner: false,
       status: "live",
       statusReason: null,
+      received: false,
     };
-    const empty = joinSetup({ remote, docBytes: 0 });
+    // The schema stamp (or anything else of its own) is stored, but
+    // nothing from the server yet: still joining (#440 review).
+    const empty = joinSetup({ remote, docBytes: 2 });
     expect(await empty.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
       ok: true,
       value: { status: "joining" },
     });
-    const synced = joinSetup({ remote, docBytes: 120 });
+    const viewOnly = joinSetup({ remote: { ...remote, status: "view_only" } });
+    expect(await viewOnly.handlers.state(WINDOW, { docId: DOC })).toMatchObject(
+      { ok: true, value: { status: "joining" } },
+    );
+    const synced = joinSetup({ remote: { ...remote, received: true } });
     expect(await synced.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
       ok: true,
       value: { status: "live" },
     });
-    // The owner's own empty document never reads as joining.
+    // A paused or ended join keeps its stored status.
+    const paused = joinSetup({
+      remote: { ...remote, status: "paused", statusReason: "refused" },
+    });
+    expect(await paused.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
+      ok: true,
+      value: { status: "paused" },
+    });
+    // The owner's own document never reads as joining.
     const owned = joinSetup({
       remote: { ...remote, owner: true },
       docBytes: 0,

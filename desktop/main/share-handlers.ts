@@ -36,6 +36,7 @@ import type {
   ShareStateValue,
 } from "../shared/ipc-contract";
 import { precheckRefusal } from "../shared/share-precheck";
+import type { RemoteRow } from "../storage/engine/remotes";
 import type { SafeFields } from "./diagnostics";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
 import { parseIdentityJson, validIdentity } from "./identity-handlers";
@@ -139,6 +140,20 @@ export class ConsentBroker {
     if (!request) return fail("forbidden");
     return request.answer(value);
   }
+}
+
+/**
+ * A joined share that never stored anything from the server (P4.5): it
+ * syncs before it may be seeded or renamed. Main knows it from the row
+ * itself (`received`, the document's first `remote` append), never from
+ * the document's size: the schema stamp is stored before any sync.
+ */
+export function awaitsFirstSync(row: RemoteRow): boolean {
+  return (
+    !row.owner &&
+    (row.status === "live" || row.status === "view_only") &&
+    !row.received
+  );
 }
 
 const fromShare = <T, U>(
@@ -512,16 +527,11 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     state: byDoc(async (docId): Promise<IpcResult<ShareStateValue>> => {
       const row = await deps.call("getRemote", { docId });
       if (!row) return ok(null);
-      // Joined but never received content: it syncs before it may seed.
-      const joining =
-        !row.owner &&
-        (row.status === "live" || row.status === "view_only") &&
-        (await deps.call("shareSize", { docId })).docBytes === 0;
       return ok({
         shareId: row.shareId,
         role: row.role,
         owner: row.owner,
-        status: joining ? "joining" : row.status,
+        status: awaitsFirstSync(row) ? "joining" : row.status,
         statusReason: row.statusReason,
       });
     }),
