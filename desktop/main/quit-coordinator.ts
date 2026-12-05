@@ -15,6 +15,13 @@
  * is still pending, so a quit always ends. Re-entrant: a second request
  * (`before-quit` again, `quitAndInstall`) is ignored past `running`.
  *
+ * #430: `exit` (`app.exit`) has been seen not to end the process on Windows
+ * after a window that never answered and a terminated worker. Every exit, the
+ * normal one and the watchdog's, therefore arms a backstop just before it:
+ * if the process is still alive `EXIT_BACKSTOP_MS` later, it marks
+ * `exit_backstop` and calls `hardExit` (`process.exit`). Its timer is
+ * unref'd, so it never keeps a healthy process alive.
+ *
  * Electron-free: everything it touches is injected.
  */
 
@@ -25,6 +32,8 @@ export const FLUSH_BUDGET_MS = 3000;
 export const SHUTDOWN_BUDGET_MS = 2000;
 /** Past this, the watchdog exits whatever is pending. */
 export const WATCHDOG_MS = FLUSH_BUDGET_MS + SHUTDOWN_BUDGET_MS + 1000;
+/** After `exit`, a process still alive this long is ended by `hardExit`. */
+export const EXIT_BACKSTOP_MS = 1000;
 
 export type QuitMark =
   | "quit_start"
@@ -32,7 +41,8 @@ export type QuitMark =
   | "flush_timeout"
   | "storage_closed"
   | "exit"
-  | "watchdog_exit";
+  | "watchdog_exit"
+  | "exit_backstop";
 
 export type QuitDeps = {
   /** Windows to flush: each gets `app.flushRequested`. */
@@ -43,9 +53,17 @@ export type QuitDeps = {
     reason: FlushReason,
   ) => void;
   shutdownStorage: (timeoutMs: number) => Promise<string>;
+  /** The graceful exit (`app.exit`). */
   exit: (code: number) => void;
+  /** The last resort when `exit` returned and the process lives on (`process.exit`). */
+  hardExit: (code: number) => void;
   now: () => number;
-  setTimer: (ms: number, run: () => void) => { cancel(): void };
+  /** `unref`: the timer must not keep the process alive. */
+  setTimer: (
+    ms: number,
+    run: () => void,
+    options?: { unref?: boolean },
+  ) => { cancel(): void };
   mark?: (mark: QuitMark, fields: Record<string, number | string>) => void;
 };
 
@@ -140,8 +158,7 @@ export class QuitCoordinator {
     const watchdog = this.deps.setTimer(WATCHDOG_MS, () => {
       this.mark("watchdog_exit", { phase: this.phase });
       exited = true;
-      this.phase = "exiting";
-      this.deps.exit(0);
+      this.exit();
     });
 
     try {
@@ -163,9 +180,29 @@ export class QuitCoordinator {
     this.mark("storage_closed", { outcome });
 
     if (exited) return; // the watchdog already exited
-    this.phase = "exiting";
     watchdog.cancel();
     this.mark("exit");
-    this.deps.exit(0);
+    this.exit();
+  }
+
+  /**
+   * Arms the backstop, then exits. Armed first, so an `exit` that throws
+   * (or returns without ending the process) still ends in `hardExit`.
+   */
+  private exit(): void {
+    this.phase = "exiting";
+    this.deps.setTimer(
+      EXIT_BACKSTOP_MS,
+      () => {
+        this.mark("exit_backstop");
+        this.deps.hardExit(0);
+      },
+      { unref: true },
+    );
+    try {
+      this.deps.exit(0);
+    } catch {
+      // Nothing in a quit path may throw; the backstop ends the process.
+    }
   }
 }

@@ -41,6 +41,7 @@ const QUIT_MARKS = [
   "storage_closed",
   "exit",
   "watchdog_exit",
+  "exit_backstop",
 ];
 
 let hocus: Awaited<ReturnType<typeof startHocus>> | null = null;

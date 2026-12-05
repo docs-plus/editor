@@ -438,11 +438,13 @@ stateDiagram-v2
   Flushing --> WorkerShutdown: "every window flushed, or 3 s"
   WorkerShutdown --> Exiting: "checkpoint + close done, or 2 s"
   Exiting --> [*]: "app.exit or quitAndInstall"
+  Exiting --> [*]: "still alive 1 s later → process.exit (#430)"
   Ready --> Ready: "worker crashed → restart (max 3 per min), batches resent"
   Ready --> Degraded: "3 crashes in 1 min → read-only, Library unavailable"
 ```
 
 - **Quit budget:** `Flushing` gets 3 s (every window flushes its batches), then `WorkerShutdown` gets 2 s (checkpoint, clear `unclean_exit`, close, release the lock), and then the worker is terminated. The WAL keeps every committed row. A daily copy never counts against this budget: it runs in its own thread, which shutdown stops in milliseconds, or after 400 ms terminates and stops waiting for (§5.4, decision 5, #223). Main's wait for a worker still opening comes out of the same 2 s. The worker's appends commit throughout, so the final batch is durable.
+- **Exit backstop (#430):** `app.exit()` was seen not to end the process on Windows after a window that never answered and a terminated worker. Every exit, the normal one and the watchdog's (6 s, whatever is pending), first arms an unref'd timer: if the process is still alive `EXIT_BACKSTOP_MS` (1 s) later, it logs `exit_backstop` and calls `process.exit(0)`. An `app.exit` that throws (the updater's `beforeExit`) ends there too. A healthy quit never reaches it, so the mark in a diagnostics export means `app.exit` failed.
 - **Re-entrancy:** `quitAndInstall` fires `before-quit` again, and the coordinator ignores it once it is past `Flushing`.
 - **No `beforeunload` on desktop.** It would silently block quitting (`editor-app.tsx:58-62`). P2.5 (#106): main answers every `will-prevent-unload` with "unload anyway", never closes windows during a quit (it exits after the flush), and asks each window to flush through `app.flushRequested`. The preload answers `app.flushed` once the page's flush listeners settle, or at once when the page has none, so a window with nothing in memory costs nothing.
 - **Closing one window** runs the same flush for that window alone (3 s), then destroys it; on Windows and Linux the last window's close then quits.
