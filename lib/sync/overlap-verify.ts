@@ -210,10 +210,22 @@ function onlyOthers(update: Uint8Array, wrote: (client: number) => boolean) {
  * deletes often reached the server and not the copy, and the server sends
  * those items again (Hocuspocus broadcasts a document's stored state as it
  * loads it, which can reach the reload before its own sync). Re-issuing
- * them would bring the deleted content back. A plant with the owner's
- * placement and deleted content at such an id goes uncaught, as before
- * #422 (#421); another placement or other content is still caught.
+ * them would bring the deleted content back. A collected struct counts as
+ * such a delete only when the live item's parent block is deleted (Yjs
+ * collects nothing else), so a GC plant at a stored id's next clocks is
+ * still caught. A plant with the owner's placement and deleted content at
+ * such an id goes uncaught, as before #422 (#421); another placement or
+ * other content is still caught.
  */
+type DecodedUpdate = ReturnType<typeof Y.decodeUpdate>;
+
+/** Whether `item`'s parent block is deleted here or in `ds`. */
+function parentDeleted(item: Y.Item, ds: DecodedUpdate["ds"]): boolean {
+  const parent =
+    item.parent instanceof Y.AbstractType ? item.parent._item : null;
+  return parent !== null && (parent.deleted || Y.isDeleted(ds, parent.id));
+}
+
 export function squattedClock(
   doc: Y.Doc,
   update: Uint8Array,
@@ -221,12 +233,13 @@ export function squattedClock(
 ): OverlapHint | null {
   const wrote = (client: number) => wroteUnder(doc, clocks, client);
   if (onlyOthers(update, wrote)) return null;
-  let structs: readonly unknown[];
+  let decoded: DecodedUpdate;
   try {
-    structs = Y.decodeUpdate(update).structs;
+    decoded = Y.decodeUpdate(update);
   } catch {
     return null;
   }
+  const { structs, ds } = decoded;
   for (const struct of structs) {
     if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
     if (!wrote(struct.id.client)) continue;
@@ -234,6 +247,7 @@ export function squattedClock(
       doc,
       struct,
       restoredClientId(clocks, struct.id.client),
+      ds,
     );
     if (clock !== null) return { client: struct.id.client, clock };
   }
@@ -249,6 +263,7 @@ function firstForeign(
   doc: Y.Doc,
   incoming: Y.Item | Y.GC,
   restored: boolean,
+  ds: DecodedUpdate["ds"],
 ): number | null {
   const { client, clock } = incoming.id;
   const end = Math.min(clock + incoming.length, Y.getState(doc.store, client));
@@ -264,7 +279,10 @@ function firstForeign(
     if (!(own instanceof Y.Item)) continue;
     const at = Math.max(clock, own.id.clock);
     if (!(incoming instanceof Y.Item)) {
-      if (!own.deleted && !restored) return at;
+      // Yjs collects an item only under a deleted type, so a collected
+      // struct over a restored id's live item is a missed delete only when
+      // that item's parent is deleted here or in this frame's delete set.
+      if (!own.deleted && !(restored && parentDeleted(own, ds))) return at;
       continue;
     }
     if (

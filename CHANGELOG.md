@@ -63,6 +63,10 @@ since the previous tag.
   ones. Under a stored id that is a delete the copy missed, never a squat:
   the deleted content stays deleted. A plant with the owner's placement and
   deleted content at a stored id therefore goes uncaught, as before (#421).
+  A collected (GC) struct there counts as a missed delete only when the
+  copy's item sits in a block deleted in the copy or in that same frame
+  (Yjs collects content only under a deleted block), so a collected plant
+  over a reload's live offline edits is still caught and re-issued.
 - The desktop app keeps its awareness rule for now; it has no stored ids.
 
 #### Deploy

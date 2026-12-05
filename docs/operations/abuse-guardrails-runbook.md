@@ -210,7 +210,10 @@ Search logs for these JSON event names:
     taken in from the device copy, deleted content over the copy's live
     items counts as a delete the copy missed, not a squat: an earlier page
     load's last deletes can reach the server and not the copy, and
-    Hocuspocus broadcasts a document's stored state as it loads it.
+    Hocuspocus broadcasts a document's stored state as it loads it. A
+    collected struct there counts so only when the item's block is deleted
+    (Yjs collects content only under a deleted block); over live offline
+    edits it is still a squat.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
     reconnecting. A squatter who plants at every fresh id is not limited:

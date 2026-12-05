@@ -1109,6 +1109,129 @@ describe("a struct planted at someone's next clock (#414)", () => {
     }
   });
 
+  it("a collected plant at a stored id's next clocks is caught in the load-time broadcast", async () => {
+    const { server, viewer, send, reconnect, done } = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      await discardedLoad(store, device, send, "bcdef");
+      // Collected structs carry no content, so this squat deletes nothing
+      // but still holds Bob's next clocks.
+      expect(
+        await send(
+          encodeUpdate([
+            { client: BOB, clock: 1, structs: [{ kind: "gc", len: 5 }] },
+          ]),
+        ),
+      ).toBe("ok");
+      const [resumed] = await restoredTabs(store, device, [LATE]);
+      const loaded = Y.encodeStateAsUpdate(server);
+      // Over his live offline items, under no deleted block: a squat.
+      const hint = squattedClock(resumed.doc, loaded, resumed.acknowledged);
+      expect(hint).toEqual({ client: BOB, clock: 1 });
+      expect(
+        reissueClocks(resumed.doc, hint as OverlapHint, {
+          acknowledged: resumed.acknowledged,
+        }),
+      ).not.toBeNull();
+      Y.applyUpdate(resumed.doc, loaded);
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe("ok");
+      for (const doc of [server, viewer, resumed.doc])
+        expect(text(doc)).toBe("some textabcdef");
+    } finally {
+      done();
+    }
+  });
+
+  it("a collected plant racing a reload's sync is caught when its broadcast arrives", async () => {
+    const { server, viewer, send, reconnect, done } = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      await discardedLoad(store, device, send, "bcdef");
+      const [resumed] = await restoredTabs(store, device, [LATE]);
+      const step2 = Y.encodeStateAsUpdate(
+        resumed.doc,
+        Y.encodeStateVector(server),
+      );
+      // The plant lands between the server's sync step 1 and Bob's step 2,
+      // which then overlaps it; its broadcast reaches him after.
+      const plant = encodeUpdate([
+        { client: BOB, clock: 1, structs: [{ kind: "gc", len: 3 }] },
+      ]);
+      expect(await send(plant)).toBe("ok");
+      expect(await send(step2)).toBe("update_overlap");
+      const hint = squattedClock(resumed.doc, plant, resumed.acknowledged);
+      expect(hint).toEqual({ client: BOB, clock: 1 });
+      reissueClocks(resumed.doc, hint as OverlapHint, {
+        acknowledged: resumed.acknowledged,
+      });
+      Y.applyUpdate(resumed.doc, plant);
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe("ok");
+      for (const doc of [server, viewer, resumed.doc])
+        expect(text(doc)).toBe("some textabcdef");
+    } finally {
+      done();
+    }
+  });
+
+  it("a reload doesn't take a block delete the copy missed, collected on the server, for a squat", async () => {
+    const { server, viewer, send, reconnect, hints, done } = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const acknowledged: AcknowledgedClocks = new Map();
+      const locks = tabLocks(device);
+      const binding = bindLocalCopy(bob, FUZZ_DOCUMENT, store, {
+        debounceMs: 60_000,
+        clientClocks: deviceClocks(bob, acknowledged, locks),
+      });
+      await binding.hydrated;
+      const fragment = bob.getXmlFragment("default");
+      expect(
+        await send(
+          captured(bob, () => {
+            const block = new Y.XmlElement("paragraph");
+            fragment.insert(fragment.length, [block]);
+            block.insert(0, [new Y.XmlText("hello")]);
+          }),
+        ),
+      ).toBe("ok");
+      acknowledge(bob, acknowledged);
+      await binding.flush();
+      // He deletes the block before the copy's next save; the server
+      // collects its content.
+      expect(
+        await send(
+          captured(bob, () => fragment.delete(fragment.length - 1, 1)),
+        ),
+      ).toBe("ok");
+      acknowledge(bob, acknowledged);
+      binding.destroy();
+      locks.release();
+      const [resumed] = await restoredTabs(store, device, [LATE]);
+      const loaded = Y.encodeStateAsUpdate(server);
+      expect(
+        Y.decodeUpdate(loaded).structs.some(
+          (struct) => struct instanceof Y.GC && struct.id.client === BOB,
+        ),
+      ).toBe(true);
+      expect(
+        squattedClock(resumed.doc, loaded, resumed.acknowledged),
+      ).toBeNull();
+      Y.applyUpdate(resumed.doc, loaded);
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe("ok");
+      expect(hints).toEqual([]);
+      const blocks = (doc: Y.Doc) => doc.getXmlFragment("default").toString();
+      expect(blocks(resumed.doc)).toBe(blocks(server));
+      expect(blocks(viewer)).toBe(blocks(server));
+      expect(blocks(server)).not.toContain("hello");
+    } finally {
+      done();
+    }
+  });
+
   for (const { squat, offline, expected } of [
     { squat: "ZXZZ", offline: "bc", expected: "some textabcZZ" },
     { squat: "Z", offline: "bcdef", expected: "some textabcdef" },
