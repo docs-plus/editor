@@ -9,10 +9,12 @@ import { afterAll, afterEach, describe, expect, it, mock } from "bun:test";
 import { rmSync } from "node:fs";
 import path from "node:path";
 
+import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import { withClientVersion } from "@/lib/schema-version";
+import { HOLD_TIMEOUT_MS } from "@/lib/sync/held-deletes";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
 import {
@@ -130,6 +132,18 @@ function holdIncoming(socket: {
   return () => {
     socket.emit = emit;
     for (const args of held.splice(0)) emit("message", ...args);
+  };
+}
+
+/** Drops what `socket` receives until the returned restore: frames lost with it. */
+function dropIncoming(socket: {
+  emit: (event: string, ...args: unknown[]) => unknown;
+}) {
+  const emit = socket.emit.bind(socket);
+  socket.emit = (event: string, ...args: unknown[]) =>
+    event === "message" ? undefined : emit(event, ...args);
+  return () => {
+    socket.emit = emit;
   };
 }
 
@@ -509,6 +523,231 @@ describe("someone deleting the paragraph Bob is typing in (#421)", () => {
       paragraphText(bob).insert(9, "!");
       await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
       expect(await stored(name)).toBe("some text!");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/**
+ * Text of `length` clocks under `victim`'s id at its `next` clock, in a
+ * paragraph of the attacker's own that stays live, with only that text
+ * deleted: one update. No placement to guess, and nothing collected.
+ */
+function deletedTextPlant(
+  attacker: Provider,
+  victim: number,
+  length: number,
+): Uint8Array {
+  const own = 434_343;
+  const copy = new Y.Doc();
+  copy.clientID = own;
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(attacker.document));
+  const updates: Uint8Array[] = [];
+  copy.on("update", (update: Uint8Array) => updates.push(update));
+  const paragraph = new Y.XmlElement("paragraph");
+  const inside = new Y.XmlText();
+  paragraph.insert(0, [inside]);
+  copy.getXmlFragment("default").push([paragraph]);
+  copy.clientID = victim;
+  inside.insert(0, "z".repeat(length));
+  copy.clientID = own;
+  inside.delete(0, length);
+  return Y.mergeUpdates(updates);
+}
+
+describe("deleted text planted at Bob's next clocks (#428)", () => {
+  for (const length of [3, 20])
+    it(
+      `while Bob is offline (${length} clocks): his offline text survives, is re-issued, converges`,
+      async () => {
+        const { name, session, socket, bob } = await bobSession();
+        const before = bob.clientID;
+        const next = Y.getState(bob.store, before);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        paragraphText(bob).insert(0, "Hi ");
+        const attacker = await client(name);
+        sendRaw(attacker, deletedTextPlant(attacker, before, length));
+        await waitFor(
+          () =>
+            Y.getState(attacker.document.store, before) === next + length &&
+            attacker.document.getXmlFragment("default").length === 2,
+          "plant applied",
+        );
+        void socket.connect();
+        // Sync step 2 brings only the delete over his offline clocks: held
+        // until his re-send is refused, re-issued, and never applied to it.
+        await waitFor(
+          () =>
+            bob.clientID !== before &&
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges,
+          "Bob recovered",
+        );
+        expect(text(bob)).toBe("Hi some text");
+        expect(await stored(name)).toBe("Hi some text");
+        await waitFor(
+          () => text(attacker.document) === "Hi some text",
+          "attacker",
+        );
+        expect(session.rejectedReason).toBeNull();
+        expect((hocus as SpawnedHocus).logs()).toContain('"kind":"placement"');
+
+        paragraphText(bob).insert(3, "all ");
+        await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+        expect(text(bob)).toBe("Hi all some text");
+        expect(await stored(name)).toBe("Hi all some text");
+      },
+      TIMEOUT_MS,
+    );
+
+  it(
+    "a peer's delete whose acknowledgement Bob lost still applies once his re-send passes",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const peer = await client(name);
+      // Bob's frame lands, but the socket drops before its acknowledgement.
+      const restore = dropIncoming(socket as never);
+      paragraphText(bob).insert(0, "Hi ");
+      await waitFor(() => text(peer.document) === "Hi some text", "landed");
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      restore();
+      expect(session.provider.hasUnsyncedChanges).toBe(true);
+      // A peer deletes his text while he's away.
+      paragraphText(peer.document).delete(0, 3);
+      await waitFor(() => !peer.hasUnsyncedChanges, "delete acked");
+      expect(await stored(name)).toBe("some text");
+      void socket.connect();
+      await waitFor(
+        () =>
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges &&
+          text(bob) === "some text",
+        "Bob synced",
+      );
+      expect(bob.clientID).toBe(before);
+      expect(session.rejectedReason).toBeNull();
+      expect((hocus as SpawnedHocus).logs()).not.toContain("ws_update_overlap");
+      expect(await stored(name)).toBe("some text");
+      paragraphText(bob).insert(9, "!");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("some text!");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/**
+ * From the first frame of Bob's carrying an update on, everything his
+ * socket sends waits `ms`, in order: a slow mobile uplink, or a server
+ * that stalls. Returns the restore.
+ */
+function slowUplink(
+  socket: { send: (message: Uint8Array) => void },
+  ms: number,
+) {
+  const send = socket.send.bind(socket);
+  const waiting: Uint8Array[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const release = () => {
+    clearTimeout(timer);
+    socket.send = send;
+    for (const message of waiting.splice(0)) send(message);
+  };
+  socket.send = (message: Uint8Array) => {
+    if (!timer) {
+      const decoder = decoding.createDecoder(message);
+      decoding.readVarString(decoder);
+      const sync = decoding.readVarUint(decoder) === 0;
+      if (!sync || decoding.readVarUint(decoder) === 0) return send(message);
+      timer = setTimeout(release, ms);
+    }
+    waiting.push(message);
+  };
+  return release;
+}
+
+describe("held deletes against a real Hocus (#434 review)", () => {
+  it(
+    "deletes queued offline: their acknowledgements don't end the hold before the refusal",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      // Offline: two deletes, each a delete-only frame, then typing. The
+      // provider resets its count on the reconnect, and the deletes'
+      // acknowledgements bring it to 0 before the refusal arrives.
+      paragraphText(bob).delete(8, 1);
+      paragraphText(bob).delete(0, 1);
+      paragraphText(bob).insert(0, "Hi ");
+      expect(text(bob)).toBe("Hi ome tex");
+      const attacker = await client(name);
+      sendRaw(attacker, deletedTextPlant(attacker, before, 3));
+      await waitFor(
+        () => Y.getState(attacker.document.store, before) === next + 3,
+        "plant applied",
+      );
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("Hi ome tex");
+      expect(await stored(name)).toBe("Hi ome tex");
+      expect(session.rejectedReason).toBeNull();
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "a slow uplink: the hold's wait runs out before the refusal, and nothing is applied",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      paragraphText(bob).insert(0, "Hi ");
+      const attacker = await client(name);
+      sendRaw(attacker, deletedTextPlant(attacker, before, 3));
+      await waitFor(
+        () => Y.getState(attacker.document.store, before) === next + 3,
+        "plant applied",
+      );
+      // Past the 10 s wait for the re-send's check.
+      const release = slowUplink(socket as never, HOLD_TIMEOUT_MS + 1_000);
+      cleanups.push(release);
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("Hi some text");
+      expect(await stored(name)).toBe("Hi some text");
+      expect(session.rejectedReason).toBeNull();
+      expect((hocus as SpawnedHocus).logs()).toContain('"kind":"placement"');
     },
     TIMEOUT_MS,
   );

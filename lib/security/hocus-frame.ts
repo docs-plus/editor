@@ -3,6 +3,9 @@ import * as decoding from "lib0/decoding";
 /** Hocuspocus `MessageType.Auth`: the frame that runs `onConnect`. */
 export const HOCUS_MESSAGE_AUTH = 2;
 
+/** Hocuspocus `MessageType.Stateless`: a string for the server's hooks. */
+export const HOCUS_MESSAGE_STATELESS = 5;
+
 /** Hocuspocus handles `Sync` (0) and `SyncReply` (4) frames identically. */
 export const HOCUS_SYNC_MESSAGE_TYPES: ReadonlySet<number> = new Set([0, 4]);
 
