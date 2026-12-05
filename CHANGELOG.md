@@ -46,9 +46,14 @@ since the previous tag.
     server holds.
 - A copy saved before this change carries no ids, so the first reload of it
   is covered only as before; ids written from then on are kept.
-- Without Web Locks (Lockdown Mode, Safari before 15.4) a session owns only
-  the ids it wrote itself: stored ids go unchecked, as before this change,
-  rather than being re-issued by two tabs.
+- Without Web Locks (Lockdown Mode, Safari before 15.4) the rule from before
+  this change applies: stored ids aren't taken in, so a reconnect re-sends
+  everything the server holds of an earlier page load's id, and a hint
+  re-issues it unless awareness shows it. A short squat is caught there as
+  before; a long one still isn't, and two tabs restoring one copy together
+  can both re-issue an id, as before.
+- A session's write to the device copy now finishes before the session lets
+  its locks go, and each id is locked before a save names it.
 - The desktop app keeps its awareness rule for now; it has no stored ids.
 
 #### Deploy

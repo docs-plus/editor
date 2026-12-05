@@ -195,7 +195,10 @@ Search logs for these JSON event names:
     owns an id is decided on the device by a Web Lock
     (`tinydocy-client/<document>/<id>`), never by awareness, so faked
     presence can't block a recovery and two restored tabs can't both
-    re-issue one id.
+    re-issue one id. Without Web Locks the rule from before #422 applies:
+    stored ids aren't taken in, the reconnect re-sends everything the
+    server holds of an earlier load's id, and a hint re-issues it unless
+    awareness shows it.
   - Squats the server can't see: a plant with the person's own placement
     and deleted content agrees with anything they write there, so their
     frames are skipped as repeats, with no line at all. The session
@@ -215,7 +218,8 @@ Search logs for these JSON event names:
     clock silently drops their keystrokes (#421). A long squat under an id
     from an earlier page load still leaves the copies apart when the copy
     was saved before #422, the id fell out of the 32 kept, or the browser
-    has no Web Locks.
+    has no Web Locks (there, two tabs restoring one copy together can also
+    both re-issue an id).
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.
