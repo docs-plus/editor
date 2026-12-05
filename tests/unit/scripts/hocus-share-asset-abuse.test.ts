@@ -7,7 +7,6 @@
  * (keeping bytes another share still links), and `restore` brings back
  * what isn't blocked.
  */
-import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
@@ -18,6 +17,7 @@ import { hexOf, pngBytes } from "@/tests/helpers/share-asset-images";
 import { makeShareSecrets } from "@/tests/helpers/share-secrets";
 import {
   createTempDbPath,
+  openOperatorDb,
   type SpawnedHocus,
   spawnHocus,
 } from "@/tests/helpers/spawn-hocus";
@@ -73,7 +73,7 @@ async function get(server: SpawnedHocus, share: Share, hex: string) {
 }
 
 function admin(server: SpawnedHocus, ...argv: string[]) {
-  const db = new Database(server.dbPath);
+  const db = openOperatorDb(server.dbPath);
   const out: string[] = [];
   try {
     const code = runShareAdmin(db, argv, path.dirname(server.dbPath), {
