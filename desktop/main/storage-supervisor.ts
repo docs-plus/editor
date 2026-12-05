@@ -63,6 +63,9 @@ export class StorageSupervisor {
       const client = await this.deps.start({
         onIndexChanged: this.deps.onIndexChanged,
         onExit: (code) => this.onCrash(code),
+        // #430: names the native call that may now hold `app.exit()`.
+        onTerminate: ({ op, ms }) =>
+          this.deps.log?.("storage_terminated", { op, ms }),
       });
       if (replay) await this.replayClaims(client);
       this.client = client;

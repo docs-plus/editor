@@ -38,15 +38,27 @@ export class StorageCallError extends Error {
 }
 
 type Pending = {
+  op: StorageOp;
+  sentAt: number;
   resolve(value: unknown): void;
   reject(error: Error): void;
   meter?: CallMeter;
 };
 
+/**
+ * What a worker that `shutdown` terminates was doing (#430): the op it
+ * runs (the oldest unanswered call; it answers one at a time, in order),
+ * or `exit` when every call was answered but the thread didn't end, and
+ * for how long. Op names only, never arguments.
+ */
+export type StuckWorker = { op: StorageOp | "exit"; ms: number };
+
 export type StorageClientEvents = {
   onIndexChanged?: (rev: number, changes: IndexChange[]) => void;
   /** The worker exited without being asked to (crash). */
   onExit?: (code: number) => void;
+  /** `shutdown` is about to terminate a worker that didn't finish. */
+  onTerminate?: (stuck: StuckWorker) => void;
 };
 
 export class StorageClient {
@@ -57,6 +69,9 @@ export class StorageClient {
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
   private closing = false;
+  /** When the worker last answered: the start of what it runs now. */
+  private lastReplyAt = performance.now();
+  private readonly events: StorageClientEvents;
 
   private constructor(
     worker: Worker,
@@ -67,11 +82,13 @@ export class StorageClient {
     this.worker = worker;
     this.status = status;
     this.timings = timings;
+    this.events = events;
     worker.on("message", (message: StorageMessage) => {
       if (message.type === "reply") {
         const pending = this.pending.get(message.id);
         if (!pending) return;
         this.pending.delete(message.id);
+        this.lastReplyAt = performance.now();
         if (pending.meter && message.ms !== undefined)
           pending.meter.ms = message.ms;
         if (message.result.ok) pending.resolve(message.result.value);
@@ -152,6 +169,8 @@ export class StorageClient {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, {
+        op,
+        sentAt: performance.now(),
         resolve: resolve as (value: unknown) => void,
         reject,
         meter,
@@ -191,9 +210,28 @@ export class StorageClient {
       if ((await within(exited, remaining, "running" as const)) === "exited")
         return "clean";
     }
+    try {
+      this.events.onTerminate?.(this.stuck());
+    } catch {
+      // Logging never holds a quit.
+    }
     // Not awaited: `terminate()` resolves only once the thread is joined.
+    // A thread stuck in one native call is never joined, and holds
+    // `app.exit()` until the exit watcher ends the process (#430).
     this.worker.terminate().catch(() => {});
     return outcome;
+  }
+
+  private stuck(): StuckWorker {
+    const now = performance.now();
+    // Map order is send order, and the worker answers in that order.
+    const running = this.pending.values().next().value;
+    return running
+      ? {
+          op: running.op,
+          ms: Math.round(now - Math.max(running.sentAt, this.lastReplyAt)),
+        }
+      : { op: "exit", ms: Math.round(now - this.lastReplyAt) };
   }
 
   private failPending() {
