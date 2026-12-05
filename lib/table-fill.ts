@@ -3,12 +3,16 @@
  * new node (#415). `fixTable` makes a step per short row and per cell it
  * corrects, and each step rebuilds the table, so a ragged table of 14,000
  * rows took 14 s: y-tiptap hands the raw table back, as Yjs holds it, on
- * every remote change until this window's next local edit writes the
- * fill, and Tiptap's `getChangedRanges` is quadratic in steps too.
+ * every remote change, and Tiptap's `getChangedRanges` is quadratic in
+ * steps too.
  *
  * Each raw row's fill is kept, so a remote change to one cell refills
  * only that cell's row (`TableSpanGuard` keeps each raw table's whole
  * fix, so one that leaves the table alone gets the same node back).
+ *
+ * Shared by the editor's `TableSpanGuard` and Hocus, which fills ragged
+ * tables once when a document loads (#423, `lib/table-fill-load.ts`), so
+ * both put the same cells in the same places: no editor or DOM imports.
  */
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import {
@@ -21,9 +25,15 @@ import {
 /**
  * A filled table and where its cells went in: for each row that got any,
  * its index, 1 when they went in at the row's start (else at its end)
- * and their size.
+ * and their size. `cells` counts the cells added, `patched` the cells
+ * whose attributes changed.
  */
-export type TableFill = { table: PMNode; added: readonly number[] };
+export type TableFill = {
+  table: PMNode;
+  added: readonly number[];
+  cells: number;
+  patched: number;
+};
 
 type CellAttrs = Parameters<typeof removeColSpan>[0];
 
@@ -96,6 +106,7 @@ export function fillTable(table: PMNode): TableFill | null {
   const last = mustAdd.findLastIndex((n) => n > 0);
   const added: number[] = [];
   const rows: PMNode[] = [];
+  let cells = 0;
   let pos = 0;
   for (let i = 0; i < table.childCount; i += 1) {
     let row = table.child(i);
@@ -105,12 +116,18 @@ export function fillTable(table: PMNode): TableFill | null {
       const atStart = (i === 0 || first === i - 1) && last === i;
       const filled = fillRow(row, add, atStart);
       added.push(i, atStart ? 1 : 0, filled.content.size - row.content.size);
+      cells += filled.childCount - row.childCount;
       row = filled;
     }
     rows.push(row);
     pos += table.child(i).nodeSize;
   }
-  return { table: table.copy(Fragment.fromArray(rows)), added };
+  return {
+    table: table.copy(Fragment.fromArray(rows)),
+    added,
+    cells,
+    patched: patches.size,
+  };
 }
 
 /** `row` (whose content starts at `start` in its table) with `patches` set. */

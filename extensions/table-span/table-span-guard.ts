@@ -32,6 +32,7 @@ import {
 import { Mapping, StepMap } from "@tiptap/pm/transform";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
+import { fillTable } from "@/lib/table-fill";
 import {
   boundTableSpans,
   type CellSpans,
@@ -40,8 +41,6 @@ import {
   spanCost,
   spend,
 } from "@/lib/table-span";
-
-import { fillTable } from "./table-fill";
 
 /**
  * Calls `visit` for every node in `cur` that isn't shared with `old`,

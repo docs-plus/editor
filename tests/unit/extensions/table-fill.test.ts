@@ -21,7 +21,7 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
-import { fillTable } from "@/extensions/table-span/table-fill";
+import { fillTable } from "@/lib/table-fill";
 import { budget } from "@/tests/helpers/time-budget";
 
 const text = (value: string): JSONContent => ({ type: "text", text: value });
