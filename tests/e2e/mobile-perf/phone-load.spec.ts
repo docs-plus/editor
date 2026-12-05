@@ -11,9 +11,16 @@
  */
 import { type CDPSession, expect, type Page, test } from "@playwright/test";
 
+import { budget } from "@/tests/helpers/time-budget";
+
 const RUNS = 5;
 const SLACK = 1.5;
-/** §6.2 targets on the mid-range Android, in ms. */
+/**
+ * §6.2 targets on the mid-range Android, in ms. The cold load is mostly the
+ * throttled network; the Aa sheet's first frame is CPU alone, and 4× on a
+ * shared runner is two to three times slower than 4× on the Mac that set
+ * it, so only that budget is scaled for CI (time-budget.ts).
+ */
 const BUDGET = {
   skeletonLcp: 2500,
   firstEditable: 4000,
@@ -189,5 +196,5 @@ test("the Aa sheet's first frame after a tap, its chunk already fetched", async 
     Math.round(result),
     "ms",
   );
-  expect(result).toBeLessThanOrEqual(BUDGET.aaSheetFirstFrame * SLACK);
+  expect(result).toBeLessThanOrEqual(budget(BUDGET.aaSheetFirstFrame * SLACK));
 });
