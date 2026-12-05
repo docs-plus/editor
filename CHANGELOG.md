@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a document over the size limit can be copied to a new one (#431)
+
+#### Fixed
+
+- **Paste-and-clear left a document read-only for good:** every deleted
+  paragraph stays in a document as a tombstone of about 19 bytes (Yjs keeps
+  it so concurrent and offline edits merge), so repeated paste-and-clear
+  cycles took a document past `MAX_DOC_SIZE_BYTES` with almost no content
+  left (40 cycles of an 8 KiB paste of one-word lines store 2 MiB, 0.1 KiB
+  of it content). The server refused it and nothing said what to do.
+  - The size notice now offers **Copy to a new document** in the sandbox:
+    the content, cloned without its history, goes into a new tab after that
+    document's first sync, and the tab opens once the server has it
+    (`lib/tab-copy.ts`, a lazy chunk). The tab limit, a refusal or a
+    timeout keep the source open and say so.
+  - The cap still counts history: tombstones are real memory and storage,
+    and a cap on content alone would let anyone grow a document without
+    bound by inserting and deleting. `bun scripts/measure-paste-clear-growth.ts`
+    shows the split.
+  - Editor chunk group +274 B gz (ledger line in
+    `scripts/check-editor-chunk-size.ts`).
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
