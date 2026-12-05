@@ -13,7 +13,8 @@
  * The watcher must also wait for the updater's install step (`beforeExit`),
  * which can block main for seconds (an AppImage install copies the new
  * image and runs it). `TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS` (a test hook)
- * blocks it for 2 s: the quit must still end on its own, with code 0.
+ * blocks it 1 s past `EXIT_BACKSTOP_MS`: the quit must still end on its
+ * own, with code 0.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,8 +28,13 @@ import { firstPage, type Launched, launch, parseEvents } from "./helpers";
 const QUIT_BUDGET_MS = 6000;
 /** A Windows PowerShell watcher starts in about a second on a cold runner. */
 const WATCHER_START_MS = 3000;
-/** Twice `EXIT_BACKSTOP_MS`: a watcher armed before it would kill main. */
-const SLOW_BEFORE_EXIT_MS = 2 * EXIT_BACKSTOP_MS;
+/**
+ * Longer than `EXIT_BACKSTOP_MS` by a margin: a watcher armed before
+ * `beforeExit` would kill main during it.
+ */
+const SLOW_BEFORE_EXIT_MS = EXIT_BACKSTOP_MS + 1000;
+/** Without the watcher the app is still running when this gives up. */
+const HUNG_AFTER_MS = QUIT_BUDGET_MS + EXIT_BACKSTOP_MS + 9000;
 
 let current: Launched | null = null;
 
@@ -56,7 +62,9 @@ test("#430: a thread teardown can't join is ended by the exit watcher", async ()
   });
   const code = await Promise.race([
     exited,
-    new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 15_000)),
+    new Promise<"hung">((resolve) =>
+      setTimeout(() => resolve("hung"), HUNG_AFTER_MS),
+    ),
   ]);
   const wallMs = Date.now() - started;
   const marks = parseEvents(stdout).filter((e) =>
@@ -99,7 +107,9 @@ test("#430: the exit watcher is armed only after a slow beforeExit", async () =>
   });
   const code = await Promise.race([
     exited,
-    new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 15_000)),
+    new Promise<"hung">((resolve) =>
+      setTimeout(() => resolve("hung"), HUNG_AFTER_MS),
+    ),
   ]);
   const wallMs = Date.now() - started;
   const exit = parseEvents(stdout).find((e) => e.event === "exit");
@@ -108,7 +118,7 @@ test("#430: the exit watcher is armed only after a slow beforeExit", async () =>
     JSON.stringify(exit),
   );
 
-  // A watcher armed before beforeExit would kill main 1 s into it (no code).
+  // A watcher armed before beforeExit would kill main during it (no code).
   expect(code).toBe(0);
   expect(wallMs).toBeGreaterThanOrEqual(SLOW_BEFORE_EXIT_MS);
   expect(exit?.watcher).toBe("spawned");

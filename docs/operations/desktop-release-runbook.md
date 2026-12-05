@@ -311,7 +311,7 @@ persists for a week.
 Every quit on Windows starts a hidden
 `powershell.exe -NoLogo -NoProfile -NonInteractive -InputFormat None -Command …`
 (System32's Windows PowerShell, a child of `TinyDocy.exe`) that waits up
-to 1 s for the app to exit and runs `Stop-Process -Force` on it if it
+to 5 s for the app to exit and runs `Stop-Process -Force` on it if it
 hasn't (`desktop/main/exit-watcher.ts`). It is not detached, so it sits in
 libuv's kill-on-close job object, which only the app holds, and ends with
 the app; no `powershell.exe` outlives a
