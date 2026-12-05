@@ -176,11 +176,15 @@ Search logs for these JSON event names:
   never filled here and not logged; past 64 KiB of fill it stays locked.
   A table whose column widths alone disagree past 64 KiB is not locked; no
   window sets them, and the load fill sets them like any other.
-  - Cost: each load of a document holding ragged tables reads every table's
-    cells and builds a skeleton of the ones it would fill (one map look per
-    table), and, when any is planned, encodes the document once to measure
-    it. A skipped table pays that again on every load (each time a client
-    connects after the last one left), with no log after the first.
+  - Cost: each load reads every table's cells. A table with spans, column
+    widths or uneven rows also gets a skeleton and a map of it in linear time
+    (`lib/table-fill-map.ts`; prosemirror-tables' own map is quadratic in rows
+    under a rowspan and took 6-7 s per load at 30,000 rows). Only a table past
+    the windows' limit gets its fill built, and when any is planned the
+    document is encoded once to measure it. 30,000 rows under a rowspan cost
+    about 40-90 ms per load, whole or filled. A skipped table pays that again
+    on every load (each time a client connects after the last one left), with
+    no log after the first.
   - One writer: the fill is not idempotent. With `HOCUS_TABLE_FILL_ON_LOAD`
     off (the default under `HOCUS_REDIS=1`) Hocus fills nothing on load and
     says so once at startup. If Hocus stops after clients received a fill but

@@ -64,6 +64,12 @@ since the previous tag.
     turns it on or off. It is off by default with Redis (`HOCUS_REDIS=1`,
     which can run more than one instance), and Hocus says so once at
     startup. Production runs one instance with Redis, so it sets `1`.
+
+    It maps tables in linear time (`lib/table-fill-map.ts`), finding the
+    same width and problems as prosemirror-tables' `TableMap`, whose map is
+    quadratic in rows under a rowspan. With it, 30,000 rows under one
+    rowspan took 2.5-7 s per load on Hocus's one event loop, even with
+    nothing to fill; now about 40-90 ms.
 - **Why 64 KiB:** two windows whose edits cross can each write a small
   fill. At 64 KiB that doubling costs at most 128 KiB, 6% of production's
   2 MiB cap, and one fill is a single step. It is a code constant, not an
@@ -88,10 +94,10 @@ since the previous tag.
 - A remote keystroke over the #423 table (14,000 short rows, two writable
   windows) takes about 94 ms here (median of three), against about
   335 ms before.
-- Editor chunk group +1,851 B gz: the guard's sizing and locked-table
-  filter (+633 B) and `table-lock.ts` (about 1.2 KB). The ledger line is
-  in `scripts/check-editor-chunk-size.ts`, measured with clean builds on
-  `main` at 38373d4: 408,183 → 410,034 B.
+- Editor chunk group +1,906 B gz: the guard's sizing and locked-table
+  filter (+633 B), `table-lock.ts` (about 1.2 KB) and the fill's table
+  mapper (55 B). The ledger line is in `scripts/check-editor-chunk-size.ts`,
+  measured with clean builds on `main` at 38373d4: 408,183 → 410,089 B.
 
 #### Known gaps
 
@@ -114,9 +120,10 @@ since the previous tag.
   table of 700 or more rows.
 - An editor build from before this change keeps filling and writing as it
   did until it reloads.
-- A window opened read-only shows a locked table without its note: Tiptap
-  draws the table view that holds it only in a window that could resize
-  columns when it opened. Such a window changes no layout anyway.
+- A local change to a table left as stored keeps prosemirror-tables from
+  fixing any table in that transaction (it fixes them all in one call), so
+  an empty table changed in the same transaction is removed only by a later
+  change to it.
 - The note is in the interface language the page loaded with; a change
   of language shows on reload, as everywhere else.
 - Hocus's load fill is not idempotent. If Hocus stops after clients have
@@ -146,11 +153,15 @@ since the previous tag.
   - (iv) nothing throws.
 
   It runs 60 seeds by default (about 1,300 steps in 3 s). 10,000 seeds
-  (222,358 steps, 7.7 minutes) passed on the final code; 31 relays
+  (222,358 steps, 7.9 minutes) passed on the final code; 31 relays
   skipped the caret check for y-tiptap's text merge. Autolink is off in
   its windows (see Known gaps).
 - `tests/unit/lib/table-fill-load.test.ts` and
   `tests/unit/scripts/hocus-table-fill.test.ts` cover the load-time fill.
+  `tests/unit/lib/table-fill-map.test.ts` compares the linear map with
+  `TableMap` (width, map, problems in order, fill size and fill) on 5,000
+  seeded random tables, and loads 30,000 rows under a rowspan within a
+  time budget.
   `table-fill.test.ts` covers the editor: the 682 and 683 rows edge (also
   with new cells that take column widths, read the same way by Hocus), the
   limit minus one, at and plus one byte, the disabled commands, the note
