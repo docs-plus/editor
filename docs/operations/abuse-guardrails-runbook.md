@@ -168,16 +168,17 @@ Search logs for these JSON event names:
   from the server or expires (14 days).
 - `ws_update_overlap` (an update rewrote clocks the server has integrated
   for its client with another placement (`kind: "placement"`), or with the
-  same placement and other live content (`kind: "content"`), or ran past a
-  collected clock (`kind: "collected"`); closed with `4423`
-  `update_overlap`). Nothing of a refused update is applied.
+  same placement and other live content (`kind: "content"`), wrote over or
+  next to clocks the server holds collected (`kind: "gc"`, #421, see
+  below), or ran past a collected clock (`kind: "collected"`); closed with
+  `4423` `update_overlap`). Nothing of a refused update is applied.
   - Retries: clients rejoin with backoff at most five times in a row, then
     pause.
   - Honest clients: one sees it when its sync step 2 races a change to the
     same clocks, and recovers on the next try. It also sees it when
     someone wrote its next clocks first (#414: client ids aren't
     authenticated, and awareness shows each person's id and next clock).
-  - Recovery from a squat: a `placement` or `content` refusal first sends
+  - Recovery from a squat: a `placement`, `content` or `gc` refusal first sends
     the client a stateless hint with the client id and the first squatted
     clock. The client moves its own items from that clock to a fresh
     client id (`lib/sync/overlap-recovery.ts`), queues a delete of
@@ -196,6 +197,50 @@ Search logs for these JSON event names:
     it wrote with its own items at those clocks, before Yjs applies it,
     and on a mismatch re-issues at once and sends a delete over the
     squatted clocks. Nothing is logged on the server for it.
+  - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
+    struct carries no placement or content, so a plant needs only the
+    person's id and next clock. Hocus ends up holding their clocks
+    collected through a GC struct, through items under their id that
+    integrate collected (anchored on a collected struct, or written into a
+    deleted paragraph), or through items under their id in a paragraph the
+    attacker deletes then or later. None of these can be told from honest
+    traffic (text deleted with its paragraph goes out collected; deleting a
+    paragraph collects what others typed in it), so every collected struct
+    counts as a possible plant, the ones the guard collects itself too
+    (forged map entries: an attacker can steer it into collecting someone's
+    next clocks). An update that places an item over a collected
+    struct in a type that is live on the server, or writes new clocks
+    anchored on its own client's last clocks, collected (unless it sits in
+    a deleted type, or the same connection wrote those clocks), is refused
+    with `kind: "gc"` and a hint from the first of those collected clocks,
+    and the session re-issues as above. Sync step 2 also leaves collected
+    structs out of its delete set, so a person reconnecting doesn't see
+    their own text deleted first; honest copies lose nothing, since Yjs collects
+    only under a deleted item the delete set still names. This used to
+    drop the person's keystrokes silently and then delete them on their
+    side.
+    - Honest `gc` lines: someone types on after their last text right
+      after a reconnect (or from another tab sharing the offline copy),
+      when another person deleted its paragraph meanwhile. The server
+      can't tell it from typing past a plant. That session re-issues that
+      text and what follows it, rejoins, and the paragraph stays deleted.
+      A lone line like that is not abuse; repeated lines for one person's
+      ids are. Typing on while connected, as the delete arrives, passes.
+    - Nothing is stored: the checks read the document. Builds of this
+      change before release created `collected_runs` or
+      `guard_collected_runs`; Hocus drops both on start.
+    - A device copy synced before #399 (2026-12-02) may hold a forged map
+      entry live that the server holds collected. It keeps it, and a
+      reload doesn't re-send it (the server's state vector holds it). A
+      second tab sharing that copy whose sync step 2 raced the release
+      does re-send it, is refused with a `gc` hint, re-issues the forged
+      entry as its own and then stops on `schema_rejected` on every
+      reload (#428). Copies not saved since 2026-12-02 expire by
+      2026-12-16; a copy still being edited keeps the entry.
+    - Which connection wrote a client's last clocks is tracked in the
+      Hocus process (held weakly, never stored). With `HOCUS_REDIS` across
+      several instances, a person whose connection moves to another
+      instance counts as reconnected. Production runs one instance.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
     reconnecting. A squatter who plants at every fresh id is not limited:
@@ -204,10 +249,15 @@ Search logs for these JSON event names:
     document), and plants the server refuses pause the person after five
     tries. Look for `update_overlap_cut` or connections writing under that
     person's ids.
-  - Not caught yet: a deleted or GC plant at a disconnected person's next
-    clock silently drops their keystrokes (#421), and a long squat under
-    an id from an earlier page load of the device's offline copy leaves
-    the copies apart (#422).
+  - Not caught yet: a plant with deleted content (not collected) at a
+    disconnected person's next clocks, anywhere in the document (no
+    placement to guess: the attacker's own live paragraph will do), still
+    drops their keystrokes. The server's sync step 2 deletes them on the
+    person's side before the `placement` refusal arrives, so the re-issue
+    moves text that is already deleted (#428). A GC plant is caught. A long squat under an id from an earlier page load of the
+    device's offline copy leaves the copies apart (#422), and a collected
+    plant there at least as long as the offline edits drops them; both are
+    caught once the copy stores the ids it wrote under (#425).
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

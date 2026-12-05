@@ -6,6 +6,8 @@
  * reader's copy and in Bob's own, and Bob still syncing (no reload).
  */
 import { afterAll, afterEach, describe, expect, it, mock } from "bun:test";
+import { rmSync } from "node:fs";
+import path from "node:path";
 
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
@@ -13,7 +15,12 @@ import * as Y from "yjs";
 import { withClientVersion } from "@/lib/schema-version";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
-import { type SpawnedHocus, spawnHocus } from "@/tests/helpers/spawn-hocus";
+import {
+  createTempDbPath,
+  type SpawnedHocus,
+  spawnHocus,
+  spawnHocusAt,
+} from "@/tests/helpers/spawn-hocus";
 
 type ProviderModule = typeof import("@hocuspocus/provider");
 type HocuspocusModule = typeof import("@/lib/hocuspocus");
@@ -51,10 +58,15 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
 let hocus: SpawnedHocus | null = null;
 const cleanups: (() => void)[] = [];
 
+/** Databases tests passed as `DB_PATH`, removed once Hocus has stopped. */
+const databases: string[] = [];
+
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   await hocus?.stop();
   hocus = null;
+  for (const dbPath of databases.splice(0))
+    rmSync(path.dirname(dbPath), { recursive: true, force: true });
   delete window.__HOCUS_URL;
   resetModules();
 });
@@ -121,8 +133,8 @@ function holdIncoming(socket: {
   };
 }
 
-async function bobSession() {
-  hocus = await spawnHocus({});
+async function bobSession(env: Record<string, string> = {}) {
+  hocus = await spawnHocus(env);
   window.__HOCUS_URL = hocus.url;
   const hocuspocus = await importUnmocked<HocuspocusModule>("@/lib/hocuspocus");
   mock.module("@/lib/hocuspocus", () => hocuspocus);
@@ -298,6 +310,205 @@ describe("a struct planted at Bob's next clock (#414)", () => {
       expect(await stored(name)).toBe("Hi some textZZ");
       expect(text(bob)).toBe("Hi some textZZ");
       expect(session.rejectedReason).toBeNull();
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/** How a plant makes the server hold someone's next clocks collected. */
+type PlantShape = "sent" | "server" | "anchored" | "later";
+
+const SHAPES: Record<PlantShape, string> = {
+  sent: "sent collected",
+  server: "collected by the server",
+  anchored: "anchored on a collected struct",
+  later: "deleted by a later update",
+};
+
+/**
+ * A plant of `length` clocks at `victim`'s `next` clock, as `attacker`
+ * sends it, in one or two updates:
+ * - `sent`: a GC struct;
+ * - `server`: text under the victim's id inside a paragraph of the
+ *   attacker's own that the same update deletes;
+ * - `anchored`: text under the victim's id anchored on a collected struct
+ *   of the attacker's own, which Yjs integrates collected;
+ * - `later`: the `server` text, its paragraph deleted by a second update.
+ */
+function collectedPlant(
+  attacker: Provider,
+  victim: number,
+  next: number,
+  length: number,
+  shape: PlantShape,
+): Uint8Array[] {
+  const own = 424_242;
+  if (shape === "sent")
+    return [
+      encodeUpdate([
+        { client: victim, clock: next, structs: [{ kind: "gc", len: length }] },
+      ]),
+    ];
+  if (shape === "anchored")
+    return [
+      encodeUpdate([
+        { client: own, clock: 0, structs: [{ kind: "gc", len: 1 }] },
+        {
+          client: victim,
+          clock: next,
+          structs: [
+            {
+              kind: "item",
+              origin: { client: own, clock: 0 },
+              content: { k: "string", s: "z".repeat(length) },
+            },
+          ],
+        },
+      ]),
+    ];
+  const copy = new Y.Doc();
+  copy.clientID = own;
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(attacker.document));
+  let updates: Uint8Array[] = [];
+  copy.on("update", (update: Uint8Array) => updates.push(update));
+  const fragment = copy.getXmlFragment("default");
+  const paragraph = new Y.XmlElement("paragraph");
+  fragment.push([paragraph]);
+  copy.clientID = victim;
+  paragraph.insert(0, [new Y.XmlText("z".repeat(length))]);
+  copy.clientID = own;
+  const frames: Uint8Array[] = [];
+  if (shape === "later") {
+    frames.push(Y.mergeUpdates(updates));
+    updates = [];
+  }
+  fragment.delete(fragment.length - 1, 1);
+  frames.push(Y.mergeUpdates(updates));
+  return frames;
+}
+
+describe("a collected struct planted at Bob's next clock (#421)", () => {
+  // Shorter than his offline run, or past it; each shape; and with a
+  // Hocus restart before he reconnects.
+  const cases: { shape: PlantShape; length: number; restart: boolean }[] = [
+    ...(["sent", "server"] as const).flatMap((shape) =>
+      [1, 20].map((length) => ({ shape, length, restart: false })),
+    ),
+    { shape: "anchored", length: 20, restart: false },
+    { shape: "later", length: 20, restart: false },
+    { shape: "sent", length: 1, restart: true },
+    { shape: "later", length: 20, restart: true },
+  ];
+  for (const { shape, length, restart } of cases)
+    it(
+      `while Bob is offline (${SHAPES[shape]}, ${length} clocks${restart ? ", Hocus restarts" : ""}): his session re-issues, nothing is lost`,
+      async () => {
+        const dbPath = createTempDbPath();
+        databases.push(dbPath);
+        const { name, session, socket, bob } = await bobSession({
+          DB_PATH: dbPath,
+        });
+        const before = bob.clientID;
+        const next = Y.getState(bob.store, before);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        paragraphText(bob).insert(0, "Hi ");
+        // No placement to guess: only his id and next clock.
+        const attacker = await client(name);
+        for (const frame of collectedPlant(
+          attacker,
+          before,
+          next,
+          length,
+          shape,
+        ))
+          sendRaw(attacker, frame);
+        // Applied, and collected (a later delete comes in its own frame).
+        await waitFor(() => {
+          const structs = attacker.document.store.clients.get(before);
+          return (
+            Y.getState(attacker.document.store, before) >= next + length &&
+            structs !== undefined &&
+            !(structs[Y.findIndexSS(structs, next)] instanceof Y.Item)
+          );
+        }, "plant applied");
+        if (restart) {
+          // Stored and unloaded on the way down; loaded again on the way up.
+          attacker.destroy();
+          const port = Number(new URL((hocus as SpawnedHocus).url).port);
+          await (hocus as SpawnedHocus).stop();
+          hocus = await spawnHocusAt(port, { DB_PATH: dbPath });
+        }
+        void socket.connect();
+        await waitFor(
+          () =>
+            bob.clientID !== before &&
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges,
+          "Bob recovered",
+        );
+        expect(text(bob)).toBe("Hi some text");
+        expect(await stored(name)).toBe("Hi some text");
+        if (!restart)
+          await waitFor(
+            () => text(attacker.document) === "Hi some text",
+            "peer",
+          );
+        expect(session.rejectedReason).toBeNull();
+        expect((hocus as SpawnedHocus).logs()).toContain('"kind":"gc"');
+
+        paragraphText(bob).insert(3, "all ");
+        await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+        expect(await stored(name)).toBe("Hi all some text");
+      },
+      TIMEOUT_MS,
+    );
+});
+
+describe("someone deleting the paragraph Bob is typing in (#421)", () => {
+  it(
+    "his keystroke that races the delete passes with no hint",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const fragment = bob.getXmlFragment("default");
+      const second = new Y.XmlElement("paragraph");
+      second.insert(0, [new Y.XmlText("xy")]);
+      fragment.insert(1, [second]);
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "xy");
+      const peer = await client(name);
+      await waitFor(
+        () => peer.document.getXmlFragment("default").length === 2,
+        "peer sees xy",
+      );
+      // The delete is on its way to Bob while he types on after "y": his
+      // keystroke hangs off text the server just collected.
+      const release = holdIncoming(socket as never);
+      peer.document.getXmlFragment("default").delete(1, 1);
+      await waitFor(
+        () => !peer.hasUnsyncedChanges,
+        "delete applied on the server",
+      );
+      (second.get(0) as Y.XmlText).insert(2, "z");
+      await Bun.sleep(300);
+      release();
+      await waitFor(
+        () =>
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges &&
+          fragment.length === 1,
+        "Bob synced",
+      );
+      expect(bob.clientID).toBe(before);
+      expect(session.rejectedReason).toBeNull();
+      expect((hocus as SpawnedHocus).logs()).not.toContain("ws_update_overlap");
+      expect(await stored(name)).toBe("some text");
+      paragraphText(bob).insert(9, "!");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("some text!");
     },
     TIMEOUT_MS,
   );

@@ -9,6 +9,84 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: collected structs planted at someone's next clock are refused (#421)
+
+#### Security
+
+- **A collected (GC) struct planted at a disconnected person's next clock
+  (#421):** it needs no placement, only their client id and next clock,
+  which their last awareness state shows. Hocus ends up holding those
+  clocks collected through a GC struct, through items under their id that
+  Yjs integrates collected (anchored on a collected struct, or inside a
+  paragraph already deleted), or through items under their id in a
+  paragraph the attacker deletes in the same update or a later one. Hocus
+  skipped the person's frames over those clocks, collected the ones
+  anchored on them, and its sync step 2 then deleted that text on their
+  side too: their keystrokes were gone, and it looked like someone had
+  deleted them.
+  - Neither the write nor the collected struct can be told from honest
+    ones: honest clients write unseen clocks as collected (text deleted
+    with its paragraph), and every delete of a paragraph collects what
+    others typed in it. So every collected struct now counts as a possible
+    plant (`lib/security/collected-plants.ts`), the ones the guard collects
+    itself too (forged map entries, #399): an attacker can steer the guard
+    into collecting someone's next clocks.
+  - An update that places an item over a collected struct in a type that
+    is live on the server, or writes new clocks anchored on its own
+    client's last clocks, collected, is refused with `update_overlap`
+    (`ws_update_overlap`, `kind: "gc"`) and the hint #419 added, from the
+    first of those collected clocks. The session re-issues its clocks
+    under a fresh client id and rejoins with every edit. A connection
+    typing on next to clocks it wrote itself passes: someone deleted the
+    paragraph it is typing in.
+  - Sync step 2 leaves collected structs out of its delete set, so a
+    person reconnecting keeps their text until the re-issue. Honest copies
+    lose nothing: Yjs collects only under a deleted item that stays in it.
+  - The checks are binary searches: 60,000 collected runs and a frame of
+    60,000 items anchored on them take about 90 ms and 45 ms (a linear
+    scan took 2.5 s and 10 s in review).
+  - Honest traffic that meets it: typing on, right after a reconnect or
+    from another tab sharing the offline copy, after one's last text when
+    someone else deleted its paragraph meanwhile. It logs a `gc` line,
+    re-issues that text and what follows it, and converges with the
+    paragraph deleted.
+- **Tests:** the guard and a real Hocus, with plants sent collected,
+  collected by the server in the same update or a later one, anchored on a
+  collected struct, written into a deleted paragraph and as attributes,
+  shorter and longer than the offline run, live and offline, and across a
+  Hocus restart; a pending plant its owner's write cuts; a forged map
+  entry at someone's next clocks that the guard collects; a timing test;
+  honest traffic (offline, in
+  one transaction, repeated, typing on in a deleted paragraph on the same
+  connection, also against a real Hocus, and after a reconnect). The
+  comments agreement test now gives each client one connection.
+
+#### Known gaps
+
+- A plant with deleted (not collected) content at a disconnected person's
+  next clocks still drops their keystrokes, wherever it is placed: the
+  server's sync step 2 deletes them on their side before the `placement`
+  refusal arrives (#428).
+- A page reload with unsynced offline edits starts a new client id and
+  forgets the old one (#422), so a plant at least as long as those edits
+  is never re-sent over and still drops them. Caught once the device copy
+  stores the ids it wrote under (#425); copies saved before that stay
+  exposed until they sync or expire (14 days).
+- A device copy synced before #399 left pending structs out of sync step 2
+  (2026-12-02) may hold a forged map entry live that the server holds
+  collected; it keeps it. Copies not saved since then expire by 2026-12-16.
+  A second tab racing the release re-sends it, re-issues it as its own and
+  then stops on `schema_rejected` (#428).
+- With `HOCUS_REDIS` across several instances, which connection wrote a
+  client's last clocks is tracked per process: a connection moving to
+  another instance counts as reconnected (production runs one).
+
+#### Deploy
+
+- Hocus only. It drops the `collected_runs` and `guard_collected_runs`
+  tables and their triggers, if an unreleased build of this change created
+  them. The web client already handles the hint.
+
 ### Nightly: Mobile WebKit and Mobile perf pass on CI runners
 
 #### Fixed
@@ -143,11 +221,10 @@ since the previous tag.
 - A plant at the person's next clock while they are disconnected (offline,
   or a disconnect that falls between their frame and the plant's
   broadcast; a connected session catches the broadcast) with deleted or
-  collected (GC) content: a GC plant needs no guessed placement, only
-  their id and next clock, which their last awareness state shows. Their
-  frames there are skipped and, on reconnect, the server's delete set
-  deletes them on their side too. The copies agree, but those keystrokes
-  are lost, and it looks like someone deleting their text (#421).
+  collected (GC) content. Their frames there are skipped and, on
+  reconnect, the server's delete set deletes them on their side too. The
+  copies agree, but those keystrokes are lost (#421 covers the collected
+  case; the deleted-content case stays open).
 - A reload with unsynced offline edits (a phone discarding the tab is
   enough) gives the session a new client id, and it forgets the ids its
   earlier loads wrote under. A squat at such an id's next clock, of any

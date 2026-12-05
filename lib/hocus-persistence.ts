@@ -20,6 +20,17 @@ export const DOCUMENTS_SCHEMA = `
   )
 `;
 
+/**
+ * Tables and triggers that unreleased builds of #421 created beside
+ * `documents`; nothing reads them, so a database that has them drops them.
+ */
+export const DROPPED_SCHEMA = `
+  DROP TRIGGER IF EXISTS "collected_runs_follow_documents";
+  DROP TABLE IF EXISTS "collected_runs";
+  DROP TRIGGER IF EXISTS "guard_collected_runs_follow_documents";
+  DROP TABLE IF EXISTS "guard_collected_runs";
+`;
+
 type SqlitePersistenceOptions = {
   /** Checked before every write with the encoded Yjs state size. */
   canStore: (documentName: string, sizeBytes: number) => GuardrailDecision;
@@ -89,6 +100,7 @@ export function createSqlitePersistence(
   { canStore, onStored }: SqlitePersistenceOptions,
 ): Database {
   db.exec(DOCUMENTS_SCHEMA);
+  db.exec(DROPPED_SCHEMA);
   const selectState = db.prepare<{ data: Uint8Array }, [string]>(
     'SELECT data FROM "documents" WHERE name = ?',
   );

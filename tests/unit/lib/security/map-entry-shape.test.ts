@@ -1006,9 +1006,18 @@ describe("honest traffic: a reconnect over a struct planted on its next clock", 
           expect(level(server)).toBe(2);
           expect(server.store.pendingStructs).toBeNull();
           expect(compareFreshClient(server)).toBe("same");
-          // Every reload re-sends the same device copy: still accepted.
-          expect(await send(step2)).toBe("ok");
+          // Every reload syncs the same device copy again: accepted. A copy
+          // synced before keeps the planted entry the guard collected (#421:
+          // its collections are no exemption), and a reload doesn't re-send
+          // it, as the server's state vector holds it (a second tab whose
+          // sync step 2 raced the release does: #428).
+          const again = Y.encodeStateAsUpdate(
+            victim,
+            Y.encodeStateVector(server),
+          );
+          expect(await send(again)).toBe("ok");
           expect(level(fresh(server))).toBe(2);
+          expect(level(victim)).toBe(2);
         } finally {
           restore();
         }

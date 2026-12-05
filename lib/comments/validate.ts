@@ -698,6 +698,7 @@ function countVerdict(
 export function collectCommentChanges(
   update: Uint8Array,
   document: Y.Doc,
+  writer: object | null = null,
 ): { changes: CommentChanges; ds: UpdateDeleteSet } {
   const { structs, ds } = Y.decodeUpdate(update);
   // Yjs keeps one block per client: never check structs it would drop.
@@ -710,7 +711,7 @@ export function collectCommentChanges(
   const placeOf = createRootResolver(structs, document, rootOfType);
   const changes = emptyCommentChanges();
   // Clocks the server holds, rewritten elsewhere: the guard's overlap rule.
-  if (hasConflictingOverlap(structs, document)) changes.forged += 1;
+  if (hasConflictingOverlap(structs, document, writer)) changes.forged += 1;
   for (const item of items) noteCommentItem(changes, item, placeOf(item));
   forEachNewlyDeleted(ds, document, rootOfType, (item, root) => {
     if (root === COMMENTS_ROOT && item.parentSub !== null)
@@ -723,15 +724,21 @@ export function collectCommentChanges(
 /**
  * Validates `update` against `document` (not applied). Counts the map from
  * scratch, so it is O(keys): for tests and imports, not per live update.
+ * `writer` is the sender, as the guard's overlap check takes it.
  */
 export function checkCommentUpdate(
   update: Uint8Array,
   document: Y.Doc,
-  options: { mode?: CommentsMode; now: number; limits?: CommentLimits },
+  options: {
+    mode?: CommentsMode;
+    now: number;
+    limits?: CommentLimits;
+    writer?: object | null;
+  },
 ): CommentVerdict {
   let collected: ReturnType<typeof collectCommentChanges>;
   try {
-    collected = collectCommentChanges(update, document);
+    collected = collectCommentChanges(update, document, options.writer);
   } catch {
     return refuse("malformed");
   }

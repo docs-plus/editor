@@ -32,6 +32,7 @@ import {
 } from "@/lib/schema-names";
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
+import { watchWriters } from "@/lib/security/collected-plants";
 import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
 import {
   allowedRootsFor,
@@ -325,6 +326,8 @@ export type InspectOptions = {
   limit?: number;
   /** Collect the `comments` changes for the validator (§7.3). */
   comments?: boolean;
+  /** The sending connection, for the overlap check (`collected-plants.ts`). */
+  writer?: object | null;
 };
 
 /**
@@ -353,7 +356,14 @@ export type InspectOptions = {
  */
 export function inspectUpdate(
   update: Uint8Array,
-  { document, floor, allowedRoots, limit = 3, comments }: InspectOptions = {},
+  {
+    document,
+    floor,
+    allowedRoots,
+    limit = 3,
+    comments,
+    writer = null,
+  }: InspectOptions = {},
 ): UpdateInspection | null {
   const names: string[] = [];
   const roots: string[] = [];
@@ -387,7 +397,7 @@ export function inspectUpdate(
     if (hasRepeatedClientBlock(update, decoded.structs)) return null;
     ds = decoded.ds;
     conflict = document
-      ? findConflictingOverlap(decoded.structs, document)
+      ? findConflictingOverlap(decoded.structs, document, writer)
       : null;
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
@@ -668,6 +678,8 @@ export class DocumentGuard implements Extension {
     document,
     documentName,
   }: afterLoadDocumentPayload): Promise<void> {
+    // Who wrote each client's last clocks, for the overlap check (#421).
+    watchWriters(document);
     // Every kind: a map entry anywhere can be split (#378 fuzz).
     watchMapEntrySplits(document, (removed, origin) =>
       this.splitLogs.record(documentName, { removed, ...senderIp(origin) }),
@@ -796,6 +808,7 @@ export class DocumentGuard implements Extension {
       floor,
       allowedRoots: mode === "off" ? undefined : roots,
       comments: roots.has(COMMENTS_ROOT),
+      writer: connection ?? null,
     });
     if (found === null || found.names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
@@ -1009,7 +1022,7 @@ export class DocumentGuard implements Extension {
 
   /**
    * Closes with `update_overlap` (retryable): see {@link UPDATE_OVERLAP}.
-   * For a `placement` or `content` conflict, first tells the sender which
+   * For a `placement`, `content` or `gc` conflict, first tells the sender which
    * of its clocks someone else wrote (`lib/sync/overlap-hint.ts`); the
    * hint goes on the same socket, so it arrives before the close.
    */
@@ -1024,7 +1037,7 @@ export class DocumentGuard implements Extension {
       documentName,
       kind,
     });
-    if (kind === "placement" || kind === "content")
+    if (kind === "placement" || kind === "content" || kind === "gc")
       connection?.sendStateless?.(encodeOverlapHint({ client, clock }));
     throw UPDATE_OVERLAP;
   }

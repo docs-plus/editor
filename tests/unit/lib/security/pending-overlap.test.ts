@@ -22,6 +22,7 @@ import * as Y from "yjs";
 
 import { yDocToProseMirror } from "@/lib/headless/headless-schema";
 import { hasConflictingOverlap } from "@/lib/security/update-overlap";
+import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
   captured,
   clientOf,
@@ -217,7 +218,7 @@ describe("honest re-sends over collected clocks", () => {
     const restore = quiet();
     try {
       const base = fuzzBase();
-      const { server, send } = await guardedServer(base);
+      const { server, send, hints } = await guardedServer(base);
       const alice = clientOf(22, base);
       const bob = clientOf(33, base);
       const vector = Y.encodeStateVector(server);
@@ -235,7 +236,14 @@ describe("honest re-sends over collected clocks", () => {
       expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe(
         "update_overlap",
       );
-      // The retry's sync step 2 diffs against the server's new vector.
+      // The retry's sync step 2 diffs against the server's new vector; "R"
+      // is anchored on the collected "Q", so it hints (#421) and Bob
+      // re-issues once.
+      expect(
+        await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
+      ).toBe("update_overlap");
+      expect(hints).toEqual([{ client: 33, clock: 0 }]);
+      reissueClocks(bob, hints[0]);
       expect(
         await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
       ).toBe("ok");

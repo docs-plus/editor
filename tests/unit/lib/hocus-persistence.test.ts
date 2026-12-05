@@ -95,6 +95,23 @@ describe("createSqlitePersistence", () => {
     expect(await readText(createServer(), "legacy")).toBe("from v3");
   });
 
+  it("drops the tables unreleased builds of #421 created", () => {
+    db = new Database(":memory:");
+    db.exec(`CREATE TABLE "documents" ("name" varchar(255) NOT NULL, "data" blob NOT NULL, UNIQUE(name));
+      CREATE TABLE "collected_runs" ("name" varchar(255) PRIMARY KEY, "data" blob);
+      CREATE TRIGGER "collected_runs_follow_documents" AFTER DELETE ON "documents"
+      BEGIN DELETE FROM "collected_runs" WHERE name = old.name; END;
+      CREATE TABLE "guard_collected_runs" ("name" varchar(255) PRIMARY KEY, "data" blob);
+      CREATE TRIGGER "guard_collected_runs_follow_documents" AFTER DELETE ON "documents"
+      BEGIN DELETE FROM "guard_collected_runs" WHERE name = old.name; END;`);
+    createServer();
+    expect(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE name LIKE '%collected%'")
+        .all(),
+    ).toEqual([]);
+  });
+
   it("skips denied stores and still unloads the document", async () => {
     db = new Database(":memory:");
     const onStored = vi.fn();

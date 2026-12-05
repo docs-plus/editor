@@ -82,24 +82,31 @@ async function hub(
   Y.applyUpdate(viewer, encodeStateWithoutPending(server));
   server.on("update", (update: Uint8Array) => Y.applyUpdate(viewer, update));
   const hints: OverlapHint[] = [];
-  const send = async (update: Uint8Array): Promise<Sent> => {
+  /** A connection of its own; `send` makes a fresh one unless given one. */
+  const connect = () => ({
+    request: { headers: new Headers() },
+    sendStateless: (payload: string) => {
+      const hint = parseOverlapHint(payload);
+      if (hint) hints.push(hint);
+    },
+  });
+  const send = async (
+    update: Uint8Array,
+    connection = connect(),
+  ): Promise<Sent> => {
     try {
       await guard.beforeHandleMessage({
         documentName: FUZZ_DOCUMENT,
         update: syncFrame(FUZZ_DOCUMENT, update),
         requestHeaders: new Headers(),
         document: server,
-        connection: {
-          sendStateless: (payload: string) => {
-            const hint = parseOverlapHint(payload);
-            if (hint) hints.push(hint);
-          },
-        },
+        connection,
       } as never);
     } catch (error) {
       return (error as { reason?: string }).reason ?? String(error);
     }
-    Y.applyUpdate(server, update, "connection");
+    // As Hocus applies it.
+    Y.applyUpdate(server, update, { source: "connection", connection });
     return "ok";
   };
   /** A client's sync step 2 against the server's vector, then the reply. */
@@ -133,6 +140,7 @@ async function hub(
     server,
     viewer,
     send,
+    connect,
     sync,
     reconnect,
     hints,
@@ -989,31 +997,607 @@ describe("a struct planted at someone's next clock (#414)", () => {
   });
 
   it("is not hinted for an honest re-send over collected clocks", async () => {
-    const { send, hints, done } = await hub();
+    const { server, send, hints, logged, done } = await hub();
     try {
-      expect(
-        await send(
-          encodeUpdate([
-            { client: ATTACKER, clock: 0, structs: [{ kind: "gc", len: 2 }] },
-          ]),
-        ),
-      ).toBe("ok");
-      const remainder = encodeUpdate([
+      // Bob's paragraph lands, then someone deletes it: the server
+      // collects his text (its parent is gone).
+      const bob = clientOf(BOB, fuzzBase());
+      const typed = captured(bob, () =>
+        bob.getXmlFragment("default").push([ownParagraph("xy")]),
+      );
+      expect(await send(typed)).toBe("ok");
+      expect(await send(deleteOwnParagraph(server))).toBe("ok");
+      // His re-send of "xy", run on with "z", reaches past the collected
+      // clocks: refused, but nobody squatted them, so no hint.
+      paragraphXmlText(bob).insert(2, "z");
+      const resend = Y.encodeStateAsUpdate(
+        bob,
+        Y.encodeStateVector(clientOf(NOBODY, fuzzBase())),
+      );
+      expect(await send(resend)).toBe("update_overlap");
+      expect(hints).toEqual([]);
+      expect(logged("ws_update_overlap")).toMatchObject([
+        { kind: "collected" },
+      ]);
+    } finally {
+      done();
+    }
+  });
+});
+
+/** A collected struct over `client`'s clocks from `clock`, as an attacker writes one. */
+const gcPlant = (client: number, clock: number, length: number) =>
+  encodeUpdate([{ client, clock, structs: [{ kind: "gc", len: length }] }]);
+
+/** A paragraph holding `text`. */
+function ownParagraph(text: string): Y.XmlElement {
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.insert(0, [new Y.XmlText(text)]);
+  return paragraph;
+}
+
+/** The text of the paragraph after "some text" (`ownParagraph`'s). */
+const paragraphXmlText = (doc: Y.Doc) =>
+  (doc.getXmlFragment("default").get(2) as Y.XmlElement).get(0) as Y.XmlText;
+
+/** Someone else deleting the paragraph after "some text", as an update. */
+function deleteOwnParagraph(server: Y.Doc): Uint8Array {
+  const other = clientOf(LATE, Y.encodeStateAsUpdate(server));
+  return captured(other, () => other.getXmlFragment("default").delete(2, 1));
+}
+
+/**
+ * Items under `client`'s id at its next clock, `length` characters of
+ * text, inside a paragraph of the attacker's own that the same update
+ * deletes: the server collects them as it applies it.
+ */
+function collectedByServer(
+  server: Y.Doc,
+  client: number,
+  length: number,
+): Uint8Array {
+  const attacker = clientOf(ATTACKER, Y.encodeStateAsUpdate(server));
+  return captured(attacker, () => {
+    const fragment = attacker.getXmlFragment("default");
+    const paragraph = new Y.XmlElement("paragraph");
+    fragment.push([paragraph]);
+    attacker.clientID = client;
+    paragraph.insert(0, [new Y.XmlText("z".repeat(length))]);
+    attacker.clientID = ATTACKER;
+    fragment.delete(fragment.length - 1, 1);
+  });
+}
+
+/** The attacker's copy of the server's document. */
+const attackerOf = (server: Y.Doc) =>
+  clientOf(ATTACKER, Y.encodeStateAsUpdate(server));
+
+/**
+ * Other ways to make the server hold `client`'s next clocks (from 0)
+ * collected, each without a GC struct under that client.
+ */
+const collectedPlants: [
+  name: string,
+  plant: (server: Y.Doc) => Uint8Array[],
+][] = [
+  [
+    "written in the attacker's paragraph, deleted by a later update",
+    (server) => {
+      const attacker = attackerOf(server);
+      const fragment = attacker.getXmlFragment("default");
+      const written = captured(attacker, () => {
+        const paragraph = new Y.XmlElement("paragraph");
+        fragment.push([paragraph]);
+        attacker.clientID = BOB;
+        paragraph.insert(0, [new Y.XmlText("zzz")]);
+        attacker.clientID = ATTACKER;
+      });
+      return [
+        written,
+        captured(attacker, () => fragment.delete(fragment.length - 1, 1)),
+      ];
+    },
+  ],
+  [
+    "anchored on the attacker's own collected struct",
+    () => [
+      encodeUpdate([
+        { client: ATTACKER, clock: 0, structs: [{ kind: "gc", len: 1 }] },
         {
-          client: ATTACKER,
-          clock: 1,
+          client: BOB,
+          clock: 0,
           structs: [
             {
               kind: "item",
-              parent: "comments",
-              parentSub: "x",
-              content: { k: "any", vals: [1, 2] },
+              origin: { client: ATTACKER, clock: 0 },
+              content: { k: "string", s: "zzz" },
             },
           ],
         },
-      ]);
-      expect(await send(remainder)).toBe("update_overlap");
+      ]),
+    ],
+  ],
+  [
+    "written into a paragraph deleted earlier",
+    (server) => {
+      const attacker = attackerOf(server);
+      const fragment = attacker.getXmlFragment("default");
+      const pushed = captured(attacker, () =>
+        fragment.push([new Y.XmlElement("paragraph")]),
+      );
+      const deleted = captured(attacker, () =>
+        fragment.delete(fragment.length - 1, 1),
+      );
+      const { id } = Y.decodeUpdate(pushed).structs[0];
+      return [
+        pushed,
+        deleted,
+        encodeUpdate([
+          {
+            client: BOB,
+            clock: 0,
+            structs: [
+              {
+                kind: "item",
+                parent: { client: id.client, clock: id.clock },
+                content: { k: "string", s: "zzz" },
+              },
+            ],
+          },
+        ]),
+      ];
+    },
+  ],
+  [
+    "attributes on the attacker's paragraph, deleted by a later update",
+    (server) => {
+      const attacker = attackerOf(server);
+      const fragment = attacker.getXmlFragment("default");
+      const written = captured(attacker, () => {
+        const paragraph = new Y.XmlElement("paragraph");
+        fragment.push([paragraph]);
+        attacker.clientID = BOB;
+        paragraph.setAttribute("a", "1");
+        paragraph.setAttribute("b", "2");
+        attacker.clientID = ATTACKER;
+      });
+      return [
+        written,
+        captured(attacker, () => fragment.delete(fragment.length - 1, 1)),
+      ];
+    },
+  ],
+];
+
+describe("a collected struct planted at someone's next clock (#421)", () => {
+  // A plant shorter than Bob's offline run: his sync step 2 starts past it,
+  // anchored on it. One longer: only the re-send of his own clocks meets it.
+  for (const length of [1, 20])
+    it(`offline: refused with a hint, re-issued, nothing lost (plant of ${length})`, async () => {
+      const { server, viewer, send, reconnect, hints, logged, done } =
+        await hub();
+      try {
+        const bob = clientOf(BOB, fuzzBase());
+        // His session synced before he went offline.
+        const acknowledged: AcknowledgedClocks = new Map();
+        acknowledge(bob, acknowledged);
+        paragraphText(bob).insert(0, "Hi ");
+        // Only his id and next clock, from his last awareness state.
+        expect(await send(gcPlant(BOB, 0, length))).toBe("ok");
+        // The provider applies the server's sync step 2 first: its delete
+        // set leaves his own text alone.
+        Y.applyUpdate(
+          bob,
+          encodeStateWithoutPending(server, Y.encodeStateVector(bob)),
+        );
+        expect(text(bob)).toBe("Hi some text");
+
+        expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
+        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+        // The server's delete set never reached his own text.
+        expect(text(bob)).toBe("Hi some text");
+
+        reissueClocks(bob, hints[0], { acknowledged });
+        expect(await reconnect(bob, acknowledged)).toBe("ok");
+        for (const doc of [server, viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(compareFreshClient(server)).toBe("same");
+      } finally {
+        done();
+      }
+    });
+
+  it("live: a frame over the plant, sent before its broadcast, is refused with a hint", async () => {
+    const { server, viewer, send, sync, hints, logged, done } = await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(9, "a"))),
+      ).toBe("ok");
+      expect(await send(gcPlant(BOB, 1, 1))).toBe("ok");
+      const typed = captured(bob, () => paragraphText(bob).insert(10, "bc"));
+      expect(await send(typed)).toBe("update_overlap");
+      expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+      expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+
+      reissueClocks(bob, hints[0]);
+      expect(await sync(bob)).toBe("ok");
+      for (const doc of [server, viewer, bob])
+        expect(text(doc)).toBe("some textabc");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  // Written as items under his id inside the attacker's own paragraph,
+  // deleted with it in the same update: the server collects them itself.
+  for (const length of [1, 20])
+    it(`offline, collected by the server itself: refused with a hint (plant of ${length})`, async () => {
+      const { server, viewer, send, reconnect, hints, logged, done } =
+        await hub();
+      try {
+        const bob = clientOf(BOB, fuzzBase());
+        const acknowledged: AcknowledgedClocks = new Map();
+        acknowledge(bob, acknowledged);
+        paragraphText(bob).insert(0, "Hi ");
+        expect(await send(collectedByServer(server, BOB, length))).toBe("ok");
+        expect(
+          server.store.clients
+            .get(BOB)
+            ?.every((struct) => !(struct instanceof Y.Item)),
+        ).toBe(true);
+        Y.applyUpdate(
+          bob,
+          encodeStateWithoutPending(server, Y.encodeStateVector(bob)),
+        );
+        expect(text(bob)).toBe("Hi some text");
+
+        expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
+        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+        reissueClocks(bob, hints[0], { acknowledged });
+        expect(await reconnect(bob, acknowledged)).toBe("ok");
+        for (const doc of [server, viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(compareFreshClient(server)).toBe("same");
+      } finally {
+        done();
+      }
+    });
+
+  for (const [name, plant] of collectedPlants)
+    it(`offline, ${name}: refused with a hint, nothing lost`, async () => {
+      const { server, viewer, send, reconnect, hints, logged, done } =
+        await hub();
+      try {
+        const bob = clientOf(BOB, fuzzBase());
+        const acknowledged: AcknowledgedClocks = new Map();
+        acknowledge(bob, acknowledged);
+        paragraphText(bob).insert(0, "Hi ");
+        for (const update of plant(server))
+          expect(await send(update)).toBe("ok");
+        expect(server.store.clients.get(BOB)?.[0]).toBeInstanceOf(Y.GC);
+        Y.applyUpdate(
+          bob,
+          encodeStateWithoutPending(server, Y.encodeStateVector(bob)),
+        );
+        expect(text(bob)).toBe("Hi some text");
+
+        expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
+        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+        reissueClocks(bob, hints[0], { acknowledged });
+        expect(await reconnect(bob, acknowledged)).toBe("ok");
+        for (const doc of [server, viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(compareFreshClient(server)).toBe("same");
+      } finally {
+        done();
+      }
+    });
+
+  it("a tab typing on in a paragraph another tab deleted with its unsynced text: re-issued, stays deleted", async () => {
+    const { server, viewer, send, sync, hints, logged, done } = await hub();
+    try {
+      // Two tabs of one device share the offline copy: the second deletes
+      // the first one's unsynced paragraph, which goes out collected.
+      const first = clientOf(BOB, fuzzBase());
+      first.getXmlFragment("default").push([ownParagraph("xy")]);
+      const second = clientOf(LATE, Y.encodeStateAsUpdate(first));
+      second.getXmlFragment("default").delete(2, 1);
+      expect(
+        await send(Y.encodeStateAsUpdate(second, Y.encodeStateVector(server))),
+      ).toBe("ok");
+      // The first, not yet seeing it, types at the end of the line: the
+      // server can't tell it from typing on past a plant.
+      const typed = captured(first, () =>
+        paragraphXmlText(first).insert(2, "z"),
+      );
+      expect(await send(typed)).toBe("update_overlap");
+      expect(hints).toHaveLength(1);
+      expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+      // The re-issue converges, and the paragraph stays deleted.
+      reissueClocks(first, hints[0]);
+      expect(await sync(first)).toBe("ok");
+      const expected = server.getXmlFragment("default").toString();
+      expect(expected).not.toContain("xy");
+      for (const doc of [viewer, first])
+        expect(doc.getXmlFragment("default").toString()).toBe(expected);
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("honest collected runs pass: offline writes deleted before the reconnect", async () => {
+    const { server, viewer, send, reconnect, hints, logged, done } =
+      await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const acknowledged: AcknowledgedClocks = new Map();
+      // Offline: a paragraph typed into and deleted, then more text. Yjs
+      // sends the paragraph's text as collected, at clocks the server
+      // has never seen.
+      bob.getXmlFragment("default").push([ownParagraph("gone")]);
+      paragraphXmlText(bob).insert(4, " too");
+      bob.getXmlFragment("default").delete(2, 1);
+      paragraphText(bob).insert(9, "!");
+      const offline = Y.decodeUpdate(
+        Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server)),
+      ).structs;
+      expect(offline.some((struct) => struct instanceof Y.GC)).toBe(true);
+      expect(await reconnect(bob, acknowledged)).toBe("ok");
+      acknowledge(bob, acknowledged);
+
+      // Live, in one transaction: written and deleted, also collected.
+      const live = captured(bob, () =>
+        bob.transact(() => {
+          bob.getXmlFragment("default").push([ownParagraph("blink")]);
+          bob.getXmlFragment("default").delete(2, 1);
+        }),
+      );
+      expect(Y.decodeUpdate(live).structs.some((s) => s instanceof Y.GC)).toBe(
+        true,
+      );
+      expect(await send(live)).toBe("ok");
+      // A repeat of them all, and his next keystroke right after.
+      expect(await send(Y.encodeStateAsUpdate(bob))).toBe("ok");
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(10, "?"))),
+      ).toBe("ok");
+      for (const doc of [server, viewer, bob])
+        expect(text(doc)).toBe("some text!?");
       expect(hints).toEqual([]);
+      expect(logged("ws_update_overlap")).toEqual([]);
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("typing on in a paragraph someone else deleted, on the same connection: no hint", async () => {
+    const { server, viewer, send, connect, sync, hints, logged, done } =
+      await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const own = connect();
+      for (const typed of ["x", "y"])
+        expect(
+          await send(
+            captured(bob, () =>
+              typed === "x"
+                ? bob.getXmlFragment("default").push([ownParagraph("x")])
+                : paragraphXmlText(bob).insert(1, "y"),
+            ),
+            own,
+          ),
+        ).toBe("ok");
+      expect(await send(deleteOwnParagraph(server))).toBe("ok");
+      // Bob types on before the delete reaches him: his "z" hangs off his
+      // collected "y", which his own connection wrote.
+      const typed = captured(bob, () => paragraphXmlText(bob).insert(2, "z"));
+      expect(await send(typed, own)).toBe("ok");
+      expect(hints).toEqual([]);
+      expect(logged("ws_update_overlap")).toEqual([]);
+      expect(await sync(bob)).toBe("ok");
+      const expected = server.getXmlFragment("default").toString();
+      expect(expected).not.toContain("xy");
+      for (const doc of [viewer, bob])
+        expect(doc.getXmlFragment("default").toString()).toBe(expected);
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("typing on in a paragraph someone else deleted, after a reconnect: re-issues only that paragraph's text", async () => {
+    const { server, viewer, send, sync, hints, logged, done } = await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const vector = Y.encodeStateVector(server);
+      // 70 paragraphs typed into and deleted offline: collected clocks
+      // all along his id, which must not widen what the hint covers.
+      for (let run = 0; run < 70; run++) {
+        bob.transact(() => {
+          const fragment = bob.getXmlFragment("default");
+          fragment.push([ownParagraph("ab")]);
+          fragment.delete(fragment.length - 1, 1);
+        });
+        paragraphText(bob).insert(0, "k");
+      }
+      bob.getXmlFragment("default").push([ownParagraph("hello")]);
+      expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe("ok");
+      const hello = (
+        Y.getItem(
+          server.store,
+          Y.createID(BOB, Y.getState(server.store, BOB) - 1),
+        ) as Y.Item
+      ).id.clock;
+      expect(await send(deleteOwnParagraph(server))).toBe("ok");
+      // Bob reconnects (another connection) and types on before the delete
+      // reaches him: his "!" hangs off his collected "o", the last of his
+      // clocks, which the server can't tell from typing past a plant.
+      const typed = captured(bob, () => paragraphXmlText(bob).insert(5, "!"));
+      expect(await send(typed)).toBe("update_overlap");
+      expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+      // From the text node holding "hello", the first of the clocks the
+      // delete collected there, not from his first clock.
+      expect(hints).toEqual([{ client: BOB, clock: hello - 1 }]);
+      const before = Y.encodeStateAsUpdate(server).byteLength;
+      const next = reissueClocks(bob, hints[0]) as number;
+      // The text node, "hello" and "!".
+      expect(Y.getState(bob.store, next)).toBe(7);
+      expect(await sync(bob)).toBe("ok");
+      const expected = server.getXmlFragment("default").toString();
+      expect(expected).not.toContain("hello");
+      expect(text(server)).toBe(`${"k".repeat(70)}some text`);
+      for (const doc of [viewer, bob])
+        expect(doc.getXmlFragment("default").toString()).toBe(expected);
+      expect(Y.encodeStateAsUpdate(server).byteLength).toBeLessThan(
+        before + 64,
+      );
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("typing on next to text of theirs collected earlier: no hint", async () => {
+    const { server, send, hints, logged, done } = await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      expect(
+        await send(
+          captured(bob, () =>
+            bob.getXmlFragment("default").push([ownParagraph("xy")]),
+          ),
+        ),
+      ).toBe("ok");
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(9, "!"))),
+      ).toBe("ok");
+      expect(await send(deleteOwnParagraph(server))).toBe("ok");
+      // Offline, he typed on in the deleted paragraph: his last clocks on
+      // the server are live, so it isn't typing past a plant.
+      const typed = captured(bob, () => paragraphXmlText(bob).insert(2, "z"));
+      expect(await send(typed)).toBe("ok");
+      expect(hints).toEqual([]);
+      expect(logged("ws_update_overlap")).toEqual([]);
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("a pending plant its owner's write cuts leaves nothing behind", async () => {
+    const { server, viewer, send, sync, hints, logged, done } = await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      // Collected clocks ahead of his next one: they wait pending.
+      expect(await send(gcPlant(BOB, 5, 300))).toBe("ok");
+      expect(server.store.pendingStructs).not.toBeNull();
+      expect(
+        await send(
+          captured(bob, () =>
+            bob.getXmlFragment("default").push([ownParagraph("")]),
+          ),
+        ),
+      ).toBe("ok");
+      const vector = Y.encodeStateVector(server);
+      for (let typed = 0; typed < 100; typed++)
+        paragraphXmlText(bob).insert(typed, "a");
+      // His write cuts the plant: his own items land at its clocks.
+      expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe("ok");
+      expect(server.store.pendingStructs).toBeNull();
+      expect(
+        server.store.clients
+          .get(BOB)
+          ?.every((struct) => struct instanceof Y.Item),
+      ).toBe(true);
+      expect(
+        await send(captured(bob, () => paragraphXmlText(bob).insert(100, "b"))),
+      ).toBe("ok");
+      expect(hints).toEqual([]);
+      expect(logged("ws_update_overlap")).toEqual([]);
+      for (const doc of [server, viewer, bob])
+        expect(paragraphXmlText(doc).toString()).toBe(`${"a".repeat(100)}b`);
+      expect(await sync(bob)).toBe("ok");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("a forged map entry at their next clocks that the guard collects is no exemption", async () => {
+    const { server, viewer, send, reconnect, hints, logged, done } =
+      await hub();
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const acknowledged: AcknowledgedClocks = new Map();
+      acknowledge(bob, acknowledged);
+      paragraphText(bob).insert(0, "Hi ");
+      // A map entry Yjs never writes (it has a right origin), under his id
+      // at his next clocks, held pending on the attacker's next clock.
+      const attacker = 4444;
+      expect(
+        await send(
+          encodeUpdate([
+            {
+              client: BOB,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  rightOrigin: { client: attacker, clock: 1 },
+                  content: { k: "string", s: "z".repeat(20) },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+      expect(server.store.pendingStructs).not.toBeNull();
+      // Two ordinary `level` values release it: the guard collects it.
+      const level = { client: 11, clock: 7 };
+      expect(
+        await send(
+          encodeUpdate([
+            {
+              client: attacker,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  origin: level,
+                  content: { k: "any", vals: [5] },
+                },
+                {
+                  kind: "item",
+                  origin: { client: attacker, clock: 0 },
+                  content: { k: "any", vals: [6] },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+      expect(server.store.clients.get(BOB)?.[0]).toBeInstanceOf(Y.GC);
+      Y.applyUpdate(
+        bob,
+        encodeStateWithoutPending(server, Y.encodeStateVector(bob)),
+      );
+      expect(text(bob)).toBe("Hi some text");
+
+      expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
+      expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+      expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+      reissueClocks(bob, hints[0], { acknowledged });
+      expect(await reconnect(bob, acknowledged)).toBe("ok");
+      for (const doc of [server, viewer, bob])
+        expect(text(doc)).toBe("Hi some text");
+      expect(compareFreshClient(server)).toBe("same");
     } finally {
       done();
     }
