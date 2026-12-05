@@ -133,6 +133,9 @@ since the previous tag.
 - Two tables past their span allowance in one document can be bounded
   differently by a window that changed one of them than by a fresh window,
   as on `main` (span guard).
+- A window that opens a large table under a rowspan still maps it with
+  prosemirror-tables' `TableMap`, whose cost grows with the square of the
+  rows, as on `main`. Only that window pays it; Hocus uses the linear map.
 - y-tiptap 3.3.1 moves a caret in another block when two windows type
   into the same empty paragraph at once (its text merge), with or without
   tables.
