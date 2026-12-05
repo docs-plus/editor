@@ -532,6 +532,10 @@ Covers the rollout guards in `docs/operations/schema-rollout-runbook.md`: outdat
 - `window.__HOCUS_SCHEMA` (set in `page.addInitScript()`) overrides the `schema` value the client sends, to impersonate an older bundle.
 - `E2E_BASE_URL` (default `http://localhost:3000`) points Playwright at a dev server on another port. `E2E_HOCUS_URL` (default `ws://127.0.0.1:1234`) is read only by `global-tabs-poison.spec.ts`, `table-span.spec.ts` and `table-fill.spec.ts`, which talk to the dev Hocus directly.
 
+### Copy to a new document (`document-size-copy.spec.ts`)
+
+Issue #431: paste-and-clear cycles take a document past `MAX_DOC_SIZE_BYTES` with its tombstones (deleted items Yjs keeps), and the server refuses it (`document_too_large`). The spec spawns its own Hocus with `MAX_DOC_SIZE_BYTES=40000` (`spawnHocus()`), pastes 300 paragraphs and clears them until the notice shows (three cycles), then checks that the editor is read-only, that **Copy to a new document** opens a third tab, editable and without the notice, holding the same content, that a fresh connection reads that content from the server, and that an edit in the copy reaches the server. Unit tests: `tests/unit/lib/tab-copy.test.ts` (the copy is written only after the new document's first sync, under its own client id with no deletions, and opens only once the server acknowledged it; the tab limit, a refusal and a timeout leave the source open), `tests/unit/components/document-notice-copy.test.tsx` (offered only for `document_too_large` with a host copy; Copying…, failed and tab-limit states) and `tests/unit/lib/comments/copies.test.ts` (`cloneDocumentInto`). `bun scripts/measure-paste-clear-growth.ts [cycles]` prints what such cycles add to the stored state.
+
 ### PWA Tests
 
 Every Playwright project runs with `serviceWorkers: "block"` except `pwa`, so caches never leak into other tests.
