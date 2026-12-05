@@ -42,6 +42,7 @@ import {
   TABLE_FILL_CELL_BYTES,
   TABLE_FILL_CLIENT_MAX_BYTES,
 } from "@/lib/table-fill";
+import { fillRaggedTables } from "@/lib/table-fill-load";
 import {
   type CellSpec,
   cell,
@@ -680,7 +681,7 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
       expect(editor.state.doc.textContent).toContain("cy5");
     });
 
-    it("shows a note", async () => {
+    it("shows a note, which goes once Hocus fills the table", async () => {
       const ydoc = lockedDoc();
       const { editor } = await open(ydoc, { maxFillBytes: LIMIT });
       const notes = () =>
@@ -702,6 +703,16 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
       expect(notes()).toHaveLength(1);
       expect(editor.state.doc.textContent).not.toContain("incomplete");
 
+      // Hocus fills it on a later load; the update reaches this window.
+      const loaded = new Y.Doc();
+      Y.applyUpdate(loaded, Y.encodeStateAsUpdate(ydoc));
+      const before = Y.encodeStateVector(loaded);
+      fillRaggedTables(loaded, { maxDocBytes: 1 << 26, minFillBytes: LIMIT });
+      Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(loaded, before), "remote");
+      expect(whole(rowWidths(editor.state.doc))).toBe(true);
+      expect(notes()).toEqual([]);
+      editor.commands.setTextSelection(at(editor, "r6", 2));
+      expect(editor.can().addRowAfter()).toBe(true);
       // No note on a short table this window fills, or a whole one.
       const { editor: small } = await open(seeded(docWith(ragged(3))), {
         maxFillBytes: LIMIT,
@@ -933,6 +944,18 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
         .every((n) => n === 1),
     ).toBe(true);
     for (const update of updates) expect(update.byteLength).toBeLessThan(200);
+  });
+
+  it("a table Hocus filled on load opens whole, with nothing to fill or write", async () => {
+    const ydoc = seeded(docWith(ragged(30)));
+    fillRaggedTables(ydoc, { maxDocBytes: 1 << 26, minFillBytes: 0 });
+    const { editor, updates } = await open(ydoc);
+    const fixes = tableFixes(editor);
+    expect(whole(rowWidths(editor.state.doc))).toBe(true);
+    editor.commands.setTextSelection(at(editor, "r5", 2));
+    type(editor, "x");
+    expect(updates).toHaveLength(1);
+    expect(fixes()).toBe(0);
   });
 
   it("undo after a caret anywhere in a ragged table and edits throws nothing", async () => {
