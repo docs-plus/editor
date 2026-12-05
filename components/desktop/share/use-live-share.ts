@@ -298,8 +298,8 @@ export function useLiveShare(
             onSynced: (role) => {
               if (generation.current !== mine) return;
               // Any sync confirms the document, not only one that leaves
-              // Joining: this read may already say Live for a join that
-              // never synced (the schema stamp is stored by then).
+              // Joining. Main reports Joining until the server's first
+              // update arrives, so this only repeats that confirmation.
               session.markSynced?.(docId);
               if (role === "edit") void reconcile(true);
               liveAssets?.reconnected(docId);

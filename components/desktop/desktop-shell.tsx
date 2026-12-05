@@ -1517,11 +1517,16 @@ function ShellLayout({
     // Trash, and the window shows the library (P4.5, #440 review).
     (id) => {
       actions.openPlace({ kind: "library" });
+      // A copy that can't go to Trash stays in the library, still empty.
       void index
         .trash([id])
-        .then(({ trashed }) =>
+        .then(
+          ({ trashed }) => trashed.length > 0,
+          () => false,
+        )
+        .then((trashed) =>
           announce(
-            trashed.length > 0
+            trashed
               ? "Stopped joining. The empty copy is in Trash."
               : "Stopped joining.",
           ),
