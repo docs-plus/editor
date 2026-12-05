@@ -73,9 +73,11 @@ since the previous tag.
 
     It spends the windows' shared span budget on every table a window
     shows, in document order, before deciding whether to fill it: a table
-    whose widths it can't read, or one a window shows only in part (a row
-    holding text or a block, a cell holding no block, which y-tiptap
-    drops), still narrows the tables after it in every window. A fill that
+    whose widths it can't read, or one a window shows only in part, still
+    narrows the tables after it in every window. It matches what windows
+    show for the shapes the tests cover (rows, cells and tables y-tiptap
+    drops for text or a missing block); other hand-written shapes can
+    still disagree (#450). A fill that
     throws is logged once per document as `table_fill_failed` (the error's
     name only) and the document loads as stored, so no load fails on it.
 - **Why 64 KiB:** two windows whose edits cross can each write a small
@@ -147,6 +149,12 @@ since the previous tag.
   rows, as on `main`: every window showing it pays it on each change to
   that table, local or remote (about 1 s a keystroke at 14,000 rows, about
   9 s at 30,000). Hocus uses the linear map.
+- Hocus decides which rows and cells a window shows with its own checks,
+  not the schema's content rules: for hand-written shapes beyond those the
+  tests cover (blocks that don't fit a cell, element names the schema
+  lacks) it can spend the span budget otherwise than windows, and fill a
+  table they narrow or leave one they keep, within each table's span
+  allowance (#450).
 - y-tiptap 3.3.1 moves a caret in another block when two windows type
   into the same empty paragraph at once (its text merge), with or without
   tables.
@@ -175,13 +183,14 @@ since the previous tag.
   `tests/unit/scripts/hocus-table-fill.test.ts` cover the load-time fill.
   `tests/unit/lib/table-fill-map.test.ts` compares the linear map with
   `TableMap` (width, map, problems in order, fill size and fill) on 5,000
-  seeded random tables and 3,000 hostile ones (24 rows, spans of 30 and
-  more and now and then a million, empty, short and long width arrays,
-  NaN, infinite, negative and 0 widths, and whether it throws), and loads
-  30,000 rows under a rowspan within a time budget. The load test puts 11
+  seeded random tables and loads 30,000 rows under a rowspan within a
+  time budget; `table-fill-map-fuzz.test.ts` compares them on 3,000
+  hostile ones (24 rows, spans of 30 and more and now and then a million,
+  empty, short and long width arrays, NaN, infinite, negative and 0
+  widths, and whether it throws). The load test puts 11
   shapes of a crafted table above a spanned one and checks that Hocus
-  fills the second exactly when y-tiptap's projection keeps its spans,
-  and that a fill that throws leaves the document loading.
+  fills the second exactly when y-tiptap's projection keeps its spans
+  (those shapes only, #450), and that a fill that throws leaves the document loading.
   `table-fill.test.ts` covers the editor: the 682 and 683 rows edge (also
   with new cells that take column widths, read the same way by Hocus), the
   limit minus one, at and plus one byte, the disabled commands, the note

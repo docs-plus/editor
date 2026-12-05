@@ -194,8 +194,10 @@ Search logs for these JSON event names:
   - Span budget: windows bound every table they show, in document order,
     with one shared budget; Hocus spends it the same way on each table a
     window shows, filled or not (one with widths it can't read, or one a
-    window shows only in part), so it never fills a table whose spans a
-    window narrows.
+    window shows only in part). It matches the windows for the shapes the
+    tests cover (rows, cells and tables y-tiptap drops for text or a
+    missing block); other hand-written shapes can still disagree, within
+    each table's span allowance (#450).
 - `table_fill_failed` (#423): Hocus's load-time fill threw on a document.
   The document loads as stored, with no fill (a throw while planning writes
   nothing; one while writing keeps what was written, as one transaction),

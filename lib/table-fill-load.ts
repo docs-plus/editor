@@ -135,9 +135,10 @@ function showsText(text: Y.XmlText): boolean {
 }
 
 /**
- * Whether y-tiptap shows `el` as a cell: a cell holding blocks and no
- * text (its content is `block+`; it drops a cell that doesn't fit). The
- * blocks themselves aren't read.
+ * Whether y-tiptap shows `el` as a cell, as far as checked here: a cell
+ * holding blocks and no text (its content is `block+`; it drops a cell
+ * that doesn't fit). The blocks themselves aren't read, so a cell whose
+ * blocks don't fit can count as shown when y-tiptap drops it (#450).
  */
 function shownCell(el: Y.XmlElement): boolean {
   if (!CELL_NAMES.has(el.nodeName)) return false;
@@ -151,8 +152,9 @@ function shownCell(el: Y.XmlElement): boolean {
 
 /**
  * `table`'s rows, or null for a shape a window shows otherwise than Yjs
- * holds it (text or a block between rows or in a row, a cell holding no
- * block or text): left as it is (`shownRows`).
+ * holds it, as far as checked here (text or a block between rows or in a
+ * row, a cell holding no block or text; #450 for the rest): left as it is
+ * (`shownRows`).
  */
 function readRows(table: Y.XmlElement): Row[] | null {
   const rows = elements(table);
@@ -202,7 +204,11 @@ function spansKept(rows: Cell[][], budget: SpanBudget): boolean {
   );
 }
 
-/** The cells a window shows of `row`, or null: y-tiptap drops the row. */
+/**
+ * The cells a window shows of `row`, or null when y-tiptap drops the row,
+ * for the shapes checked here (text or a block in the row); see
+ * `shownRows`.
+ */
 function shownRow(row: Y.XmlElement): Y.XmlElement[] | null {
   const cells: Y.XmlElement[] = [];
   for (const child of row.toArray()) {
@@ -218,12 +224,16 @@ function shownRow(row: Y.XmlElement): Y.XmlElement[] | null {
 
 /**
  * The rows a window shows of a table `readRows` refuses, or null when it
- * shows no table. y-tiptap builds each node from the ones it could build
- * inside it and drops one whose content then doesn't fit: a cell holding
- * no block, a row holding text or a block, then a table with text or a
- * block between its rows, or no rows left. The window's guard bounds the rows that remain, spending
- * the shared budget. An element of a name the schema lacks (only a newer
- * client writes one) counts here as a block, where y-tiptap drops just it.
+ * shows no table, for the shapes the tests cover. y-tiptap builds each
+ * node from the ones it could build inside it and drops one whose content
+ * then doesn't fit: a cell holding no block, a row holding text or a
+ * block, then a table with text or a block between its rows, or no rows
+ * left. The window's guard bounds the rows that remain, spending the
+ * shared budget. These are ad-hoc checks, not the schema's content rules:
+ * other hand-written shapes (blocks that don't fit a cell, an element of a
+ * name the schema lacks, which counts here as a block where y-tiptap drops
+ * just it) can still disagree with a window (#450), within the allowance
+ * each table's spans get (`spanAllowance`).
  */
 function shownRows(table: Y.XmlElement): Y.XmlElement[][] | null {
   const rows: Y.XmlElement[][] = [];
@@ -306,7 +316,7 @@ function plan(fragment: Y.XmlFragment, minFillBytes: number): Planned[] {
     const rows = readRows(table);
     if (!rows) {
       // Never filled here, but windows bound what they show of it: spend
-      // the budget as they do.
+      // the budget as they do, for the shapes `shownRows` reads (#450).
       const shown = shownRows(table) ?? [];
       if (shown.length > 0)
         boundTableSpans(
