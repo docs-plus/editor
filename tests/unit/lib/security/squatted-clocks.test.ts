@@ -1755,6 +1755,46 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       }
     });
 
+  // A plant shorter than his offline edits, as long, and far longer.
+  for (const length of [1, 3, 1000])
+    it(`a page reload with offline edits: the stored ids catch a plant of ${length}`, async () => {
+      const { server, viewer, send, reconnect, hints, logged, done } =
+        await hub();
+      const device = new FakeLocks();
+      const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+      try {
+        // Bob types "a" online, then "Hi " offline, and closes the tab.
+        await discardedLoad(store, device, send, "Hi ");
+        expect(await send(gcPlant(BOB, 1, length))).toBe("ok");
+        // The next page load restores the copy under a fresh id.
+        const [resumed] = await restoredTabs(store, device, [LATE]);
+        expect(resumed.acknowledged.has(BOB)).toBe(true);
+        expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
+          "update_overlap",
+        );
+        expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+        expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+        // The server's sync step 2 never reached his own text.
+        expect(text(resumed.doc)).toBe("some textaHi ");
+        expect(
+          reissueClocks(resumed.doc, hints[0], {
+            acknowledged: resumed.acknowledged,
+          }),
+        ).not.toBeNull();
+        expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe("ok");
+        // He types on: it lands next to his text.
+        const typed = captured(resumed.doc, () =>
+          paragraphText(resumed.doc).insert(13, "there"),
+        );
+        expect(await send(typed)).toBe("ok");
+        for (const doc of [server, viewer, resumed.doc])
+          expect(text(doc)).toBe("some textaHi there");
+        expect(compareFreshClient(server)).toBe("same");
+      } finally {
+        done();
+      }
+    });
+
   it("live: a frame over the plant, sent before its broadcast, is refused with a hint", async () => {
     const { server, viewer, send, sync, hints, logged, done } = await hub();
     try {
@@ -2182,4 +2222,97 @@ describe("overlap hints", () => {
     expect(awareness.getStates().has(before)).toBe(false);
     awareness.destroy();
   });
+});
+
+describe("a page reload with offline edits meets other collected plants (#421, #422)", () => {
+  const FORGER = 4444;
+  const shapes: [string, (server: Y.Doc, length: number) => Uint8Array[]][] = [
+    [
+      "collected by the server in the same update",
+      (server, length) => [collectedByServer(server, BOB, length)],
+    ],
+    [
+      "written in a paragraph deleted later",
+      (server, length) => {
+        const attacker = attackerOf(server);
+        const fragment = attacker.getXmlFragment("default");
+        const written = captured(attacker, () => {
+          const paragraph = new Y.XmlElement("paragraph");
+          fragment.push([paragraph]);
+          attacker.clientID = BOB;
+          paragraph.insert(0, [new Y.XmlText("z".repeat(length))]);
+          attacker.clientID = ATTACKER;
+        });
+        return [
+          written,
+          captured(attacker, () => fragment.delete(fragment.length - 1, 1)),
+        ];
+      },
+    ],
+    [
+      "a forged map entry the guard collects",
+      (_server, length) => [
+        encodeUpdate([
+          {
+            client: BOB,
+            clock: 1,
+            structs: [
+              {
+                kind: "item",
+                rightOrigin: { client: FORGER, clock: 1 },
+                content: { k: "string", s: "z".repeat(length) },
+              },
+            ],
+          },
+        ]),
+        encodeUpdate([
+          {
+            client: FORGER,
+            clock: 0,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: 11, clock: 7 },
+                content: { k: "any", vals: [5] },
+              },
+              {
+                kind: "item",
+                origin: { client: FORGER, clock: 0 },
+                content: { k: "any", vals: [6] },
+              },
+            ],
+          },
+        ]),
+      ],
+    ],
+  ];
+  for (const [name, plant] of shapes)
+    for (const length of [1, 2, 3, 4, 1000])
+      it(`${name}, ${length} clocks: nothing he typed offline is lost`, async () => {
+        const { server, viewer, send, reconnect, hints, done } = await hub();
+        const device = new FakeLocks();
+        const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+        try {
+          await discardedLoad(store, device, send, "Hi ");
+          for (const update of plant(server, length)) await send(update);
+          const [resumed] = await restoredTabs(store, device, [LATE]);
+          if ((await reconnect(resumed.doc, resumed.acknowledged)) !== "ok") {
+            expect(hints[0]?.client).toBe(BOB);
+            reissueClocks(resumed.doc, hints[0], {
+              acknowledged: resumed.acknowledged,
+            });
+            expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
+              "ok",
+            );
+          }
+          const typed = captured(resumed.doc, () =>
+            paragraphText(resumed.doc).insert(13, "there"),
+          );
+          expect(await send(typed)).toBe("ok");
+          for (const doc of [server, viewer, resumed.doc])
+            expect(text(doc)).toBe("some textaHi there");
+        } finally {
+          done();
+        }
+      });
 });
