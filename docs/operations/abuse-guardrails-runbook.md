@@ -212,9 +212,9 @@ Search logs for these JSON event names:
     items counts as a delete the copy missed, not a squat: an earlier page
     load's last deletes can reach the server and not the copy, and
     Hocuspocus broadcasts a document's stored state as it loads it. A
-    collected struct there counts so only when the item's block is deleted
-    (Yjs collects content only under a deleted block); over live offline
-    edits it is still a squat.
+    collected struct there counts so only when a block above the item, at
+    any depth, is deleted (Yjs collects content only under a deleted
+    block); over live offline edits it is still a squat.
   - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
     struct carries no placement or content, so a plant needs only the
     person's id and next clock. Hocus ends up holding their clocks

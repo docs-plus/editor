@@ -196,6 +196,67 @@ function onlyOthers(update: Uint8Array, wrote: (client: number) => boolean) {
   }
 }
 
+type DecodedUpdate = ReturnType<typeof Y.decodeUpdate>;
+
+/** A received frame's delete set and its collected structs, by client. */
+interface Frame {
+  ds: DecodedUpdate["ds"];
+  collected: Map<number, Y.GC[]>;
+}
+
+function frameOf({ structs, ds }: DecodedUpdate): Frame {
+  const collected = new Map<number, Y.GC[]>();
+  for (const struct of structs) {
+    if (!(struct instanceof Y.GC)) continue;
+    const runs = collected.get(struct.id.client);
+    if (runs) runs.push(struct);
+    else collected.set(struct.id.client, [struct]);
+  }
+  for (const runs of collected.values())
+    runs.sort((a, b) => a.id.clock - b.id.clock);
+  return { ds, collected };
+}
+
+/** Whether a collected struct in `frame` covers `id` (binary search). */
+function collectedIn(frame: Frame, id: Y.ID): boolean {
+  const runs = frame.collected.get(id.client);
+  if (!runs) return false;
+  let low = 0;
+  let high = runs.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const run = runs[middle];
+    if (id.clock < run.id.clock) high = middle - 1;
+    else if (id.clock >= run.id.clock + run.length) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+const parentItem = (item: Y.Item) =>
+  item.parent instanceof Y.AbstractType ? item.parent._item : null;
+
+/**
+ * Whether a block above `item` is deleted here or in `frame`'s delete set.
+ * Yjs collects everything under a deleted block, and the frames that bring
+ * such a delete (the stored state Hocuspocus broadcasts on load, sync step
+ * 2) name only that block in their delete set, not the collected content
+ * below it (a paragraph's text sits two levels down), so the walk climbs
+ * through ancestors the frame collects too. A chain of collected structs
+ * alone ends at a live block or the root: still a plant.
+ */
+function deletedAbove(item: Y.Item, frame: Frame): boolean {
+  for (
+    let parent = parentItem(item);
+    parent !== null;
+    parent = parentItem(parent)
+  ) {
+    if (parent.deleted || Y.isDeleted(frame.ds, parent.id)) return true;
+    if (!collectedIn(frame, parent.id)) return false;
+  }
+  return false;
+}
+
 /**
  * Where a received update (V1) writes clocks this session wrote with
  * something it didn't write there: another placement, other content, or
@@ -211,20 +272,12 @@ function onlyOthers(update: Uint8Array, wrote: (client: number) => boolean) {
  * those items again (Hocuspocus broadcasts a document's stored state as it
  * loads it, which can reach the reload before its own sync). Re-issuing
  * them would bring the deleted content back. A collected struct counts as
- * such a delete only when the live item's parent block is deleted (Yjs
- * collects nothing else), so a GC plant at a stored id's next clocks is
- * still caught. A plant with the owner's placement and deleted content at
- * such an id goes uncaught, as before #422 (#421); another placement or
- * other content is still caught.
+ * such a delete only when a block above the live item is deleted (Yjs
+ * collects nothing else; see `deletedAbove`), so a GC plant at a stored
+ * id's next clocks is still caught. A plant with the owner's placement and
+ * deleted content at such an id goes uncaught, as before #422 (#428);
+ * another placement or other content is still caught.
  */
-type DecodedUpdate = ReturnType<typeof Y.decodeUpdate>;
-
-/** Whether `item`'s parent block is deleted here or in `ds`. */
-function parentDeleted(item: Y.Item, ds: DecodedUpdate["ds"]): boolean {
-  const parent =
-    item.parent instanceof Y.AbstractType ? item.parent._item : null;
-  return parent !== null && (parent.deleted || Y.isDeleted(ds, parent.id));
-}
 
 export function squattedClock(
   doc: Y.Doc,
@@ -239,15 +292,18 @@ export function squattedClock(
   } catch {
     return null;
   }
-  const { structs, ds } = decoded;
-  for (const struct of structs) {
+  let frame: Frame | null = null;
+  for (const struct of decoded.structs) {
     if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
     if (!wrote(struct.id.client)) continue;
     const clock = firstForeign(
       doc,
       struct,
       restoredClientId(clocks, struct.id.client),
-      ds,
+      () => {
+        frame ??= frameOf(decoded);
+        return frame;
+      },
     );
     if (clock !== null) return { client: struct.id.client, clock };
   }
@@ -263,7 +319,7 @@ function firstForeign(
   doc: Y.Doc,
   incoming: Y.Item | Y.GC,
   restored: boolean,
-  ds: DecodedUpdate["ds"],
+  frame: () => Frame,
 ): number | null {
   const { client, clock } = incoming.id;
   const end = Math.min(clock + incoming.length, Y.getState(doc.store, client));
@@ -279,10 +335,10 @@ function firstForeign(
     if (!(own instanceof Y.Item)) continue;
     const at = Math.max(clock, own.id.clock);
     if (!(incoming instanceof Y.Item)) {
-      // Yjs collects an item only under a deleted type, so a collected
+      // Yjs collects an item only under a deleted block, so a collected
       // struct over a restored id's live item is a missed delete only when
-      // that item's parent is deleted here or in this frame's delete set.
-      if (!own.deleted && !(restored && parentDeleted(own, ds))) return at;
+      // a block above it is deleted here or in this frame.
+      if (!own.deleted && !(restored && deletedAbove(own, frame()))) return at;
       continue;
     }
     if (

@@ -64,9 +64,11 @@ since the previous tag.
   the deleted content stays deleted. A plant with the owner's placement and
   deleted content at a stored id therefore goes uncaught, as before (#428).
   A collected (GC) struct there counts as a missed delete only when the
-  copy's item sits in a block deleted in the copy or in that same frame
-  (Yjs collects content only under a deleted block), so a collected plant
-  over a reload's live offline edits is still caught and re-issued.
+  copy's item sits, at any depth (a list item's or a table cell's
+  paragraph too), in a block deleted in the copy or in that same frame,
+  with everything between collected in it as well (Yjs collects content
+  only under a deleted block), so a collected plant over a reload's live
+  offline edits is still caught and re-issued.
 - The desktop app keeps its awareness rule for now; it has no stored ids.
 
 #### Deploy
@@ -288,7 +290,7 @@ since the previous tag.
   collected (GC) content. Their frames there are skipped and, on
   reconnect, the server's delete set deletes them on their side too. The
   copies agree, but those keystrokes are lost (#421 covers the collected
-  case; the deleted-content case stays open).
+  case; the deleted-content case stays open, #428).
 - Desktop has no reconnect re-send or receive check yet.
 - With Redis across several Hocus instances, a plant and the person's
   write reaching different instances can still leave the copies apart.
