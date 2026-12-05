@@ -50,21 +50,58 @@ function fakeClock() {
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-function coordinator(windows: number[], shutdown = async () => "clean") {
+/**
+ * `timeline` records each step in order (#430: where the exit watcher is
+ * armed); `fields` keeps each mark's fields.
+ */
+function coordinator(
+  windows: number[],
+  shutdown: (ms: number) => Promise<string> = async () => "clean",
+  overrides: Partial<QuitDeps> = {},
+) {
   const clock = fakeClock();
   const requests: Array<[number, number, string]> = [];
   const exits: number[] = [];
   const marks: string[] = [];
+  const fields: Record<string, Record<string, number | string>> = {};
+  const timeline: string[] = [];
   const deps: QuitDeps = {
     windowIds: () => windows,
-    requestFlush: (w, r, reason) => requests.push([w, r, reason]),
-    shutdownStorage: shutdown,
-    exit: (code) => exits.push(code),
+    requestFlush: (w, r, reason) => {
+      timeline.push(`flush ${w}`);
+      requests.push([w, r, reason]);
+    },
+    shutdownStorage: async (ms) => {
+      timeline.push("storage");
+      try {
+        return await shutdown(ms);
+      } finally {
+        timeline.push("storage settled");
+      }
+    },
+    beforeExit: () => timeline.push("beforeExit"),
+    armExitWatcher: () => timeline.push("watcher"),
+    exit: (code) => {
+      timeline.push("exit");
+      exits.push(code);
+    },
     now: clock.now,
     setTimer: clock.setTimer,
-    mark: (mark) => marks.push(mark),
+    mark: (mark, markFields) => {
+      marks.push(mark);
+      fields[mark] = markFields;
+    },
+    ...overrides,
   };
-  return { quit: new QuitCoordinator(deps), clock, requests, exits, marks };
+  return {
+    quit: new QuitCoordinator(deps),
+    clock,
+    requests,
+    exits,
+    marks,
+    fields,
+    timeline,
+  };
 }
 
 describe("QuitCoordinator", () => {
@@ -135,6 +172,120 @@ describe("QuitCoordinator", () => {
     });
     await quit.quit();
     expect(exits).toEqual([0]);
+  });
+
+  test("#430: the exit watcher is armed after storage settles and beforeExit, just before exit", async () => {
+    const { quit, requests, timeline, fields } = coordinator([1]);
+    const done = quit.quit();
+    await settle();
+    quit.confirmFlushed(1, requests[0][1]);
+    await done;
+    // beforeExit (the updater's install) can outlast the watcher's delay.
+    expect(timeline).toEqual([
+      "flush 1",
+      "storage",
+      "storage settled",
+      "beforeExit",
+      "watcher",
+      "exit",
+    ]);
+    expect(fields.exit).toMatchObject({ watcher: "spawned" });
+    expect(typeof fields.exit.watcherMs).toBe("number");
+  });
+
+  test("#430: never armed while windows flush or storage shuts down", async () => {
+    let closeStorage = (_: string) => {};
+    const { quit, clock, timeline, exits } = coordinator(
+      [1],
+      () => new Promise<string>((resolve) => (closeStorage = resolve)),
+    );
+    const done = quit.quit();
+    await settle();
+    await clock.advance(FLUSH_BUDGET_MS - 1);
+    expect(timeline).toEqual(["flush 1"]);
+    await clock.advance(1);
+    expect(timeline).toEqual(["flush 1", "storage"]);
+    // A checkpoint (or the daily copy's stop) still running.
+    await clock.advance(1000);
+    expect(timeline).not.toContain("watcher");
+    closeStorage("clean");
+    await done;
+    expect(timeline.slice(-3)).toEqual(["beforeExit", "watcher", "exit"]);
+    expect(exits).toEqual([0]);
+  });
+
+  test("#430: the issue's trace (flush timeout, storage terminated) arms it", async () => {
+    const { quit, clock, marks, fields, timeline } = coordinator(
+      [1],
+      async () => "terminated",
+    );
+    const done = quit.quit();
+    await settle();
+    await clock.advance(FLUSH_BUDGET_MS);
+    await done;
+    expect(marks).toEqual([
+      "quit_start",
+      "flush_timeout",
+      "storage_closed",
+      "exit",
+    ]);
+    expect(fields.storage_closed).toMatchObject({ outcome: "terminated" });
+    expect(fields.exit).toMatchObject({ watcher: "spawned" });
+    expect(timeline.slice(-3)).toEqual(["beforeExit", "watcher", "exit"]);
+  });
+
+  test("#430: the watchdog's exit arms it too, once, with storage still pending", async () => {
+    const { quit, clock, fields, timeline, exits } = coordinator(
+      [],
+      () => new Promise(() => {}),
+    );
+    void quit.quit();
+    await settle();
+    await clock.advance(WATCHDOG_MS);
+    expect(fields.watchdog_exit).toMatchObject({
+      phase: "shutdown",
+      watcher: "spawned",
+    });
+    expect(timeline).toEqual(["storage", "beforeExit", "watcher", "exit"]);
+    expect(exits).toEqual([0]);
+  });
+
+  test("#430: a beforeExit or a watcher that throws, or an exit that throws, still exits", async () => {
+    const failing = coordinator([], undefined, {
+      beforeExit: () => {
+        throw new Error("updater");
+      },
+    });
+    await failing.quit.quit();
+    expect(failing.timeline.slice(-2)).toEqual(["watcher", "exit"]);
+    expect(failing.fields.exit).toMatchObject({
+      beforeExit: "failed",
+      watcher: "spawned",
+    });
+    expect(failing.exits).toEqual([0]);
+
+    const { quit, fields, exits } = coordinator([], undefined, {
+      armExitWatcher: () => {
+        throw new Error("EAGAIN");
+      },
+    });
+    await quit.quit();
+    expect(fields.exit).toMatchObject({ watcher: "failed" });
+    expect(exits).toEqual([0]);
+
+    const throwing = coordinator([], undefined, {
+      exit: () => {
+        throw new Error("exit");
+      },
+    });
+    await throwing.quit.quit();
+    expect(throwing.quit.phase).toBe("exiting");
+    expect(throwing.timeline).toEqual([
+      "storage",
+      "storage settled",
+      "beforeExit",
+      "watcher",
+    ]);
   });
 
   test("flushWindows on close waits for that window only", async () => {
