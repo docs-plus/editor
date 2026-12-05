@@ -433,14 +433,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   flags, on `main` at 3ba2a2b: +29,304 → +29,839 B (407,192 → 407,727 B
  *   gz). 15,344 + 535 = 15,879.
  * - Concurrent first typing (#436, `t3/fix-concurrent-empty-paragraph-
- *   typing`): +165 B. The y-tiptap patch's `alignTextRuns` (y-tiptap is
+ *   typing`): +119 B. The y-tiptap patch's `alignTextRuns` (y-tiptap is
  *   eager: the sync plugin) edits each Yjs text of a block holding several
  *   side by side in place instead of rewriting the first and deleting the
- *   rest, and drops the `mergeNextYText` calls. Clean builds, no flags, on
- *   `main` at ebc2a0a: +29,839 → +30,004 B (407,727 → 407,892 B gz).
- *   15,879 + 165 = 16,044.
+ *   rest, empties them in place when the block is cleared, and drops
+ *   `mergeNextYText` and its deferral. Clean builds, no flags, on `main`
+ *   at ebc2a0a: +29,839 → +29,958 B (407,727 → 407,846 B gz).
+ *   15,879 + 119 = 15,998.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 16_044;
+export const EDITOR_CHUNK_LEDGER_BYTES = 15_998;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
