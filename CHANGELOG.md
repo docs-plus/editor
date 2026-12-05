@@ -27,8 +27,9 @@ since the previous tag.
     (`desktop/main/exit-watcher.ts`): `/bin/sh` on macOS and Linux,
     System32's Windows PowerShell on Windows. On Windows it is not
     detached: a detached `powershell.exe` (no console) never ran its script
-    on `windows-latest`, and a child Node doesn't detach joins main's job
-    object, which ends it with main, so it writes its line before the kill
+    on `windows-latest`, and a child Node doesn't detach joins libuv's
+    kill-on-close job, which only main holds, so it ends with main: it
+    writes its line before the kill (a failed write never stops the kill)
     and never outlives main. If main is still alive 1 s
     (`EXIT_BACKSTOP_MS`) later, the watcher kills it (SIGKILL; on Windows
     `TerminateProcess`, a non-zero exit code) and appends

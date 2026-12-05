@@ -129,6 +129,8 @@ describe("exitWatcherCommand", () => {
     expect(script.indexOf("Add-Content")).toBeLessThan(
       script.indexOf("Stop-Process"),
     );
+    // A failed log write must not end the script before the kill.
+    expect(script).toMatch(/try \{ Add-Content [^}]*\} catch \{\}/);
     expect(script).not.toContain("4321");
     // Not detached: a detached powershell.exe never ran its script on the
     // Windows runners, and a child Node doesn't detach is in main's job.

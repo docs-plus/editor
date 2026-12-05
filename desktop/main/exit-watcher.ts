@@ -33,11 +33,12 @@
  *   main's process for `delayMs`, then stops that same process object. It
  *   first checks that the PID's process started before the watcher was
  *   spawned, so a PID reused after a healthy quit is never touched. It is
- *   not detached: Node puts a child it doesn't detach in main's job object,
- *   which ends the child when main ends, so the watcher never outlives
+ *   not detached: libuv puts a child it doesn't detach in its own
+ *   kill-on-close job object, which only main holds, so the child ends when
+ *   main ends, so the watcher never outlives
  *   main (a detached `powershell.exe`, with no console, ran nothing on the
  *   Windows runners). The line is written before the kill for the same
- *   reason. Only cmdlets and core types, so it runs under Constrained
+ *   reason, and a failed write never stops the kill. Only cmdlets and core types, so it runs under Constrained
  *   Language Mode too. Where PowerShell is blocked (AppLocker, WDAC), the
  *   watcher never starts and the quit goes on unwatched.
  *
@@ -73,7 +74,8 @@ const WINDOWS_SCRIPT = [
   "if ($p.StartTime -ge [datetime]$env:TINYDOCY_EXIT_SPAWNED_AT) { exit 0 }",
   "Wait-Process -InputObject $p -Timeout ([int]$env:TINYDOCY_EXIT_DELAY_S) -ErrorAction SilentlyContinue",
   "if ($p.HasExited) { exit 0 }",
-  `Add-Content -LiteralPath $env:TINYDOCY_EXIT_LOG -Value ('${FORCED_EXIT_LINE} ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))`,
+  // A log that can't be written (read-only, full, blocked) never stops the kill.
+  `try { Add-Content -LiteralPath $env:TINYDOCY_EXIT_LOG -Value ('${FORCED_EXIT_LINE} ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) } catch {}`,
   "Stop-Process -InputObject $p -Force",
 ].join("; ");
 
@@ -134,7 +136,7 @@ export function exitWatcherCommand(
         WINDOWS_SCRIPT,
       ],
       options: {
-        // In main's job, so it ends with main (see the module comment).
+        // In libuv's kill-on-close job, so it ends with main (module comment).
         detached: false,
         windowsHide: true,
         stdio: "ignore",

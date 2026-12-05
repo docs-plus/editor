@@ -313,7 +313,8 @@ Every quit on Windows starts a hidden
 (System32's Windows PowerShell, a child of `TinyDocy.exe`) that waits up
 to 1 s for the app to exit and runs `Stop-Process -Force` on it if it
 hasn't (`desktop/main/exit-watcher.ts`). It is not detached, so it sits in
-the app's job object and ends with the app; no `powershell.exe` outlives a
+libuv's kill-on-close job object, which only the app holds, and ends with
+the app; no `powershell.exe` outlives a
 quit. Endpoint-security tools (EDR,
 Defender's attack surface reduction rules) may flag an app that spawns
 PowerShell; point a tester or an IT team at this note. Blocking it is safe:
