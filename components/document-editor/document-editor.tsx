@@ -79,7 +79,7 @@ import { t } from "@/lib/i18n/t-core";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { PROSE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { createSchemaGuard, type SchemaGuardState } from "@/lib/schema-guard";
-import type { CopyOutcome } from "@/lib/tab-copy";
+import type { CopyOutcome, CopyProgress } from "@/lib/tab-copy";
 import { stylesApplied } from "@/lib/styles-applied";
 import { setTheme } from "@/lib/theme";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
@@ -158,6 +158,7 @@ interface DocumentEditorProps {
   onCopyToNewDocument?: (
     documentId: string,
     doc: Y.Doc,
+    onProgress: (progress: CopyProgress) => void,
   ) => Promise<CopyOutcome>;
 }
 
@@ -613,7 +614,8 @@ function DocumentEditorContent({
             reason={reason}
             onCopy={
               onCopyToNewDocument &&
-              (() => onCopyToNewDocument(documentId, ydoc))
+              ((onProgress) =>
+                onCopyToNewDocument(documentId, ydoc, onProgress))
             }
           />
         )}

@@ -8,7 +8,7 @@ import { CopyIcon, RefreshCwIcon } from "@/lib/icons";
 import type { ReadOnlyReason } from "@/lib/platform/doc-session";
 import { useDocSession } from "@/lib/platform/doc-session-context";
 import type { SchemaGuardState } from "@/lib/schema-guard";
-import type { CopyOutcome } from "@/lib/tab-copy";
+import type { CopyOutcome, CopyProgress } from "@/lib/tab-copy";
 
 const GUARD_OUTDATED: SchemaGuardState = "outdated";
 const GUARD_UNREPAIRABLE: SchemaGuardState = "unrepairable";
@@ -129,46 +129,74 @@ function ReloadButton() {
   );
 }
 
+/** What Copy is doing, or how its last try ended. */
+type CopyState = CopyProgress | Exclude<CopyOutcome, "copied"> | "idle";
+
+/** The status line under Copy; empty while there is nothing to say. */
+function copyStatus(state: CopyState): string {
+  switch (state) {
+    case "saving":
+      return t("core.notice.copySaving", "Still saving the copy…");
+    case "tab_limit":
+      return t(
+        "core.notice.copyTabLimit",
+        "You have the most tabs allowed. Close one, then copy again.",
+      );
+    case "offline":
+      return t(
+        "core.notice.copyOffline",
+        "You're offline. Try again once you're back online.",
+      );
+    case "failed":
+      return t(
+        "core.notice.copyFailed",
+        "The copy couldn't be saved. Check your connection and try again.",
+      );
+    default:
+      return "";
+  }
+}
+
 /**
  * Copy to a new document (#431): the content without its history, in a new
  * tab that opens once the server has it. A failure keeps this document
- * open and says so; the person can try again.
+ * open and says so; trying again resumes the same copy.
+ *
+ * While copying, the button is `aria-disabled`, not `disabled`, so keyboard
+ * focus stays on it. Its status line is its own `role="status"`, outside
+ * the notice's alert, and stays in the page while empty, so what fills it
+ * is announced.
  */
-function CopyButton({ onCopy }: { onCopy: () => Promise<CopyOutcome> }) {
-  const [state, setState] = useState<CopyOutcome | "idle" | "copying">("idle");
+function CopyButton({
+  onCopy,
+}: {
+  onCopy: (
+    onProgress: (progress: CopyProgress) => void,
+  ) => Promise<CopyOutcome>;
+}) {
+  const [state, setState] = useState<CopyState>("idle");
+  const busy = state === "copying" || state === "saving";
   const copy = async () => {
+    if (busy) return;
     setState("copying");
-    setState(await onCopy().catch((): CopyOutcome => "failed"));
+    const outcome = await onCopy(setState).catch((): CopyOutcome => "failed");
+    // Copied: this document's editor is closing, or no longer shown.
+    setState(outcome === "copied" ? "idle" : outcome);
   };
   return (
     <>
       <Button
         size="sm"
         variant="secondary"
-        disabled={state === "copying"}
+        aria-disabled={busy}
         onClick={() => void copy()}
       >
         <CopyIcon aria-hidden="true" />
-        {state === "copying"
+        {busy
           ? t("core.notice.copying", "Copying…")
           : t("core.notice.copy", "Copy to a new document")}
       </Button>
-      {state === "tab_limit" && (
-        <p>
-          {t(
-            "core.notice.copyTabLimit",
-            "You have the most tabs allowed. Close one, then copy again.",
-          )}
-        </p>
-      )}
-      {state === "failed" && (
-        <p>
-          {t(
-            "core.notice.copyFailed",
-            "The copy couldn't be saved. Check your connection and try again.",
-          )}
-        </p>
-      )}
+      <p role="status">{copyStatus(state)}</p>
     </>
   );
 }
@@ -184,7 +212,9 @@ export function DocumentNotice({
   onCopy,
 }: {
   reason: string;
-  onCopy?: () => Promise<CopyOutcome>;
+  onCopy?: (
+    onProgress: (progress: CopyProgress) => void,
+  ) => Promise<CopyOutcome>;
 }) {
   // The web library's lease banner explains it, with Edit here (§9); a
   // view-only share says "View only" in its own bar (or chip), and isn't
@@ -196,8 +226,8 @@ export function DocumentNotice({
     return null;
   const canCopy = reason === TOO_LARGE && onCopy !== undefined;
   return (
-    <div role="alert" className="document-size-notice">
-      <p>{noticeText(reason, canCopy)}</p>
+    <div className="document-size-notice">
+      <p role="alert">{noticeText(reason, canCopy)}</p>
       {RELOAD_REASONS.has(reason) && <ReloadButton />}
       {canCopy && <CopyButton onCopy={onCopy} />}
     </div>

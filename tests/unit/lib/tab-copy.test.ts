@@ -1,7 +1,7 @@
 /**
  * Copy to a new document (#431): a document refused for its size is copied
- * into a new tab without its history, and the tab opens only once the
- * server holds the copy.
+ * into a new document without its history, under a new id, and listed as
+ * a tab only once the server holds the copy.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
@@ -18,11 +18,15 @@ import {
 } from "@/lib/headless/headless-schema";
 import type { DocumentEntry } from "@/lib/platform/document-index";
 import {
+  type CopyOutcome,
+  type CopyProgress,
   type CopySessions,
   copyToNewTab as copy,
+  resetCopiesForTests,
   TAB_COPY_ORIGIN,
 } from "@/lib/tab-copy";
 import type { TabList } from "@/lib/tab-restore";
+import { MemoryDocumentIndex } from "@/tests/helpers/memory-document-index";
 
 type Listener = (...args: unknown[]) => void;
 
@@ -75,15 +79,22 @@ function fakeSession() {
   };
 }
 
-let current = fakeSession();
+/** Sessions by document name, each made on its first acquire. */
+const fakes = new Map<string, ReturnType<typeof fakeSession>>();
 const acquired: string[] = [];
 const released: string[] = [];
+const forgotten: string[] = [];
 
-/** collab-session's calls, over the fake session. */
+/** collab-session's calls, over fake sessions. */
 const sessions = {
   acquire: (name: string) => {
     acquired.push(name);
-    return current.session;
+    let fake = fakes.get(name);
+    if (!fake) {
+      fake = fakeSession();
+      fakes.set(name, fake);
+    }
+    return fake.session;
   },
   release: (name: string) => {
     released.push(name);
@@ -95,39 +106,82 @@ const sessions = {
     session.listeners.add(listener);
     return () => session.listeners.delete(listener);
   },
+  forget: (name: string) => {
+    forgotten.push(name);
+  },
 } as unknown as CopySessions;
+
+/** The shared socket, connected until the test says otherwise. */
+const socket = {
+  connected: true,
+  listeners: new Set<() => void>(),
+  online: () => socket.connected,
+  subscribe(listener: () => void) {
+    socket.listeners.add(listener);
+    return () => socket.listeners.delete(listener);
+  },
+  set(connected: boolean) {
+    socket.connected = connected;
+    for (const listener of socket.listeners) listener();
+  },
+};
+
+/** The one copy session the test made. */
+function copySession() {
+  const [name] = acquired;
+  const fake = name ? fakes.get(name) : undefined;
+  if (!fake) throw new Error("no copy session");
+  return { name, ...fake };
+}
+
+const SOURCE_ID = "tab-1";
 
 const copyToNewTab = (
   list: TabList,
-  source: { title: string; doc: Y.Doc },
-  timeoutMs?: number,
-) => copy(list, source, { sessions, timeoutMs });
+  source: { title?: string; doc: Y.Doc },
+  {
+    deadlineMs,
+    onProgress,
+  }: { deadlineMs?: number; onProgress?: (p: CopyProgress) => void } = {},
+) =>
+  copy(
+    list,
+    { id: SOURCE_ID, ...source },
+    { sessions, connection: socket, deadlineMs, onProgress },
+  );
 
-/** A tab list holding `count` tabs, recording what the copy does to it. */
-function tabList(count = 2, { creates = true } = {}) {
-  const items: DocumentEntry[] = Array.from({ length: count }, (_, i) => ({
-    id: `tab-${i}`,
-    title: `Tab ${i}`,
-    createdAt: i,
-  }));
+/** A tab list of `count` tabs, the source (`tab-1`) open, over a real index. */
+function tabList(count = 3, { active = SOURCE_ID } = {}) {
+  const index = new MemoryDocumentIndex({
+    items: Array.from(
+      { length: count },
+      (_, i): DocumentEntry => ({
+        id: `tab-${i}`,
+        title: `Tab ${i}`,
+        createdAt: i,
+      }),
+    ),
+  });
   const activated: string[] = [];
   const list: TabList = {
-    index: () =>
-      ({
-        snapshot: () => ({ ready: true, items }),
-        create: (init?: { title?: string }) => {
-          if (!creates) return null;
-          const tab = { id: "copy-1", title: init?.title ?? "", createdAt: 9 };
-          items.push(tab);
-          return tab;
-        },
-      }) as unknown as ReturnType<TabList["index"]>,
+    index: () => index,
     activate: (id) => activated.push(id),
+    active: () => active,
   };
-  return { list, items, activated };
+  const ids = () => index.snapshot().items.map((item) => item.id);
+  return { list, index, ids, activated };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Whether `promise` has settled, without waiting for it. */
+async function settled(promise: Promise<unknown>): Promise<boolean> {
+  const pending = Symbol("pending");
+  return (
+    (await Promise.race([promise, settle().then(() => pending)])) !== pending
+  );
+}
 
 const CONTENT: JSONContent = {
   type: "doc",
@@ -176,29 +230,36 @@ function sourceWithHistory(cycles: number, lines: number): Y.Doc {
   return doc;
 }
 
+const blocks = (doc: Y.Doc) => doc.getXmlFragment(DOCUMENT_FRAGMENT).length;
+
 afterEach(() => {
-  current = fakeSession();
+  resetCopiesForTests();
+  fakes.clear();
   acquired.length = 0;
   released.length = 0;
+  forgotten.length = 0;
+  socket.connected = true;
+  socket.listeners.clear();
 });
 
 describe("copyToNewTab", () => {
-  it("copies the content without its history, then opens the tab once acknowledged", async () => {
+  it("writes the copy under a new id, then lists and opens it once acknowledged", async () => {
     const source = sourceWithHistory(5, 500);
     const sourceBytes = Y.encodeStateAsUpdate(source).byteLength;
-    const { list, items, activated } = tabList();
-    const fake = current;
+    const { list, ids, index, activated } = tabList();
+    const before = ids();
+
+    const copying = copyToNewTab(list, { title: "Notes", doc: source });
+    await settle();
+    const fake = copySession();
     let copiedOrigin: unknown;
     fake.session.doc.on("update", (_update: Uint8Array, origin: unknown) => {
       copiedOrigin = origin;
     });
-
-    const copying = copyToNewTab(list, { title: "Notes", doc: source });
-    await settle();
-    expect(items.at(-1)?.title).toBe("Notes");
-    expect(acquired).toEqual(["copy-1"]);
-    // Nothing is written before the new document's first sync.
-    expect(fake.session.doc.getXmlFragment(DOCUMENT_FRAGMENT).length).toBe(0);
+    // Nothing is listed or written before the new document's first sync.
+    expect(ids()).toEqual(before);
+    expect(before).not.toContain(fake.name);
+    expect(blocks(fake.session.doc)).toBe(0);
 
     fake.sync();
     await settle();
@@ -214,61 +275,204 @@ describe("copyToNewTab", () => {
     expect(ds.clients.size).toBe(0);
     const copyBytes = Y.encodeStateAsUpdate(fake.session.doc).byteLength;
     expect(copyBytes).toBeLessThan(sourceBytes / 50);
+    // Still unlisted until the server holds it.
+    expect(ids()).toEqual(before);
 
-    expect(activated).toEqual([]);
     fake.acknowledge();
     expect(await copying).toBe("copied");
-    expect(activated).toEqual(["copy-1"]);
-    expect(released).toEqual(["copy-1"]);
+    // Listed under the id it was written to, right after its source.
+    expect(ids()).toEqual(["tab-0", "tab-1", fake.name, "tab-2"]);
+    expect(index.snapshot().items[2].title).toBe("Notes");
+    expect(activated).toEqual([fake.name]);
+    expect(released).toEqual([fake.name]);
+    expect(forgotten).toEqual([]);
     expect(fake.session.provider.listeners()).toBe(0);
+    expect(socket.listeners.size).toBe(0);
   });
 
-  it("refuses at the tab limit without listing a tab", async () => {
-    const { list, items } = tabList(MAX_TABS_PER_CLIENT);
-    const outcome = await copyToNewTab(list, {
-      title: "Notes",
-      doc: jsonToYDoc(CONTENT),
-    });
-    expect(outcome).toBe("tab_limit");
-    expect(items).toHaveLength(MAX_TABS_PER_CLIENT);
-    expect(acquired).toEqual([]);
+  it("lists a copy of an untitled document as Untitled", async () => {
+    const { list, index } = tabList();
+    const copying = copyToNewTab(list, { doc: jsonToYDoc(CONTENT) });
+    await settle();
+    copySession().sync();
+    await settle();
+    copySession().acknowledge();
+    expect(await copying).toBe("copied");
+    expect(index.snapshot().items[2].title).toBe("Untitled");
   });
 
-  it("fails when the list can't take a tab", async () => {
-    const { list } = tabList(2, { creates: false });
-    expect(
-      await copyToNewTab(list, { title: "", doc: jsonToYDoc(CONTENT) }),
-    ).toBe("failed");
-    expect(acquired).toEqual([]);
-  });
-
-  it("fails without opening the tab when the server refuses the copy", async () => {
-    const { list, activated } = tabList();
-    const fake = current;
+  it("only lists the copy when its source is no longer the open tab", async () => {
+    const { list, ids, activated } = tabList(3, { active: "tab-2" });
     const copying = copyToNewTab(list, {
       title: "Notes",
       doc: jsonToYDoc(CONTENT),
     });
     await settle();
+    copySession().sync();
+    await settle();
+    copySession().acknowledge();
+    expect(await copying).toBe("copied");
+    expect(ids()).toContain(copySession().name);
+    expect(activated).toEqual([]);
+  });
+
+  it("keeps waiting, saying so, when the upload outlasts the deadline", async () => {
+    const { list, ids } = tabList();
+    const progress: CopyProgress[] = [];
+    const copying = copyToNewTab(
+      list,
+      { title: "Notes", doc: jsonToYDoc(CONTENT) },
+      { deadlineMs: 20, onProgress: (p) => progress.push(p) },
+    );
+    await settle();
+    const fake = copySession();
+    fake.sync();
+    await wait(40);
+    // Connected and unacknowledged: not a failure, however long it takes.
+    expect(await settled(copying)).toBe(false);
+    expect(progress).toEqual(["copying", "saving"]);
+    expect(ids()).not.toContain(fake.name);
+
+    fake.acknowledge();
+    expect(await copying).toBe("copied");
+    expect(ids()).toContain(fake.name);
+  });
+
+  it("follows the copy in progress instead of starting another", async () => {
+    const { list, ids } = tabList();
+    const source = { title: "Notes", doc: jsonToYDoc(CONTENT) };
+    const first = copyToNewTab(list, source, { deadlineMs: 5 });
+    await settle();
+    copySession().sync();
+    await wait(15);
+    const progress: CopyProgress[] = [];
+    // A retry, or the notice mounted again, while it is still saving.
+    const second = copyToNewTab(list, source, {
+      onProgress: (p) => progress.push(p),
+    });
+    expect(progress).toEqual(["saving"]);
+    expect(acquired).toHaveLength(1);
+
+    copySession().acknowledge();
+    expect(await first).toBe("copied");
+    expect(await second).toBe("copied");
+    expect(ids().filter((id) => id === copySession().name)).toHaveLength(1);
+    expect(ids()).toHaveLength(4);
+  });
+
+  it("resumes the same copy after the connection was lost, without writing it twice", async () => {
+    const { list, ids } = tabList();
+    const source = { title: "Notes", doc: jsonToYDoc(CONTENT) };
+    const first = copyToNewTab(list, source);
+    await settle();
+    const fake = copySession();
+    fake.sync();
+    await settle();
+    socket.set(false);
+    expect(await first).toBe("offline");
+    // Written, so not forgotten: it uploads when the socket is back.
+    expect(forgotten).toEqual([]);
+    expect(ids()).not.toContain(fake.name);
+    const written = blocks(fake.session.doc);
+    expect(written).toBe(2);
+
+    socket.set(true);
+    const retry = copyToNewTab(list, source);
+    await settle();
+    expect(new Set(acquired)).toEqual(new Set([fake.name]));
+    expect(blocks(fake.session.doc)).toBe(written);
+    fake.acknowledge();
+    expect(await retry).toBe("copied");
+    expect(ids().filter((id) => id === fake.name)).toHaveLength(1);
+  });
+
+  it("fails offline at once, without a session or a tab", async () => {
+    socket.connected = false;
+    const { list, ids } = tabList();
+    const before = ids();
+    expect(
+      await copyToNewTab(list, { title: "Notes", doc: jsonToYDoc(CONTENT) }),
+    ).toBe("offline");
+    expect(acquired).toEqual([]);
+    expect(ids()).toEqual(before);
+  });
+
+  it("refuses at the tab limit without a session or a tab", async () => {
+    const { list, ids } = tabList(MAX_TABS_PER_CLIENT);
+    const outcome = await copyToNewTab(list, {
+      title: "Notes",
+      doc: jsonToYDoc(CONTENT),
+    });
+    expect(outcome).toBe("tab_limit");
+    expect(ids()).toHaveLength(MAX_TABS_PER_CLIENT);
+    expect(acquired).toEqual([]);
+  });
+
+  it("lists nothing and forgets the copy when the server refuses it", async () => {
+    const { list, ids, activated } = tabList();
+    const before = ids();
+    const copying = copyToNewTab(list, {
+      title: "Notes",
+      doc: jsonToYDoc(CONTENT),
+    });
+    await settle();
+    const fake = copySession();
     fake.sync();
     fake.refuse("document_too_large");
     expect(await copying).toBe("failed");
+    expect(ids()).toEqual(before);
     expect(activated).toEqual([]);
-    expect(released).toEqual(["copy-1"]);
+    expect(released).toEqual([fake.name]);
+    expect(forgotten).toEqual([fake.name]);
+
+    // The next try is a new copy, not the refused one.
+    const retry = copyToNewTab(list, {
+      title: "Notes",
+      doc: jsonToYDoc(CONTENT),
+    });
+    await settle();
+    expect(acquired).toHaveLength(2);
+    expect(acquired[1]).not.toBe(fake.name);
+    fakes.get(acquired[1])?.refuse("document_too_large");
+    expect(await retry).toBe("failed");
   });
 
-  it("fails when the new document never syncs", async () => {
-    const { list, activated } = tabList();
+  it("fails, listing nothing, when the new document never syncs", async () => {
+    const { list, ids, activated } = tabList();
+    const before = ids();
     const outcome = await copyToNewTab(
       list,
       { title: "Notes", doc: jsonToYDoc(CONTENT) },
-      5,
+      { deadlineMs: 5 },
     );
     expect(outcome).toBe("failed");
+    expect(ids()).toEqual(before);
     expect(activated).toEqual([]);
-    expect(current.session.doc.getXmlFragment(DOCUMENT_FRAGMENT).length).toBe(
-      0,
-    );
-    expect(released).toEqual(["copy-1"]);
+    const fake = copySession();
+    expect(blocks(fake.session.doc)).toBe(0);
+    expect(released).toEqual([fake.name]);
+    expect(forgotten).toEqual([fake.name]);
+  });
+
+  it("keeps a saved copy for the next try when the list filled up meanwhile", async () => {
+    const { list, index, ids } = tabList(MAX_TABS_PER_CLIENT - 1);
+    const source = { title: "Notes", doc: jsonToYDoc(CONTENT) };
+    const first = copyToNewTab(list, source);
+    await settle();
+    const fake = copySession();
+    fake.sync();
+    await settle();
+    index.create({ title: "Someone else's" });
+    fake.acknowledge();
+    expect(await first).toBe("tab_limit" satisfies CopyOutcome);
+    expect(ids()).not.toContain(fake.name);
+
+    await index.trash(["tab-2"]);
+    const retry = copyToNewTab(list, source);
+    await settle();
+    expect(new Set(acquired)).toEqual(new Set([fake.name]));
+    expect(await retry).toBe("copied");
+    expect(ids()).toContain(fake.name);
+    expect(blocks(fake.session.doc)).toBe(2);
   });
 });

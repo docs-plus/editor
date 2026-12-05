@@ -16,7 +16,7 @@ import {
   persistActiveTabId,
   resolveActiveTabId,
 } from "@/lib/tab-api";
-import type { CopyOutcome } from "@/lib/tab-copy";
+import type { CopyOutcome, CopyProgress } from "@/lib/tab-copy";
 import type { Tab } from "@/lib/tab-entry";
 import type { RestorableTab, TabList } from "@/lib/tab-restore";
 
@@ -39,7 +39,11 @@ export interface UseSyncedTabsReturn {
   closeAllTabs: () => void;
   restoreTabs: (tabs: readonly RestorableTab[]) => Promise<void>;
   /** Copies tab `id`'s content (`doc`) into a new tab and opens it. */
-  copyToNewTab: (id: string, doc: Y.Doc) => Promise<CopyOutcome>;
+  copyToNewTab: (
+    id: string,
+    doc: Y.Doc,
+    onProgress?: (progress: CopyProgress) => void,
+  ) => Promise<CopyOutcome>;
   reorderTab: (id: string, targetIndex: number) => void;
   switchTab: (id: string) => void;
   updateTabTitle: (id: string, title: string) => void;
@@ -145,6 +149,7 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
       setActiveTabId(id);
       persistActiveTabId(id);
     },
+    active: () => activeTabIdRef.current,
   }));
 
   const restoreTabs = useCallback(
@@ -154,12 +159,17 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
   );
 
   const copyToNewTab = useCallback(
-    async (id: string, doc: Y.Doc): Promise<CopyOutcome> => {
+    async (
+      id: string,
+      doc: Y.Doc,
+      onProgress?: (progress: CopyProgress) => void,
+    ): Promise<CopyOutcome> => {
       const { copyToNewTab: copy } = await loadTabCopy();
+      // No title: the copy is listed as Untitled.
       const title =
         indexRef.current?.snapshot().items.find((tab) => tab.id === id)
-          ?.title ?? "";
-      return copy(tabList, { title, doc });
+          ?.title || undefined;
+      return copy(tabList, { id, title, doc }, { onProgress });
     },
     [tabList],
   );
