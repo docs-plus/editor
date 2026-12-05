@@ -34,6 +34,7 @@ import {
   TABLE_FILL_ORIGIN,
   tableFillLimit,
 } from "@/lib/table-fill-load";
+import { boundTableSpans, spanBudget } from "@/lib/table-span";
 
 const schema = getHeadlessSchema();
 const ROOMY = 64 * 1024 * 1024;
@@ -285,6 +286,147 @@ describe("fillRaggedTables", () => {
       docWith(table([{ text: "a", colspan: "2" }], ["b"])),
     );
     expect(fillRaggedTables(textSpan, ANY).status).toBe("none");
+  });
+
+  it("spends the span budget on what windows show of a table it leaves (#435)", () => {
+    /**
+     * Each table's spans as a window's first pass bounds them, in order,
+     * read from y-tiptap's projection of a copy (projecting deletes what
+     * doesn't fit, and Hocus must load the document as stored).
+     */
+    const shownTables = (doc: Y.Doc) => {
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+      return tables(read(copy));
+    };
+    const windowSpans = (doc: Y.Doc) => {
+      const budget = spanBudget();
+      return shownTables(doc).map((t) =>
+        boundTableSpans(
+          t.children.map((row) => row.children.map((cell) => cell.attrs)),
+          budget,
+        ),
+      );
+    };
+    const tail = (n: number) => Array.from({ length: n }, () => ["r"]);
+    const big = { text: "a", colspan: 800, rowspan: 300 };
+    /**
+     * A (whole, beside its 800 by 300 cell) spends most of the budget when
+     * shown; B, 100 by 200 over 199 rows, is a cell short in its first row.
+     */
+    const docOf = (a: JSONContent, change?: (a: Y.XmlElement) => void) => {
+      const doc = stored(
+        docWith(
+          a,
+          table([{ text: "b", colspan: 100, rowspan: 200 }], ...tail(199)),
+        ),
+      );
+      change?.(doc.getXmlFragment("default").get(1) as Y.XmlElement);
+      return doc;
+    };
+    const row = (a: Y.XmlElement, r: number) => a.get(r) as Y.XmlElement;
+    const yText = (value: string) => {
+      const t = new Y.XmlText();
+      t.insert(0, value);
+      return t;
+    };
+    const paragraph = () => new Y.XmlElement("paragraph");
+    const nested = table(
+      [{ text: "n", colspan: 800, rowspan: 300 }],
+      ...tail(299),
+    );
+    const shapes: [string, Y.Doc][] = [
+      ["whole", docOf(table([big, "z"], ...tail(299)))],
+      [
+        "a width it can't read",
+        docOf(table([{ ...big, colwidth: "x" }, "z"], ...tail(299))),
+      ],
+      [
+        "a paragraph in a row",
+        docOf(table([big, "z"], ...tail(299)), (a) =>
+          row(a, 1).insert(0, [paragraph()]),
+        ),
+      ],
+      [
+        "text in a row",
+        docOf(table([big, "z"], ...tail(299)), (a) =>
+          row(a, 1).insert(0, [yText("t")]),
+        ),
+      ],
+      [
+        "a paragraph between rows",
+        docOf(table([big, "z"], ...tail(299)), (a) =>
+          a.insert(1, [paragraph()]),
+        ),
+      ],
+      [
+        "text between rows",
+        docOf(table([big, "z"], ...tail(299)), (a) =>
+          a.insert(1, [yText("t")]),
+        ),
+      ],
+      [
+        "a cell with no block",
+        docOf(table([big, "z"], ...tail(299)), (a) =>
+          (row(a, 1).get(0) as Y.XmlElement).delete(0, 1),
+        ),
+      ],
+      [
+        "text in a cell",
+        docOf(table([big, "z"], ...tail(299)), (a) =>
+          (row(a, 1).get(0) as Y.XmlElement).insert(0, [yText("t")]),
+        ),
+      ],
+      [
+        "the wide cell with no block",
+        docOf(table([big, "z"], ...tail(299)), (a) =>
+          (row(a, 0).get(0) as Y.XmlElement).delete(0, 1),
+        ),
+      ],
+      [
+        "its only row dropped",
+        docOf(table([big, "z"]), (a) => row(a, 0).insert(0, [paragraph()])),
+      ],
+      [
+        "a wide table nested in a dropped row",
+        docOf(
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [{ type: "tableCell", content: [nested] }],
+              },
+              { type: "tableRow", content: [cell("y")] },
+            ],
+          },
+          (a) => row(a, 0).insert(0, [paragraph()]),
+        ),
+      ],
+    ];
+    const outcomes = new Set<boolean>();
+    for (const [name, doc] of shapes) {
+      const spans = windowSpans(doc);
+      const b = spans[spans.length - 1][0][0];
+      const keeps = b.colspan === 100 && b.rowspan === 200;
+      outcomes.add(keeps);
+      const before = doc.getXmlFragment("default").get(1).toString();
+      const outcome = fillRaggedTables(doc, ANY);
+      // B's first row is a cell short: Hocus fills it exactly when every
+      // window keeps B's spans, and touches no other table.
+      expect({ name, status: outcome.status }).toEqual({
+        name,
+        status: keeps ? "done" : "none",
+      });
+      expect({
+        name,
+        a: doc.getXmlFragment("default").get(1).toString(),
+      }).toEqual({
+        name,
+        a: before,
+      });
+    }
+    expect([...outcomes].sort()).toEqual([false, true]);
   });
 
   it("skips a fill past its share of the room under the cap, writing nothing", () => {

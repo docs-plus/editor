@@ -128,18 +128,40 @@ function elements(el: Y.XmlElement): Y.XmlElement[] | null {
 /** A table's row in Yjs and its cells. */
 type Row = { el: Y.XmlElement; cells: Y.XmlElement[] };
 
+/** Whether a Yjs text shows as text: runs, none an embed y-tiptap refuses. */
+function showsText(text: Y.XmlText): boolean {
+  const runs = text.toDelta() as { insert: unknown }[];
+  return runs.length > 0 && runs.every((run) => typeof run.insert === "string");
+}
+
 /**
- * `table`'s rows, or null for a shape the editor's schema wouldn't hold
- * as a table (a row of something else, text in a row): left as it is.
+ * Whether y-tiptap shows `el` as a cell: a cell holding blocks and no
+ * text (its content is `block+`; it drops a cell that doesn't fit). The
+ * blocks themselves aren't read.
+ */
+function shownCell(el: Y.XmlElement): boolean {
+  if (!CELL_NAMES.has(el.nodeName)) return false;
+  let blocks = 0;
+  for (const child of el.toArray()) {
+    if (child instanceof Y.XmlElement) blocks += 1;
+    else if (child instanceof Y.XmlText && showsText(child)) return false;
+  }
+  return blocks > 0;
+}
+
+/**
+ * `table`'s rows, or null for a shape a window shows otherwise than Yjs
+ * holds it (text or a block between rows or in a row, a cell holding no
+ * block or text): left as it is (`shownRows`).
  */
 function readRows(table: Y.XmlElement): Row[] | null {
   const rows = elements(table);
-  if (!rows) return null;
+  if (!rows || rows.length === 0) return null;
   const out: Row[] = [];
   for (const el of rows) {
     if (el.nodeName !== "tableRow") return null;
     const cells = elements(el);
-    if (!cells?.every((cell) => CELL_NAMES.has(cell.nodeName))) return null;
+    if (!cells?.every(shownCell)) return null;
     out.push({ el, cells });
   }
   return out;
@@ -162,13 +184,15 @@ const isColwidth = (value: unknown) =>
     value.every((w) => typeof w === "number" && Number.isFinite(w)));
 
 /**
- * Whether the editor shows `rows` with every span as stored (spending
- * `budget` as its first pass would), and every width is one it reads.
+ * Whether the editor shows `rows` with every span as stored, and every
+ * width is one it reads. Spends `budget` as the editor's first pass does
+ * first, whatever the answer: a table left as stored here still spends
+ * its share in every window, and the tables after it see what is left.
  */
 function spansKept(rows: Cell[][], budget: SpanBudget): boolean {
+  const bounded = boundTableSpans(rows, budget);
   if (!rows.every((row) => row.every((cell) => isColwidth(cell.colwidth))))
     return false;
-  const bounded = boundTableSpans(rows, budget);
   return rows.every((row, r) =>
     row.every(
       (cell, i) =>
@@ -176,6 +200,43 @@ function spansKept(rows: Cell[][], budget: SpanBudget): boolean {
         keeps(cell.rowspan, bounded[r][i].rowspan),
     ),
   );
+}
+
+/** The cells a window shows of `row`, or null: y-tiptap drops the row. */
+function shownRow(row: Y.XmlElement): Y.XmlElement[] | null {
+  const cells: Y.XmlElement[] = [];
+  for (const child of row.toArray()) {
+    if (child instanceof Y.XmlText) {
+      if (showsText(child)) return null;
+    } else if (child instanceof Y.XmlElement) {
+      if (!CELL_NAMES.has(child.nodeName)) return null;
+      if (shownCell(child)) cells.push(child);
+    }
+  }
+  return cells;
+}
+
+/**
+ * The rows a window shows of a table `readRows` refuses, or null when it
+ * shows no table. y-tiptap builds each node from the ones it could build
+ * inside it and drops one whose content then doesn't fit: a cell holding
+ * no block, a row holding text or a block, then a table with text or a
+ * block between its rows, or no rows left. The window's guard bounds the rows that remain, spending
+ * the shared budget. An element of a name the schema lacks (only a newer
+ * client writes one) counts here as a block, where y-tiptap drops just it.
+ */
+function shownRows(table: Y.XmlElement): Y.XmlElement[][] | null {
+  const rows: Y.XmlElement[][] = [];
+  for (const child of table.toArray()) {
+    if (child instanceof Y.XmlText) {
+      if (showsText(child)) return null;
+    } else if (child instanceof Y.XmlElement) {
+      if (child.nodeName !== "tableRow") return null;
+      const row = shownRow(child);
+      if (row) rows.push(row);
+    }
+  }
+  return rows.length > 0 ? rows : null;
 }
 
 /** Whether `rows` is whole at a glance: same widths, no spans, no widths. */
@@ -213,15 +274,18 @@ function skeletonOf(rows: Cell[][]): PMNode {
 /** A table to fill: its Yjs rows, its skeleton and the skeleton filled. */
 type Planned = { rows: Row[]; raw: PMNode; fill: TableFill };
 
-/** Every table in `parent`, a table before the ones nested in its cells. */
+/**
+ * Every table in `parent` a window shows, a table before the ones nested
+ * in its cells: `visit` returns the cells it shows, the only ones read.
+ */
 function forEachTable(
   parent: Y.XmlFragment | Y.XmlElement,
-  visit: (table: Y.XmlElement) => void,
+  visit: (table: Y.XmlElement) => readonly Y.XmlElement[],
 ): void {
   for (const child of parent.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
-    if (child.nodeName === "table") visit(child);
-    forEachTable(child, visit);
+    if (child.nodeName !== "table") forEachTable(child, visit);
+    else for (const cell of visit(child)) forEachTable(cell, visit);
   }
 }
 
@@ -240,15 +304,27 @@ function plan(fragment: Y.XmlFragment, minFillBytes: number): Planned[] {
   const planned: Planned[] = [];
   forEachTable(fragment, (table) => {
     const rows = readRows(table);
-    if (!rows || rows.length === 0) return;
+    if (!rows) {
+      // Never filled here, but windows bound what they show of it: spend
+      // the budget as they do.
+      const shown = shownRows(table) ?? [];
+      if (shown.length > 0)
+        boundTableSpans(
+          shown.map((row) => row.map(cellOf)),
+          budget,
+        );
+      return shown.flat();
+    }
+    const shown = rows.flatMap((row) => row.cells);
     const cells = rows.map((row) => row.cells.map(cellOf));
-    if (plain(cells) || !spansKept(cells, budget)) return;
+    if (plain(cells) || !spansKept(cells, budget)) return shown;
     const raw = skeletonOf(cells);
-    if (!isLargeFill(raw, minFillBytes, linearTableMap)) return;
+    if (!isLargeFill(raw, minFillBytes, linearTableMap)) return shown;
     const fill = fillTable(raw, linearTableMap);
     const count = cells.reduce((sum, row) => sum + row.length, 0);
     if (fill && fill.cells <= spanAllowance(rows.length, count).fill)
       planned.push({ rows, raw, fill });
+    return shown;
   });
   return planned;
 }
