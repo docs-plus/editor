@@ -261,8 +261,12 @@ test.describe("library on a phone (M21)", () => {
   }) => {
     const response = await page.goto("/library?lang=ar-XB");
     expect(response?.status()).toBe(200);
+    // The pseudo-locale's catalogs load before the library renders: on a
+    // cold dev server that can take longer than the default 5 s.
     await expect
-      .poll(() => page.evaluate(() => document.documentElement.dir))
+      .poll(() => page.evaluate(() => document.documentElement.dir), {
+        timeout: 30_000,
+      })
       .toBe("rtl");
     await newDocument(page, "RTL");
     const flipped = (selector: string) =>
