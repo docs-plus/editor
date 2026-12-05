@@ -88,7 +88,13 @@ async function openPhoneSheet(page: Page) {
   return sheet;
 }
 
-const toolbar = (page: Page) => page.getByRole("toolbar");
+/**
+ * The formatting row. Never any toolbar: a selected paragraph also shows
+ * the selection bubble's own row, which a slow runner can draw before the
+ * click, and both have More text colours.
+ */
+const toolbar = (page: Page) =>
+  page.getByRole("toolbar", { name: "Formatting", exact: true });
 
 /** Every visible control in `scope` with its box, for the 44px rule. */
 const smallTargets = (page: Page, selector: string) =>

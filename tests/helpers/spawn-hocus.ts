@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -82,6 +83,18 @@ function randomPort(): number {
 /** A fresh temp directory holding `db.sqlite`; callers that pass it own it. */
 export function createTempDbPath(): string {
   return path.join(mkdtempSync(path.join(tmpdir(), "hocus-")), "db.sqlite");
+}
+
+/**
+ * An operator tool's connection to a running server's file, as
+ * `bun scripts/share-admin.ts` opens it: its writes wait up to 10 s for
+ * the server's lock. Without the wait, a write that met the server's
+ * debounced store failed at once with SQLITE_BUSY.
+ */
+export function openOperatorDb(dbPath: string): Database {
+  const db = new Database(dbPath);
+  db.exec("PRAGMA busy_timeout = 10000;");
+  return db;
 }
 
 async function startOnce(

@@ -120,7 +120,9 @@ test.describe("web Settings dialog", () => {
 
     await expectNoSeriousA11yViolations(page, ['[role="dialog"]']);
     await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
+    // Not `toBeHidden()` on the role locator: reading the closing dialog's
+    // name crashes Playwright's Gecko (GECKO_ROLE_CRASH, helpers/a11y.ts).
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
     await expect(more(page)).toBeFocused();
   });
 

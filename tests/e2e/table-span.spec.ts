@@ -197,6 +197,7 @@ for (const [name, html, sourceCells, rows] of SHAPES) {
 
 test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`s", async ({
   page,
+  browserName,
 }) => {
   await openEditor(page);
   await page.evaluate(() => window.__tiptap_editor?.commands.focus("end"));
@@ -208,7 +209,11 @@ test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`
       "text/plain": "x",
     }),
   );
-  expect(ms).toBeLessThan(LANDS_WITHIN_MS);
+  // Gecko parses and lays out these tables about three times slower than
+  // Chromium (0.5 s against 0.17 s on one machine): twice the time there.
+  expect(ms).toBeLessThan(
+    LANDS_WITHIN_MS * (browserName === "firefox" ? 2 : 1),
+  );
   const { totalCols } = await readTable(page);
   // Unbounded: 300,000. Each table's one cell counts once, and may add
   // its own allowance.
@@ -457,7 +462,14 @@ test.describe("collaboration", () => {
       Y.encodeStateAsUpdate(jsonToYDoc(docWith(...blocks))),
     );
     await push(writer);
-    const ms = await timeUntilTable(page, () => openEditor(page, docId));
+    // The editor shows with its tables, so the open waits for them within
+    // `timeUntilTable`'s 30 s rather than `goto`'s 10 s for `.tiptap`:
+    // Gecko lays out 14,000 rows in about 5 s here and over 10 s on CI.
+    const editor = new EditorPage(page);
+    const ms = await timeUntilTable(page, () =>
+      editor.goto(docId, { waitForEditor: false }),
+    );
+    await editor.waitForSync();
     return { docId, ms };
   }
 
