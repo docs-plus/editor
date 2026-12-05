@@ -266,10 +266,16 @@ test.describe("Page popover", () => {
     await expect(html(page)).toHaveAttribute("data-page-width", "narrow");
     await expect(html(page)).toHaveAttribute("data-spacing", "relaxed");
     const paragraph = page.locator(".tiptap p").first();
+    // Quotes dropped: Gecko serializes a family name without them unless it
+    // needs them ("Source Serif 4 Variable"), Chromium quotes every one.
     await expect
-      .poll(() => paragraph.evaluate((p) => getComputedStyle(p).fontFamily))
+      .poll(() =>
+        paragraph.evaluate((p) =>
+          getComputedStyle(p).fontFamily.replaceAll('"', ""),
+        ),
+      )
       .toMatch(
-        /^"Noto Naskh Arabic Variable", "Noto Serif Hebrew Variable", "Source Serif 4 Variable"/,
+        /^Noto Naskh Arabic Variable, Noto Serif Hebrew Variable, Source Serif 4 Variable/,
       );
     await expect
       .poll(() => fonts.some((url) => /source-serif/.test(url)))
@@ -307,7 +313,10 @@ test.describe("Page popover", () => {
   for (const font of ["serif", "mono", "legible"] as const) {
     test(`a ${font} page loads with little layout shift (#218 review)`, async ({
       page,
+      browserName,
     }) => {
+      // Layout-shift entries and CDP's cache switch exist only in Chromium.
+      test.skip(browserName !== "chromium", "layout-shift API and CDP");
       await page.addInitScript((chosen) => {
         localStorage.setItem(
           "tinydocy-ui",
@@ -471,7 +480,10 @@ test.describe("Page popover", () => {
   for (const dark of [false, true]) {
     test(`has no serious axe violations (${dark ? "dark" : "light"})`, async ({
       page,
+      browserName,
     }) => {
+      // axe's pass over the open popover crashed Gecko on every nightly.
+      test.skip(browserName === "firefox", GECKO_ROLE_CRASH);
       await open(page, "new", { dark });
       await openPopover(page);
       await expectNoSeriousA11yViolations(page, ['[role="dialog"]']);

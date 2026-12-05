@@ -73,6 +73,48 @@ since the previous tag.
 
 - Client only. Nothing to do.
 
+### Tests: the nightly Firefox shards and unit-run comparison go green
+
+#### Fixed
+
+- **Firefox shards ran without My documents or the share view.** Nightly's
+  `firefox` job started `make dev` without the `NEXT_PUBLIC_LIBRARY=1` and
+  `NEXT_PUBLIC_SHARES=1` that CI's chromium shards use, so every library
+  and share spec (about 40 a night) failed on a page that wasn't there. The
+  job now builds them the same way and warms `/library`.
+- **Gecko drops `clipboardData` from `new ClipboardEvent(...)`.** Every
+  synthetic paste in `markdown-paste-size`, `paste-rule-budget`,
+  `document-surfaces` and the two library image specs reached the editor
+  empty in Firefox. They now attach the DataTransfer as an own property,
+  as `helpers/clipboard-event.ts` already did.
+- **Playwright's Gecko crashes ("Page crashed") on some role reads.** The
+  Word count figures and the web Settings close check read the DOM
+  instead; the Page popover's axe tests skip in Firefox
+  (`GECKO_ROLE_CRASH`).
+- **Chromium-only checks skip in Firefox:** the stored visual baselines
+  (Linux Chromium pixels), the Persian-layout ⌘⇧F keys (CDP raw keys) and
+  the page fonts' layout-shift checks (Layout Instability API, CDP).
+- **Browser differences in the assertions:** the page font checks compare
+  `font-family` without quotes (Gecko quotes only where it must); the
+  300-table colspan paste allows Gecko twice the time (about 3× slower
+  than Chromium there), and the stored-table opens wait for the table
+  within 30 s, not 10 s for the editor (Gecko lays out 14,000 rows in
+  over 10 s on CI).
+- **Races a slow runner loses:** `toolbar-surfaces` reads the formatting
+  row by name (a selected paragraph also shows the selection bubble's
+  row, which has the same buttons); the Mermaid templates note is checked
+  for contrast once the submenu has faded in; the pathological Markdown
+  paste check gives each 64 KiB shape its own document (one document took
+  the run past Hocus's 2 MiB cap, turned read-only, and the next paste
+  never landed).
+- **`hocus-shares.test.ts` takedown failed with `SQLITE_BUSY` under
+  `--parallel`.** The test opened the operator's connection without the
+  10 s busy timeout `scripts/share-admin.ts` uses, so a takedown that met
+  Hocus's debounced store failed at once. Both share-admin suites now open
+  it as the CLI does (`openOperatorDb`).
+- The stress probe's links pass budget (8 ms) scales on CI like every
+  other time budget (`budget()`); it measured 9.9 ms on a nightly runner.
+
 ### Dependencies: DOMPurify 3.5 and cross-spawn 7.1.1 for two high advisories
 
 - **DOMPurify 3.4.17 → 3.5.0** (GHSA-hrxw-jjj6-2g2j): a nested `<form>`

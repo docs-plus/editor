@@ -72,13 +72,14 @@ const paste = (page: Page, value: string, shift = false) =>
         const data = new DataTransfer();
         data.setData("text/plain", text);
         const started = performance.now();
-        view.dom.dispatchEvent(
-          new ClipboardEvent("paste", {
-            clipboardData: data,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
+        // Gecko's ClipboardEvent constructor drops `clipboardData`
+        // (helpers/clipboard-event.ts): attach it as an own property.
+        const pasteEvent = new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+        });
+        Object.defineProperty(pasteEvent, "clipboardData", { value: data });
+        view.dom.dispatchEvent(pasteEvent);
         const blockMs = performance.now() - started;
         view.dom.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
         const check = () => {
@@ -238,6 +239,11 @@ test.describe("Markdown paste off the main thread", () => {
     // them does today: `fix/paste-rules-quadratic`.)
     const slowPlain = new Set(["deep lists", "unclosed <u>", "stray </u>"]);
     for (const [name, make] of LANDING.filter(([n]) => !slowPlain.has(n))) {
+      // A document of its own: Yjs keeps every reset paste's structs, and
+      // one document took the 8 KiB pastes and four of these past Hocus's
+      // 2 MiB cap; refused, it turns read-only and the next paste never
+      // lands (Firefox, slower than the refusal, met it every run).
+      await open(page);
       const { blockMs, decideMs } = await fastestPaste(
         page,
         make(CAP).slice(0, CAP),

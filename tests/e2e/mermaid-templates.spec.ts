@@ -239,6 +239,13 @@ test.describe("Mermaid templates (M17b)", () => {
         "Can’t insert in the title. Move the cursor to a paragraph.",
       );
     }
+    // The submenu fades in: contrast is read once it has (Gecko's axe run
+    // could land mid-fade and read the note half transparent).
+    await page
+      .locator('[data-slot="dropdown-menu-sub-content"]')
+      .evaluate((el) =>
+        Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)),
+      );
     await expectNoSeriousA11yViolations(page, [
       '[data-slot="dropdown-menu-sub-content"]',
     ]);
