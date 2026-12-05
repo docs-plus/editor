@@ -20,11 +20,21 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import {
+  bindLocalCopy,
+  createMemoryBackend,
+  LocalDocStore,
+} from "@/lib/offline/local-doc-store";
+import {
   DocumentGuard,
   inspectUpdate,
 } from "@/lib/security/hocus-document-guard";
 import { trimPendingDeletes } from "@/lib/security/pending-deletes";
 import { encodeStateWithoutPending } from "@/lib/security/sync-step2-pending";
+import {
+  type AcknowledgedClocks,
+  acknowledge,
+  deviceClocks,
+} from "@/lib/sync/acknowledged-clocks";
 import {
   encodeOverlapHint,
   followClientId,
@@ -33,8 +43,6 @@ import {
 } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
-  type AcknowledgedClocks,
-  acknowledge,
   squattedClock,
   unverifiedUpdate,
   verifyOnSync,
@@ -927,6 +935,120 @@ describe("a struct planted at someone's next clock (#414)", () => {
     } finally {
       done();
     }
+  });
+
+  it("a reload remembers the ids the device wrote under, so a long squat is caught (#422)", async () => {
+    const { server, viewer, send, reconnect, hints, done } = await hub();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      // A page load: Bob types, the server acknowledges, then he types more
+      // offline and the tab is discarded with the edits only on the device.
+      const bob = clientOf(BOB, fuzzBase());
+      const earlier: AcknowledgedClocks = new Map();
+      const saving = bindLocalCopy(bob, FUZZ_DOCUMENT, store, {
+        clientClocks: deviceClocks(bob, earlier),
+      });
+      await saving.hydrated;
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(9, "a"))),
+      ).toBe("ok");
+      acknowledge(bob, earlier);
+      paragraphText(bob).insert(10, "bc");
+      await saving.flush();
+      saving.destroy();
+      // Someone squats at his next clock with a run longer than those edits.
+      const attacker = squatter(BOB, Y.encodeStateAsUpdate(server));
+      expect(
+        await send(
+          captured(attacker, () => paragraphText(attacker).insert(0, "ZXZZ")),
+        ),
+      ).toBe("ok");
+      expect(text(server)).toBe("ZXZZsome texta");
+      // The next page load restores the copy under a fresh id.
+      const resumed = new Y.Doc();
+      resumed.clientID = LATE;
+      const acknowledged: AcknowledgedClocks = new Map();
+      const reload = bindLocalCopy(resumed, FUZZ_DOCUMENT, store, {
+        clientClocks: deviceClocks(resumed, acknowledged),
+      });
+      expect(await reload.hydrated).toBe(true);
+      reload.destroy();
+      expect(text(resumed)).toBe("some textabc");
+      // Its re-send from the acknowledged clock meets the squat.
+      expect(await reconnect(resumed, acknowledged)).toBe("update_overlap");
+      expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+      expect(
+        reissueClocks(resumed, hints[0], {
+          awareness: new Awareness(resumed),
+          acknowledged,
+        }),
+      ).not.toBeNull();
+      expect(await reconnect(resumed, acknowledged)).toBe("ok");
+      // Bob's offline edits land under a fresh id; the squatter's run at
+      // his clocks is deleted, and what it wrote past them stays.
+      for (const doc of [server, viewer, resumed])
+        expect(text(doc)).toBe("some textabcZZ");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  it("stored ids are saved with the session's own first, and acknowledged on sync", () => {
+    const doc = clientOf(LATE, fuzzBase());
+    const acknowledged: AcknowledgedClocks = new Map();
+    const clocks = deviceClocks(doc, acknowledged);
+    // Not written under yet: nothing of its own to remember.
+    expect(clocks.saved()).toEqual([]);
+    clocks.restore([
+      [BOB, 1],
+      [LATE, 9],
+    ]);
+    // Its own id is never taken in from an earlier page load.
+    expect([...acknowledged]).toEqual([[BOB, 1]]);
+    paragraphText(doc).insert(0, "Hi ");
+    expect(clocks.saved()).toEqual([
+      [LATE, 0],
+      [BOB, 1],
+    ]);
+    // The copy holds three of Bob's clocks; the sync carried them all.
+    const bob = clientOf(BOB, fuzzBase());
+    paragraphText(bob).insert(0, "abc");
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(bob));
+    acknowledge(doc, acknowledged);
+    expect(clocks.saved()).toEqual([
+      [LATE, 3],
+      [BOB, 3],
+    ]);
+  });
+
+  it("a stored id another live tab shows is re-issued by that tab, not this one", () => {
+    const tab = clientOf(LATE, fuzzBase());
+    const other = clientOf(BOB, fuzzBase());
+    paragraphText(other).insert(0, "Hi ");
+    Y.applyUpdate(tab, Y.encodeStateAsUpdate(other));
+    const acknowledged: AcknowledgedClocks = new Map();
+    deviceClocks(tab, acknowledged).restore([[BOB, 0]]);
+    const awareness = new Awareness(tab);
+    awareness.getStates().set(BOB, { user: { name: "Bob" } });
+    expect(
+      reissueClocks(
+        tab,
+        { client: BOB, clock: 0 },
+        { awareness, acknowledged },
+      ),
+    ).toBeNull();
+    // Once no live session shows it, it is this device's to re-issue.
+    awareness.getStates().delete(BOB);
+    expect(
+      reissueClocks(
+        tab,
+        { client: BOB, clock: 0 },
+        { awareness, acknowledged },
+      ),
+    ).not.toBeNull();
+    expect(text(tab)).toBe("Hi some text");
+    awareness.destroy();
   });
 
   it("frames that landed before a disconnect pass the re-send", async () => {

@@ -3,6 +3,11 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import {
+  type AcknowledgedClocks,
+  acknowledge,
+  GIVEN_UP,
+} from "@/lib/sync/acknowledged-clocks";
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
@@ -31,12 +36,15 @@ import {
  * items there are a `placement` conflict, refused with a hint, and the
  * session re-issues them (`overlap-recovery.ts`).
  *
- * An id it holds more of than the server without having written it (an
- * earlier page load's offline edits, from the device copy) has no
- * acknowledged clock, so everything the server holds of it is sent again.
- * Left uncaught: a squat at least as long as such offline edits, which
- * leaves the server ahead of the copy, as it is for any id someone else
- * kept writing under.
+ * The ids earlier page loads on this device wrote under are stored with
+ * the device copy, with their acknowledged clocks (`acknowledged-clocks.ts`,
+ * #422), and a page load restored from it checks them as its own: a squat
+ * at one of them is caught however long it runs. An id it holds more of
+ * than the server without a stored clock (a copy saved before #422) has no
+ * acknowledged clock, so everything the server holds of it is sent again;
+ * a squat at least as long as its offline edits leaves the server ahead of
+ * the copy and goes uncaught there, as for any id someone else kept
+ * writing under.
  *
  * The re-send stops at what the server holds: past that, the session's
  * sync step 2 already sends its items, and a run reaching past a clock the
@@ -49,9 +57,6 @@ import {
  * ({@link squattedClock}). If they aren't, it re-issues its clocks from
  * there at once and sends the server a delete over the squatted ones.
  */
-
-/** Clock the server last acknowledged, per client id this session wrote. */
-export type AcknowledgedClocks = Map<number, number>;
 
 /** y-protocols' message type and sync steps. */
 const MESSAGE_SYNC = 0;
@@ -87,11 +92,6 @@ function serverStateVector(
   } catch {
     return null;
   }
-}
-
-/** After every acknowledgement: what the server now holds of `doc`'s own id. */
-export function acknowledge(doc: Y.Doc, clocks: AcknowledgedClocks): void {
-  clocks.set(doc.clientID, Y.getState(doc.store, doc.clientID));
 }
 
 /**
@@ -166,8 +166,7 @@ function endingAt(struct: Y.Item | Y.GC, to: number): Y.Item | Y.GC {
 
 /** Whether `client` is an id this session wrote under and still holds. */
 const wroteUnder = (doc: Y.Doc, clocks: AcknowledgedClocks, client: number) =>
-  client === doc.clientID ||
-  (clocks.get(client) ?? Number.MAX_SAFE_INTEGER) < Number.MAX_SAFE_INTEGER;
+  client === doc.clientID || (clocks.get(client) ?? GIVEN_UP) < GIVEN_UP;
 
 /**
  * Whether an update (V1) holds only one client's structs, under an id

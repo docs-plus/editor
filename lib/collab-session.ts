@@ -16,15 +16,16 @@ import {
   removeLocalCopy,
 } from "@/lib/offline";
 import {
+  type AcknowledgedClocks,
+  deviceClocks,
+} from "@/lib/sync/acknowledged-clocks";
+import {
   followClientId,
   type OverlapHint,
   parseOverlapHint,
 } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
-import {
-  type AcknowledgedClocks,
-  verifyOnSync,
-} from "@/lib/sync/overlap-verify";
+import { verifyOnSync } from "@/lib/sync/overlap-verify";
 import {
   RETRYABLE_CLOSE_REASONS,
   RETRYABLE_STABLE_MS,
@@ -373,7 +374,12 @@ function attachWithLocalCopy(entry: Entry, name: string): void {
   // Every binding of this session saves with the generation it began with,
   // so a removal while the copy is still read also stops the rebind below.
   const generation = store.generation(name);
-  entry.binding = bindLocalCopy(entry.doc, name, store, { generation });
+  // The ids earlier page loads wrote under come back with the copy (#422).
+  const clientClocks = deviceClocks(entry.doc, entry.acknowledged);
+  entry.binding = bindLocalCopy(entry.doc, name, store, {
+    generation,
+    clientClocks,
+  });
   const timeout = setTimeout(() => {
     if (attached) return;
     // Too slow: connect without the copy; saves merge into it, so its
@@ -382,6 +388,7 @@ function attachWithLocalCopy(entry: Entry, name: string): void {
     entry.binding = bindLocalCopy(entry.doc, name, store, {
       hydrate: false,
       generation,
+      clientClocks,
     });
     attach();
   }, HYDRATE_TIMEOUT_MS);

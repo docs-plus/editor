@@ -3,8 +3,12 @@ import type { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { anchorKey, COMMENT_ORIGIN, COMMENTS_ROOT } from "@/lib/comments/model";
+import {
+  type AcknowledgedClocks,
+  GIVEN_UP,
+  inherited,
+} from "@/lib/sync/acknowledged-clocks";
 import { followClientId, type OverlapHint } from "@/lib/sync/overlap-hint";
-import type { AcknowledgedClocks } from "@/lib/sync/overlap-verify";
 
 /**
  * Recovery from a squatted client id (#414), on the server's overlap hint
@@ -60,9 +64,9 @@ function freshClientId(doc: Y.Doc): number {
  * Whether the hinted clocks belong to this session to re-issue: an id it
  * wrote under (its own, or one the server acknowledged), or an id no other
  * live session shows in awareness (an earlier session's, from the device
- * copy). Another open tab re-issues its own; re-issuing them here too would
- * copy them twice. Awareness isn't authenticated either, so it never
- * overrides an id this session wrote.
+ * copy, stored clocks or not). Another open tab re-issues its own;
+ * re-issuing them here too would copy them twice. Awareness isn't
+ * authenticated either, so it never overrides an id this session wrote.
  */
 function ownsClient(
   doc: Y.Doc,
@@ -70,8 +74,9 @@ function ownsClient(
   awareness: Awareness | null,
   acknowledged: AcknowledgedClocks | undefined,
 ) {
-  if (client === doc.clientID || acknowledged?.has(client) || !awareness)
-    return true;
+  const wrote =
+    acknowledged?.has(client) === true && !inherited(acknowledged, client);
+  if (client === doc.clientID || wrote || !awareness) return true;
   return client === awareness.clientID || !awareness.getStates().has(client);
 }
 
@@ -79,7 +84,7 @@ export type ReissueOptions = {
   /** The session's presence: it follows a new id, and shows other tabs' ids. */
   awareness?: Awareness | null;
   /**
-   * The session's acknowledged clocks (`overlap-verify.ts`): the ids it
+   * The session's acknowledged clocks (`acknowledged-clocks.ts`): the ids it
    * wrote under, which are its own to re-issue whatever awareness shows.
    * The hinted client is given up, so a reconnect never sends its items
    * again.
@@ -121,7 +126,7 @@ export function reissueClocks(
   );
   gaveUp.add(client);
   givenUp.set(doc, gaveUp);
-  acknowledged?.set(client, Number.MAX_SAFE_INTEGER);
+  acknowledged?.set(client, GIVEN_UP);
   if (client === doc.clientID) {
     doc.clientID = next;
     if (awareness) followClientId(awareness, doc);
