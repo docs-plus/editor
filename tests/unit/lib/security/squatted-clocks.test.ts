@@ -1843,7 +1843,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(text(bob)).toBe("Hi some text");
 
         expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         // The server's delete set never reached his own text.
         expect(text(bob)).toBe("Hi some text");
@@ -1875,7 +1875,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
           "update_overlap",
         );
-        expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 1, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         // The server's sync step 2 never reached his own text.
         expect(text(resumed.doc)).toBe("some textaHi ");
@@ -1908,7 +1908,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       expect(await send(gcPlant(BOB, 1, 1))).toBe("ok");
       const typed = captured(bob, () => paragraphText(bob).insert(10, "bc"));
       expect(await send(typed)).toBe("update_overlap");
-      expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+      expect(hints).toEqual([{ client: BOB, clock: 1, kind: "gc" }]);
       expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
 
       reissueClocks(bob, hints[0]);
@@ -1945,7 +1945,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(text(bob)).toBe("Hi some text");
 
         expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         reissueClocks(bob, hints[0], { acknowledged });
         expect(await reconnect(bob, acknowledged)).toBe("ok");
@@ -1976,7 +1976,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(text(bob)).toBe("Hi some text");
 
         expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         reissueClocks(bob, hints[0], { acknowledged });
         expect(await reconnect(bob, acknowledged)).toBe("ok");
@@ -2134,7 +2134,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
       // From the text node holding "hello", the first of the clocks the
       // delete collected there, not from his first clock.
-      expect(hints).toEqual([{ client: BOB, clock: hello - 1 }]);
+      expect(hints).toEqual([{ client: BOB, clock: hello - 1, kind: "gc" }]);
       const before = Y.encodeStateAsUpdate(server).byteLength;
       const next = reissueClocks(bob, hints[0]) as number;
       // The text node, "hello" and "!".
@@ -2281,7 +2281,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       expect(text(bob)).toBe("Hi some text");
 
       expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-      expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+      expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
       expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
       reissueClocks(bob, hints[0], { acknowledged });
       expect(await reconnect(bob, acknowledged)).toBe("ok");
@@ -2418,4 +2418,123 @@ describe("a page reload with offline edits meets other collected plants (#421, #
           done();
         }
       });
+});
+
+describe("a collected hint at an id the session never wrote (#428)", () => {
+  const FORGED = 5555;
+  /** A tab holding a forged map entry an old device copy kept. */
+  function withForgedEntry(): Y.Doc {
+    const doc = clientOf(3101, fuzzBase());
+    const forger = clientOf(FORGED, fuzzBase());
+    forger.getMap("meta").set("level", 5);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(forger));
+    return doc;
+  }
+
+  it("is not re-issued, whatever its lock says", async () => {
+    const tab = withForgedEntry();
+    const acknowledged: AcknowledgedClocks = new Map();
+    deviceClocks(tab, acknowledged, tabLocks(new FakeLocks()));
+    const awareness = new Awareness(tab);
+    const hint: OverlapHint = { client: FORGED, clock: 0, kind: "gc" };
+    // Its lock is free and no session shows it: claimed...
+    expect(await claimClientId(tab, acknowledged, FORGED, awareness)).toBe(
+      true,
+    );
+    // ...but this session never wrote under it, nor did its copy.
+    expect(reissueClocks(tab, hint, { awareness, acknowledged })).toBeNull();
+    expect(tab.clientID).toBe(3101);
+    expect(tab.store.clients.has(FORGED)).toBe(true);
+    awareness.destroy();
+  });
+
+  it("an id the device copy stored is still re-issued, with or without its lock", async () => {
+    for (const device of [new FakeLocks(), null]) {
+      const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+      const { send, done } = await hub();
+      try {
+        await discardedLoad(store, device, send, "bc");
+      } finally {
+        done();
+      }
+      const [tab] = await restoredTabs(store, device, [LATE]);
+      const awareness = new Awareness(tab.doc);
+      await claimClientId(tab.doc, tab.acknowledged, BOB, awareness);
+      expect(
+        reissueClocks(
+          tab.doc,
+          { client: BOB, clock: 1, kind: "gc" },
+          { awareness, acknowledged: tab.acknowledged },
+        ),
+      ).not.toBeNull();
+      expect(text(tab.doc)).toBe("some textabc");
+      awareness.destroy();
+    }
+  });
+
+  it("trade-off: a gc plant at an id from a copy saved before #422 is left alone", async () => {
+    const { send, reconnect, hints, done } = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      await discardedLoad(store, device, send, "Hi ", true);
+      expect(await send(gcPlant(BOB, 1, 1))).toBe("ok");
+      const [resumed] = await restoredTabs(store, device, [LATE]);
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
+        "update_overlap",
+      );
+      expect(hints).toEqual([{ client: BOB, clock: 1, kind: "gc" }]);
+      // The copy stored no ids: Bob's earlier id looks like a forged one.
+      const awareness = new Awareness(resumed.doc);
+      expect(
+        await claimClientId(resumed.doc, resumed.acknowledged, BOB, awareness),
+      ).toBe(true);
+      expect(
+        reissueClocks(resumed.doc, hints[0], {
+          awareness,
+          acknowledged: resumed.acknowledged,
+        }),
+      ).toBeNull();
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
+        "update_overlap",
+      );
+      awareness.destroy();
+    } finally {
+      done();
+    }
+  });
+
+  it("a placement hint there is re-issued as before", async () => {
+    const tab = withForgedEntry();
+    const acknowledged: AcknowledgedClocks = new Map();
+    deviceClocks(tab, acknowledged, tabLocks(null));
+    const awareness = new Awareness(tab);
+    await claimClientId(tab, acknowledged, FORGED, awareness);
+    expect(
+      reissueClocks(
+        tab,
+        { client: FORGED, clock: 0 },
+        { awareness, acknowledged },
+      ),
+    ).not.toBeNull();
+    awareness.destroy();
+  });
+
+  it("the server's gc hint says so; its others don't", () => {
+    for (const hint of [
+      { client: 1, clock: 2, kind: "gc" as const },
+      { client: 1, clock: 2 },
+    ])
+      expect(parseOverlapHint(encodeOverlapHint(hint))).toEqual(hint);
+    expect(
+      parseOverlapHint(
+        JSON.stringify({
+          type: "tinydocy:update_overlap",
+          client: 1,
+          clock: 2,
+          kind: "placement",
+        }),
+      ),
+    ).toEqual({ client: 1, clock: 2 });
+  });
 });

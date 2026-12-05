@@ -1038,7 +1038,13 @@ export class DocumentGuard implements Extension {
       kind,
     });
     if (kind === "placement" || kind === "content" || kind === "gc")
-      connection?.sendStateless?.(encodeOverlapHint({ client, clock }));
+      connection?.sendStateless?.(
+        encodeOverlapHint({
+          client,
+          clock,
+          ...(kind === "gc" ? { kind } : {}),
+        }),
+      );
     throw UPDATE_OVERLAP;
   }
 
