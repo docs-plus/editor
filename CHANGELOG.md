@@ -26,14 +26,30 @@ since the previous tag.
     re-send and receive check cover them: the squat is refused with a hint
     and the offline edits move to a fresh id, as for a live squat.
   - Bounded: the 32 most recent ids per document (`OFFLINE_MAX_CLIENT_IDS`),
-    merged across tabs, versioned, and read as none when malformed. They go
-    with the copy on expiry, removal and "Delete offline copies", and
-    `NEXT_PUBLIC_OFFLINE_CACHE=0` still deletes everything.
-  - Another open tab may still write under a stored id, so the session
-    re-issues one only while no live session shows it in awareness, as for
-    an earlier session's id before.
+    merged across tabs, versioned, and read as none when malformed. An
+    older tab's save keeps ids newer tabs wrote; given-up ids go first when
+    the list is full. They go with the copy on expiry, removal and "Delete
+    offline copies", and `NEXT_PUBLIC_OFFLINE_CACHE=0` still deletes
+    everything.
+  - One session per device owns each id, decided by a Web Lock
+    (`tinydocy-client/<document>/<id>`, `lib/sync/client-locks.ts`), not by
+    awareness. A session holds the lock of every id it writes under and
+    takes one before treating a stored id as its own, so two tabs restoring
+    the same copy (browser session restore) never re-issue an id twice, and
+    presence someone fakes under a closed tab's id can't stop its recovery.
+    A session whose lock request is refused leaves that id to the tab that
+    holds it. The locks go when the session closes.
+  - Earlier page loads' ids with no stored clock (copies from before this
+    change) follow the same rule: re-issued only once their lock is taken.
+  - An acknowledgement that moves a stored clock asks for a save (debounced
+    with the copy's other saves), so a reload doesn't send again what the
+    server holds.
 - A copy saved before this change carries no ids, so the first reload of it
   is covered only as before; ids written from then on are kept.
+- Without Web Locks (Lockdown Mode, Safari before 15.4) a session owns only
+  the ids it wrote itself: stored ids go unchecked, as before this change,
+  rather than being re-issued by two tabs.
+- The desktop app keeps its awareness rule for now; it has no stored ids.
 
 #### Deploy
 
