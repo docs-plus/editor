@@ -174,7 +174,9 @@ describe("two windows typing first into one empty paragraph", () => {
       });
       for (const site of open.splice(0)) site.destroy();
     }
-  });
+    // 300 schedules: under 1 s alone, past bun's 5 s default when CI runs
+    // the unit files in parallel. Work-bound, not a time budget.
+  }, 30_000);
 
   it("keep both words whole, and one window's marks on its own word", () => {
     const sites = twoSites();
