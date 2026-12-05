@@ -79,6 +79,7 @@ import { t } from "@/lib/i18n/t-core";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import { PROSE_TYPING_ATTRIBUTES } from "@/lib/prose-typing";
 import { createSchemaGuard, type SchemaGuardState } from "@/lib/schema-guard";
+import type { CopyOutcome, CopyProgress } from "@/lib/tab-copy";
 import { stylesApplied } from "@/lib/styles-applied";
 import { setTheme } from "@/lib/theme";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
@@ -149,6 +150,16 @@ interface DocumentEditorProps {
    * lineage loads later) and its role may change (a share turned view-only).
    */
   comments?: DocumentComments;
+  /**
+   * Copy to a new document (#431), offered when the server refuses the
+   * document for its size: the host copies `doc`'s content into a new
+   * document and opens it. Hosts that can't make one pass none.
+   */
+  onCopyToNewDocument?: (
+    documentId: string,
+    doc: Y.Doc,
+    onProgress: (progress: CopyProgress) => void,
+  ) => Promise<CopyOutcome>;
 }
 
 type DocumentEditorContentProps = DocumentEditorProps & {
@@ -271,6 +282,7 @@ function DocumentEditorContent({
   serverSynced,
   comments,
   readOnlyReason,
+  onCopyToNewDocument,
 }: DocumentEditorContentProps) {
   const isMobile = useIsBreakpoint();
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -597,7 +609,16 @@ function DocumentEditorContent({
             }
           />
         )}
-        {reason && <DocumentNotice reason={reason} />}
+        {reason && (
+          <DocumentNotice
+            reason={reason}
+            onCopy={
+              onCopyToNewDocument &&
+              ((onProgress) =>
+                onCopyToNewDocument(documentId, ydoc, onProgress))
+            }
+          />
+        )}
         {/* Spec M15, lazy on idle (the contract's continue amendment). */}
         {!toolbarOff && editor && (
           <ContinueChipLoader

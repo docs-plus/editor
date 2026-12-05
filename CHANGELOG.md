@@ -66,6 +66,48 @@ since the previous tag.
   window briefly shows its word twice before the delete arrives. The
   final text was right in every run.
 
+### Fixed: a document over the size limit can be copied to a new one (#431)
+
+#### Fixed
+
+- **Paste-and-clear left a document read-only for good:** every deleted
+  paragraph stays in a document as a tombstone of about 19 bytes (Yjs keeps
+  it so concurrent and offline edits merge), so repeated paste-and-clear
+  cycles took a document past `MAX_DOC_SIZE_BYTES` with almost no content
+  left (40 cycles of an 8 KiB paste of one-word lines store 2 MiB, 0.1 KiB
+  of it content). The server refused it and nothing said what to do.
+  - The size notice now offers **Copy to a new document** in the sandbox
+    (`lib/tab-copy.ts`, a lazy chunk). The content, cloned without its
+    history and without its comments (they stay with the original), is
+    written under a new document id. It is listed as a tab, right after its
+    source, only once the server acknowledged it, so no visitor opens it
+    half-made; it opens, with keyboard focus in it, if its source is still
+    the open tab, and is announced either way.
+  - One copy per document at a time: trying again, or the notice shown
+    again, resumes it rather than making a second one.
+  - Its deadline is 20 s for the new document's first sync; past that, the
+    copy fails and nothing is listed. An upload already under way is never
+    failed on time alone: past 20 s the notice says "Still saving the
+    copy…" and waits until the server acknowledges it, refuses it, or the
+    connection drops. Offline, it fails at once and says so. The tab limit
+    and a refusal also keep the source open and say so.
+  - The cap still counts history: tombstones are real memory and storage,
+    and a cap on content alone would let anyone grow a document without
+    bound by inserting and deleting. `bun scripts/measure-paste-clear-growth.ts`
+    shows the split.
+  - `DocumentIndex.create` takes an optional `id`, for a document written
+    before it is listed; every implementation and both contract suites
+    cover it.
+  - A given id is listed only when it is a new-document UUID
+    (`lib/platform/document-id.ts`), so no caller can list a system
+    document or an arbitrary name through `create`.
+  - A copy whose rejoin the server turns away after the write ends as
+    offline and keeps the written copy, rather than failing it.
+  - In dark mode the notice's text is dark on its light red background
+    (about 6.9:1; light text there was 2.8:1).
+  - Editor chunk group +412 B gz (ledger line in
+    `scripts/check-editor-chunk-size.ts`).
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
