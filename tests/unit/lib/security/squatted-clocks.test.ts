@@ -61,6 +61,7 @@ import {
 import {
   encodeSyncCheck,
   encodeSyncChecked,
+  parseSyncCheck,
   SYNC_CHECK_MAX_PAYLOAD,
   syncCheckNonce,
 } from "@/lib/sync/sync-check";
@@ -2477,11 +2478,11 @@ function hocusStateless(payload: string): Uint8Array {
 }
 
 /** Hocus's acknowledgement of an applied update (sync status, type 8). */
-function hocusApplied(): Uint8Array {
+function hocusApplied(applied = true): Uint8Array {
   const encoder = encoding.createEncoder();
   encoding.writeVarString(encoder, FUZZ_DOCUMENT);
   encoding.writeVarUint(encoder, 8);
-  encoding.writeVarInt(encoder, 1);
+  encoding.writeVarInt(encoder, applied ? 1 : 0);
   return encoding.toUint8Array(encoder);
 }
 
@@ -2506,12 +2507,15 @@ type Outgoing =
  * `queue`: updates made while disconnected wait, as HocuspocusProvider's
  * socket queues them, and go out on the next connect after its count is
  * reset to 1, ahead of the session's sync step 2.
+ *
+ * `readOnly`: the server refuses every update without closing, as Hocus
+ * does on a read-only connection, and still echoes checks.
  */
 function liveTab(
   h: Hub,
   doc: Y.Doc,
   acknowledged: AcknowledgedClocks = new Map(),
-  { queue = false, oldServer = false } = {},
+  { queue = false, oldServer = false, readOnly = false } = {},
 ) {
   type Listener = (payload: never) => void;
   const listeners = new Map<string, Set<Listener>>();
@@ -2626,6 +2630,7 @@ function liveTab(
     });
     connection = own;
     provider.isSynced = false;
+    emit("open", {});
     provider.setUnsynced(1);
     outbox = queued;
     queued = [];
@@ -2641,6 +2646,10 @@ function liveTab(
       }
       if (item.kind === "stateless") {
         if (!oldServer) await h.frame(hocusStateless(item.payload), connection);
+        continue;
+      }
+      if (readOnly) {
+        provider.onMessage({ data: hocusApplied(false) });
         continue;
       }
       const result = await h.send(item.update, connection);
@@ -2665,6 +2674,15 @@ function liveTab(
     reconnect,
     /** Frames sent and not handled yet. */
     pending: () => outbox.length,
+    /** The nonces of the checks sent and not handled yet. */
+    checks: () =>
+      outbox.flatMap((item) => {
+        const nonce =
+          item.kind === "stateless" ? parseSyncCheck(item.payload) : null;
+        return nonce ? [nonce] : [];
+      }),
+    /** A detach and attach on an open socket: it opens, with no close. */
+    reattach: () => emit("open", {}),
     disconnect: () => close(""),
     /** As `collab-session` recovers from a hinted refusal, then rejoins. */
     async recover(): Promise<Sent> {
@@ -3022,6 +3040,53 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
       expect(text(bob)).toBe("some text");
     } finally {
       tab.stop();
+      h.done();
+    }
+  });
+
+  it("a check from before a detach and attach is never answered after it", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      await lostAcknowledgement(h, tab);
+      const before = tab.acknowledged.get(BOB);
+      await tab.connect();
+      const [nonce] = tab.checks();
+      expect(nonce).toBeString();
+      // Its refusal's close is lost while detached; the check is answered
+      // on the next connection.
+      tab.reattach();
+      tab.provider.onMessage({
+        data: hocusStateless(encodeSyncChecked(nonce)),
+      });
+      expect(text(bob)).toBe("Hi some text");
+      expect(tab.acknowledged.get(BOB)).toBe(before);
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("an echo after a refusal on a read-only connection acknowledges nothing", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const acknowledged: AcknowledgedClocks = new Map();
+    const tab = liveTab(h, bob, acknowledged);
+    const viewer = liveTab(h, bob, acknowledged, { readOnly: true });
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      const before = acknowledged.get(BOB);
+      tab.disconnect();
+      tab.stop();
+      // Demoted to a viewer while offline: the re-send is refused, the
+      // check still echoed.
+      paragraphText(bob).insert(0, "a");
+      expect(await viewer.reconnect()).toBe("ok");
+      expect(text(h.server)).toBe("some text");
+      expect(acknowledged.get(BOB)).toBe(before);
+    } finally {
+      viewer.stop();
       h.done();
     }
   });

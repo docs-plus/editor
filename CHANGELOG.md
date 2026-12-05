@@ -57,6 +57,10 @@ since the previous tag.
     frames: the provider's count reached 0 with frames still in flight, so
     a frame lost with the socket could be recorded as acknowledged and a
     squat at its clocks went uncaught.
+  - An echo after a refused frame (a read-only connection refuses without
+    closing) acknowledges nothing, and every open, not only a close,
+    forgets the checks before it, so a check sent before a detach and
+    attach is never answered on the next connection.
   - The guard answers at most 20 checks a minute per connection and
     ignores malformed ones, logging `ws_sync_check_refused` once per
     document per window. It never relays them.
@@ -77,7 +81,10 @@ since the previous tag.
   honest lost-acknowledgement case. Only an authenticated client id (the
   per-device secret proposal in #428, an owner decision) tells them apart.
   Guessing the placement means guessing where they typed offline (typing on
-  at the end of their own text is predictable).
+  at the end of their own text is predictable). #442 proposes closing it
+  for offline clocks without one.
+- A Hocus rolled back without the bundle never echoes checks, so every
+  editor pauses after a reconnect (#443).
 - A `gc` plant at an id from a copy saved before #422 (it stored no ids):
   the session can't tell it from a forged entry, so it no longer re-issues
   it, and the document pauses after five refusals until a reload. Such

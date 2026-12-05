@@ -523,6 +523,11 @@ export function verifyOnSync(
   let unacked: number | null = null;
   /** Holds that timed out in a row, without an echo. */
   let unanswered = 0;
+  /**
+   * The server refused a frame since the last echo without closing (a
+   * read-only connection): the next echo doesn't prove its frames applied.
+   */
+  let refused = false;
   /** A frame the server will acknowledge went out. */
   const counted = () => {
     if (unacked !== null) unacked += 1;
@@ -609,16 +614,23 @@ export function verifyOnSync(
     const check = checks[index];
     checks = checks.slice(index + 1);
     unanswered = 0;
-    // Every frame sent before the check was applied.
-    acknowledge(doc, clocks, check.upTo);
-    if (checks.length === 0) {
-      unacked = check.sentAfter;
-      if (unacked === 0 && provider.isSynced) acknowledge(doc, clocks);
+    if (refused) {
+      // Handled, not all applied: acknowledge nothing until a clean echo.
+      refused = false;
+      unacked = null;
+    } else {
+      // Every frame sent before the check was applied.
+      acknowledge(doc, clocks, check.upTo);
+      if (checks.length === 0) {
+        unacked = check.sentAfter;
+        if (unacked === 0 && provider.isSynced) acknowledge(doc, clocks);
+      }
     }
     // The re-send passed: its clocks are this session's own.
     if (hold?.nonce === nonce) endHold(true);
   };
   const onStatus = (applied: boolean) => {
+    if (!applied) refused = true;
     // Not applied, or more acknowledgements than frames: stop counting
     // until the next echo.
     if (!applied || unacked === 0) unacked = null;
@@ -688,10 +700,13 @@ export function verifyOnSync(
     if (number === 0 && provider.isSynced) acknowledge(doc, clocks);
   };
   // Refused, or the socket dropped: the rejoin's sync step 2 brings them.
+  // Also on every open: a detach and attach emits no close, and a check
+  // from before it must not be answered on the new connection.
   const onClose = () => {
     endHold(false);
     checks = [];
     unacked = null;
+    refused = false;
   };
   const own = Object.getOwnPropertyDescriptor(provider, "onMessage");
   if (canHold) {
@@ -701,6 +716,7 @@ export function verifyOnSync(
     provider.on("message", onMessage);
     provider.on("unsyncedChanges", onCount);
   }
+  provider.on("open", onClose);
   provider.on("close", onClose);
   provider.on("destroy", onClose);
   return () => {
@@ -718,6 +734,7 @@ export function verifyOnSync(
         else delete current.onMessage;
       }
     }
+    provider.off("open", onClose);
     provider.off("close", onClose);
     provider.off("destroy", onClose);
   };
