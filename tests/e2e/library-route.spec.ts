@@ -309,13 +309,14 @@ test.describe("library images (W11 wiring)", () => {
       const data = new DataTransfer();
       if (blob)
         data.items.add(new File([blob], "green.png", { type: "image/png" }));
-      target.dispatchEvent(
-        new ClipboardEvent("paste", {
-          clipboardData: data,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      // Gecko's ClipboardEvent constructor drops `clipboardData`
+      // (helpers/clipboard-event.ts): attach it as an own property.
+      const pasteEvent = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(pasteEvent, "clipboardData", { value: data });
+      target.dispatchEvent(pasteEvent);
     });
     const image = editor(page).locator("img").first();
     await expect(image).toBeVisible({ timeout: 15_000 });
