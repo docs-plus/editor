@@ -263,7 +263,12 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
     {
       canWrite = () => true,
       maxFillBytes = TABLE_FILL_CLIENT_MAX_BYTES,
-    }: { canWrite?: () => boolean; maxFillBytes?: number } = {},
+      editable = true,
+    }: {
+      canWrite?: () => boolean;
+      maxFillBytes?: number;
+      editable?: boolean;
+    } = {},
   ): Promise<Opened> {
     const updates: Uint8Array[] = [];
     ydoc.on("update", (update: Uint8Array, origin: unknown) => {
@@ -273,6 +278,7 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
     document.body.append(element);
     const editor = new Editor({
       element,
+      editable,
       extensions: extensionsFor(ydoc, canWrite, undefined, maxFillBytes),
     });
     editors.push(editor);
@@ -804,6 +810,19 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
         maxFillBytes: LIMIT,
       });
       expect(small.view.dom.querySelector(".table-locked-note")).toBeNull();
+    });
+
+    it("shows the note in a window opened read-only too", async () => {
+      // Tiptap draws the table view whatever the window can do; only
+      // column resizing needs an editable window.
+      const { editor } = await open(lockedDoc(), {
+        maxFillBytes: LIMIT,
+        editable: false,
+      });
+      expect(editor.isEditable).toBe(false);
+      expect(
+        editor.view.dom.querySelector(".table-locked-note")?.textContent,
+      ).toContain("This table is incomplete");
     });
 
     it("shows the note in the catalog's words once it loads", async () => {

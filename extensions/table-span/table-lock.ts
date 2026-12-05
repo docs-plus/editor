@@ -237,6 +237,13 @@ const maxFill = (state: EditorState): number | undefined =>
  * prosemirror-tables would fix it a step per short row or per cell (52 s
  * for 3,000 widths), and write that past the editor's share; Hocus sets
  * them on load (`lib/table-fill-load.ts`).
+ *
+ * The skip covers the whole transaction: prosemirror-tables 1.8.5 fixes
+ * every changed table in one call and exports no per-table fix. Another
+ * table changed in the same transaction then goes unfixed by it. The
+ * guard fills a small ragged one itself, so only an empty table
+ * (`zero_sized`, which prosemirror-tables deletes) waits for the next
+ * change that leaves such a table alone.
  */
 function leavesAsStored(old: PMNode, cur: PMNode, max?: number): boolean {
   let found = false;
@@ -297,9 +304,6 @@ function lockPlugins(plugins: Plugin[]): Plugin[] {
  * Tiptap's table view, with a note on a locked table: its layout can't
  * change until Hocus fills it on a later load. Out of the content, so it
  * never reaches the document, and read with the table (`role="note"`).
- * Tiptap draws this view only in a window that could resize columns when
- * it opened, so a window opened read-only (which changes no layout
- * anyway) shows the locked table without the note.
  */
 export class LockedTableView extends TableView {
   private note: HTMLElement | null = null;
