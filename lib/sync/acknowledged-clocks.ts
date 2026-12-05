@@ -28,6 +28,8 @@ type DeviceSide = {
   elsewhere: Set<number>;
   /** Without Web Locks: hinted ids no live session shows in awareness. */
   adopted: Set<number>;
+  /** Every id the copy stored, taken in or not (#428). */
+  stored: Set<number>;
   /** Asks the device copy for a save (the clocks moved). */
   changed: () => void;
 };
@@ -53,6 +55,21 @@ export function ownsClientId(
     !!side?.adopted.has(client)
   );
 }
+
+/**
+ * Whether this session or the device copy it restored ever wrote under
+ * `client`: its own id, an id it holds clocks for (written, taken in or
+ * given up), or an id the copy stored (#428). Copies saved before #422
+ * stored none.
+ */
+export const knownClientId = (
+  doc: Y.Doc,
+  clocks: AcknowledgedClocks,
+  client: number,
+): boolean =>
+  client === doc.clientID ||
+  clocks.has(client) ||
+  (sides.get(clocks)?.stored.has(client) ?? false);
 
 /** Whether this session took `client` in from the device copy (#422). */
 export const restoredClientId = (clocks: AcknowledgedClocks, client: number) =>
@@ -134,6 +151,7 @@ export function deviceClocks(
     restored: new Set(),
     elsewhere: new Set(),
     adopted: new Set(),
+    stored: new Set(),
     changed: () => {},
   };
   sides.set(clocks, side);
@@ -163,6 +181,7 @@ export function deviceClocks(
       return { own, restored };
     },
     async restore(stored: ClientClocks) {
+      for (const [client] of stored) side.stored.add(client);
       if (!locks.supported) return;
       const fresh = stored.filter(
         ([client]) => client !== doc.clientID && !clocks.has(client),

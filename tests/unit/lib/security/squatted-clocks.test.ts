@@ -16,6 +16,8 @@
  */
 import { describe, expect, it, spyOn } from "bun:test";
 
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
@@ -38,6 +40,7 @@ import {
   deviceClocks,
 } from "@/lib/sync/acknowledged-clocks";
 import { ClientLocks } from "@/lib/sync/client-locks";
+import { HOLD_TIMEOUT_MS, splitDeletes } from "@/lib/sync/held-deletes";
 import {
   encodeOverlapHint,
   followClientId,
@@ -1843,7 +1846,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(text(bob)).toBe("Hi some text");
 
         expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         // The server's delete set never reached his own text.
         expect(text(bob)).toBe("Hi some text");
@@ -1875,7 +1878,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
           "update_overlap",
         );
-        expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 1, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         // The server's sync step 2 never reached his own text.
         expect(text(resumed.doc)).toBe("some textaHi ");
@@ -1908,7 +1911,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       expect(await send(gcPlant(BOB, 1, 1))).toBe("ok");
       const typed = captured(bob, () => paragraphText(bob).insert(10, "bc"));
       expect(await send(typed)).toBe("update_overlap");
-      expect(hints).toEqual([{ client: BOB, clock: 1 }]);
+      expect(hints).toEqual([{ client: BOB, clock: 1, kind: "gc" }]);
       expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
 
       reissueClocks(bob, hints[0]);
@@ -1945,7 +1948,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(text(bob)).toBe("Hi some text");
 
         expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         reissueClocks(bob, hints[0], { acknowledged });
         expect(await reconnect(bob, acknowledged)).toBe("ok");
@@ -1976,7 +1979,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
         expect(text(bob)).toBe("Hi some text");
 
         expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
         expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
         reissueClocks(bob, hints[0], { acknowledged });
         expect(await reconnect(bob, acknowledged)).toBe("ok");
@@ -2134,7 +2137,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
       // From the text node holding "hello", the first of the clocks the
       // delete collected there, not from his first clock.
-      expect(hints).toEqual([{ client: BOB, clock: hello - 1 }]);
+      expect(hints).toEqual([{ client: BOB, clock: hello - 1, kind: "gc" }]);
       const before = Y.encodeStateAsUpdate(server).byteLength;
       const next = reissueClocks(bob, hints[0]) as number;
       // The text node, "hello" and "!".
@@ -2281,7 +2284,7 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       expect(text(bob)).toBe("Hi some text");
 
       expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
-      expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+      expect(hints).toEqual([{ client: BOB, clock: 0, kind: "gc" }]);
       expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
       reissueClocks(bob, hints[0], { acknowledged });
       expect(await reconnect(bob, acknowledged)).toBe("ok");
@@ -2418,4 +2421,544 @@ describe("a page reload with offline edits meets other collected plants (#421, #
           done();
         }
       });
+});
+
+/** A Hocus sync frame: step 0 (sync step 1), 1 (sync step 2) or 2 (update). */
+function hocusSync(step: number, payload: Uint8Array): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarString(encoder, FUZZ_DOCUMENT);
+  encoding.writeVarUint(encoder, 0);
+  encoding.writeVarUint(encoder, step);
+  encoding.writeVarUint8Array(encoder, payload);
+  return encoding.toUint8Array(encoder);
+}
+
+type Hub = Awaited<ReturnType<typeof hub>>;
+
+/**
+ * A session's provider over `h`, shaped like a real one for
+ * `verifyOnSync`: the server's frames go through its `onMessage`, which
+ * answers a sync step 1 with the session's sync step 2 and applies
+ * everything else; while connected it gets every broadcast. Its frames
+ * wait for {@link flush}, the server acknowledges each one it applies,
+ * and a refusal closes it (frames after it are never handled).
+ */
+function liveTab(
+  h: Hub,
+  doc: Y.Doc,
+  acknowledged: AcknowledgedClocks = new Map(),
+) {
+  type Listener = (payload: never) => void;
+  const listeners = new Map<string, Set<Listener>>();
+  const emit = (event: string, payload: unknown) => {
+    for (const listener of listeners.get(event) ?? [])
+      (listener as (payload: unknown) => void)(payload);
+  };
+  let outbox: Uint8Array[] = [];
+  let connection: ReturnType<Hub["connect"]> | null = null;
+  const provider = {
+    isAttached: true,
+    isSynced: false,
+    effectiveName: FUZZ_DOCUMENT,
+    awareness: new Awareness(doc),
+    unsyncedChanges: 0,
+    setUnsynced(number: number) {
+      provider.unsyncedChanges = number;
+      emit("unsyncedChanges", { number });
+    },
+    incrementUnsyncedChanges() {
+      provider.setUnsynced(provider.unsyncedChanges + 1);
+    },
+    on(event: string, listener: Listener) {
+      const set = listeners.get(event) ?? new Set();
+      set.add(listener);
+      listeners.set(event, set);
+    },
+    off(event: string, listener: Listener) {
+      listeners.get(event)?.delete(listener);
+    },
+    send(_message: unknown, { update }: { update: Uint8Array }) {
+      if (connection) outbox.push(update);
+    },
+    onMessage(event: { data: Uint8Array }) {
+      const decoder = decoding.createDecoder(event.data);
+      decoding.readVarString(decoder);
+      decoding.readVarUint(decoder);
+      const step = decoding.readVarUint(decoder);
+      const payload = decoding.readVarUint8Array(decoder);
+      emit("message", { event });
+      if (step === 0) {
+        outbox.push(Y.encodeStateAsUpdate(doc, payload));
+        return;
+      }
+      Y.applyUpdate(doc, payload, provider);
+      if (step === 1) provider.isSynced = true;
+    },
+  };
+  doc.on("update", (update: Uint8Array, origin: unknown) => {
+    if (origin === provider || !connection) return;
+    provider.incrementUnsyncedChanges();
+    outbox.push(update);
+  });
+  const broadcast = (update: Uint8Array) => {
+    if (connection) provider.onMessage({ data: hocusSync(2, update) });
+  };
+  h.server.on("update", broadcast);
+  const stop = verifyOnSync(provider as never, doc, acknowledged);
+  const close = (reason: string) => {
+    connection = null;
+    outbox = [];
+    provider.isSynced = false;
+    emit("close", { event: { reason } });
+  };
+  /**
+   * Hocus answers the session's sync step 1 with its sync step 2 and its
+   * own sync step 1, both encoded at once; the step 1 arrives first.
+   */
+  const connect = async () => {
+    connection = h.connect();
+    provider.isSynced = false;
+    provider.setUnsynced(1);
+    const step1 = hocusSync(0, Y.encodeStateVector(h.server));
+    const step2 = hocusSync(
+      1,
+      encodeStateWithoutPending(h.server, Y.encodeStateVector(doc)),
+    );
+    provider.onMessage({ data: step1 });
+    // The re-send, queued right after the session's sync step 2.
+    await Promise.resolve();
+    provider.onMessage({ data: step2 });
+  };
+  /** The server handles the session's frames in order. */
+  const flush = async (): Promise<Sent> => {
+    while (outbox.length > 0 && connection) {
+      const update = outbox.shift() as Uint8Array;
+      const result = await h.send(update, connection);
+      if (result !== "ok") {
+        close(result);
+        return result;
+      }
+      provider.setUnsynced(Math.max(0, provider.unsyncedChanges - 1));
+    }
+    return "ok";
+  };
+  const reconnect = async () => {
+    await connect();
+    return flush();
+  };
+  return {
+    doc,
+    acknowledged,
+    provider,
+    connect,
+    flush,
+    reconnect,
+    disconnect: () => close(""),
+    /** As `collab-session` recovers from a hinted refusal, then rejoins. */
+    async recover(): Promise<Sent> {
+      const hint = h.hints.at(-1) as OverlapHint;
+      await claimClientId(doc, acknowledged, hint.client, provider.awareness);
+      reissueClocks(doc, hint, {
+        awareness: provider.awareness,
+        acknowledged,
+      });
+      return reconnect();
+    },
+    stop() {
+      stop();
+      h.server.off("update", broadcast);
+      provider.awareness.destroy();
+    },
+  };
+}
+
+/**
+ * Text of `length` clocks under `victim`'s id at its next clock, in a
+ * paragraph of the attacker's own that stays live: written, then only
+ * that text deleted (`deleted`), as one update or two.
+ */
+function deletedTextPlant(
+  server: Y.Doc,
+  victim: number,
+  length: number,
+): { written: Uint8Array; deleted: Uint8Array } {
+  const attacker = attackerOf(server);
+  const inside = new Y.XmlText();
+  const written = captured(attacker, () => {
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [inside]);
+    attacker.getXmlFragment("default").push([paragraph]);
+    attacker.clientID = victim;
+    inside.insert(0, "z".repeat(length));
+    attacker.clientID = ATTACKER;
+  });
+  const deleted = captured(attacker, () => inside.delete(0, length));
+  return { written, deleted };
+}
+
+/** Everything but the attacker's emptied paragraph, which stays. */
+const blocks = (doc: Y.Doc) => doc.getXmlFragment("default").toString();
+
+describe("deletes over a reconnect's own unverified clocks (#428)", () => {
+  for (const length of [3, 20])
+    it(`deleted text planted at Bob's offline clocks: held, re-issued, nothing lost (${length} clocks)`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob);
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        paragraphText(bob).insert(9, "a");
+        expect(await tab.flush()).toBe("ok");
+        expect(tab.acknowledged.get(BOB)).toBe(1);
+        tab.disconnect();
+        paragraphText(bob).insert(0, "Hi ");
+        const { written, deleted } = deletedTextPlant(h.server, BOB, length);
+        expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+
+        await tab.connect();
+        // Sync step 2 carried only the delete over his offline clocks.
+        expect(text(bob)).toBe("Hi some texta");
+        expect(await tab.flush()).toBe("update_overlap");
+        expect(h.hints).toEqual([{ client: BOB, clock: 1 }]);
+        expect(h.logged("ws_update_overlap")).toMatchObject([
+          { kind: "placement" },
+        ]);
+        expect(text(bob)).toBe("Hi some texta");
+        expect(await tab.recover()).toBe("ok");
+        expect(bob.clientID).not.toBe(BOB);
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("Hi some texta");
+        expect(blocks(bob)).toBe(blocks(h.server));
+        expect(blocks(h.viewer)).toBe(blocks(h.server));
+        expect(compareFreshClient(h.server)).toBe("same");
+
+        paragraphText(bob).insert(3, "all ");
+        expect(await tab.flush()).toBe("ok");
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("Hi all some texta");
+      } finally {
+        tab.stop();
+        h.done();
+      }
+    });
+
+  it("a peer's delete whose acknowledgement the dropped socket lost applies once the re-send passes", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      // Applied on the server; the acknowledgement is lost with the socket.
+      expect(
+        await h.send(captured(bob, () => paragraphText(bob).insert(0, "Hi "))),
+      ).toBe("ok");
+      expect(tab.acknowledged.get(BOB) ?? 0).toBe(0);
+      tab.disconnect();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(0, 3))),
+      ).toBe("ok");
+      expect(text(h.server)).toBe("some text");
+
+      await tab.connect();
+      // Held while his re-send is checked...
+      expect(text(bob)).toBe("Hi some text");
+      expect(await tab.flush()).toBe("ok");
+      // ...and applied once it passed.
+      expect(h.hints).toEqual([]);
+      expect(h.logged("ws_update_overlap")).toEqual([]);
+      expect(bob.clientID).toBe(BOB);
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some text");
+      expect(tab.acknowledged.get(BOB)).toBe(3);
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a plant's delete racing the reconnect is held as it arrives", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      tab.disconnect();
+      paragraphText(bob).insert(0, "Hi ");
+      const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
+      expect(await h.send(written)).toBe("ok");
+      // The server's sync frames go out before the delete lands; its
+      // broadcast reaches Bob before his own frames reach the server.
+      await tab.connect();
+      expect(await h.send(deleted)).toBe("ok");
+      expect(text(bob)).toBe("Hi some text");
+      expect(await tab.flush()).toBe("update_overlap");
+      expect(h.hints).toEqual([{ client: BOB, clock: 0 }]);
+      expect(await tab.recover()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("Hi some text");
+      expect(blocks(bob)).toBe(blocks(h.server));
+      expect(compareFreshClient(h.server)).toBe("same");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a server that answers neither way: the held deletes apply after the bounded wait", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    const timers: [() => void, number][] = [];
+    const setTimer = spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms: number,
+    ) => {
+      timers.push([run, ms]);
+      return 0;
+    }) as never);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      expect(
+        await h.send(captured(bob, () => paragraphText(bob).insert(0, "Hi "))),
+      ).toBe("ok");
+      tab.disconnect();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(0, 3))),
+      ).toBe("ok");
+      // Connected, but none of its frames are ever answered.
+      await tab.connect();
+      expect(text(bob)).toBe("Hi some text");
+      const wait = timers.find(([, ms]) => ms === HOLD_TIMEOUT_MS);
+      expect(wait).toBeDefined();
+      wait?.[0]();
+      expect(text(bob)).toBe("some text");
+    } finally {
+      setTimer.mockRestore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a close drops what was held; the rejoin's sync step 2 brings it again", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      expect(
+        await h.send(captured(bob, () => paragraphText(bob).insert(0, "Hi "))),
+      ).toBe("ok");
+      tab.disconnect();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(0, 3))),
+      ).toBe("ok");
+      await tab.connect();
+      tab.disconnect();
+      expect(text(bob)).toBe("Hi some text");
+      expect(await tab.reconnect()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some text");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  for (const order of ["owner first", "other tab first"])
+    it(`two tabs restoring one copy: its owner holds and re-issues once, both converge (${order})`, async () => {
+      const h = await hub();
+      const device = new FakeLocks();
+      const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+      const live: ReturnType<typeof liveTab>[] = [];
+      try {
+        await discardedLoad(store, device, h.send, "bc");
+        const { written, deleted } = deletedTextPlant(h.server, BOB, 2);
+        expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+        const [owner, other] = await restoredTabs(store, device, [3101, 3102]);
+        expect(owner.acknowledged.has(BOB)).toBe(true);
+        expect(other.acknowledged.has(BOB)).toBe(false);
+        const tabs = [owner, other].map((tab) =>
+          liveTab(h, tab.doc, tab.acknowledged),
+        );
+        live.push(...tabs);
+        const [ownerTab, otherTab] = tabs;
+        for (const tab of order === "owner first"
+          ? tabs
+          : [otherTab, ownerTab]) {
+          const result = await tab.reconnect();
+          if (tab === otherTab) {
+            expect(result).toBe("ok");
+            continue;
+          }
+          expect(result).toBe("update_overlap");
+          expect(text(tab.doc)).toBe("some textabc");
+          expect(await tab.recover()).toBe("ok");
+        }
+        expect(h.hints).toEqual([{ client: BOB, clock: 1 }]);
+        // The stored id is given up once, by its owner.
+        expect(owner.acknowledged.get(BOB)).toBe(GIVEN_UP);
+        expect(other.acknowledged.has(BOB)).toBe(false);
+        for (const doc of [h.server, h.viewer, owner.doc, other.doc])
+          expect(text(doc)).toBe("some textabc");
+        expect(blocks(owner.doc)).toBe(blocks(h.server));
+        expect(blocks(other.doc)).toBe(blocks(h.server));
+        expect(compareFreshClient(h.server)).toBe("same");
+      } finally {
+        for (const tab of live) tab.stop();
+        h.done();
+      }
+    });
+
+  it("splits a frame's delete set at the held clocks, and the parts apply as the whole", () => {
+    const source = clientOf(BOB, fuzzBase());
+    const base = Y.encodeStateAsUpdate(source);
+    const update = captured(source, () => {
+      paragraphText(source).insert(0, "abcdef");
+      paragraphText(source).delete(1, 4);
+      source.getMap("meta").set("k", 1);
+    });
+    const split = splitDeletes(update, new Map([[BOB, [2, 4]]]));
+    expect(split).not.toBeNull();
+    const held = Y.decodeUpdate(split?.held as Uint8Array);
+    expect(held.structs).toEqual([]);
+    expect([...held.ds.clients]).toEqual([[BOB, [{ clock: 2, len: 2 }]]]);
+    const now = Y.decodeUpdate(split?.now as Uint8Array);
+    expect(now.ds.clients.get(BOB)).toEqual([
+      { clock: 1, len: 1 },
+      { clock: 4, len: 1 },
+    ]);
+    const parts = clientOf(NOBODY, base);
+    Y.applyUpdate(parts, split?.now as Uint8Array);
+    expect(text(parts)).toBe("acdfsome text");
+    Y.applyUpdate(parts, split?.held as Uint8Array);
+    const whole = clientOf(NOBODY, base);
+    Y.applyUpdate(whole, update);
+    expect(text(parts)).toBe(text(whole));
+    expect(parts.getMap("meta").get("k")).toBe(1);
+    // A delete set that doesn't reach the held clocks: as it is.
+    expect(splitDeletes(update, new Map([[BOB, [6, 9]]]))).toBeNull();
+    expect(splitDeletes(update, new Map([[NOBODY, [0, 9]]]))).toBeNull();
+  });
+});
+
+describe("a collected hint at an id the session never wrote (#428)", () => {
+  const FORGED = 5555;
+  /** A tab holding a forged map entry an old device copy kept. */
+  function withForgedEntry(): Y.Doc {
+    const doc = clientOf(3101, fuzzBase());
+    const forger = clientOf(FORGED, fuzzBase());
+    forger.getMap("meta").set("level", 5);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(forger));
+    return doc;
+  }
+
+  it("is not re-issued, whatever its lock says", async () => {
+    const tab = withForgedEntry();
+    const acknowledged: AcknowledgedClocks = new Map();
+    deviceClocks(tab, acknowledged, tabLocks(new FakeLocks()));
+    const awareness = new Awareness(tab);
+    const hint: OverlapHint = { client: FORGED, clock: 0, kind: "gc" };
+    // Its lock is free and no session shows it: claimed...
+    expect(await claimClientId(tab, acknowledged, FORGED, awareness)).toBe(
+      true,
+    );
+    // ...but this session never wrote under it, nor did its copy.
+    expect(reissueClocks(tab, hint, { awareness, acknowledged })).toBeNull();
+    expect(tab.clientID).toBe(3101);
+    expect(tab.store.clients.has(FORGED)).toBe(true);
+    awareness.destroy();
+  });
+
+  it("an id the device copy stored is still re-issued, with or without its lock", async () => {
+    for (const device of [new FakeLocks(), null]) {
+      const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+      const { send, done } = await hub();
+      try {
+        await discardedLoad(store, device, send, "bc");
+      } finally {
+        done();
+      }
+      const [tab] = await restoredTabs(store, device, [LATE]);
+      const awareness = new Awareness(tab.doc);
+      await claimClientId(tab.doc, tab.acknowledged, BOB, awareness);
+      expect(
+        reissueClocks(
+          tab.doc,
+          { client: BOB, clock: 1, kind: "gc" },
+          { awareness, acknowledged: tab.acknowledged },
+        ),
+      ).not.toBeNull();
+      expect(text(tab.doc)).toBe("some textabc");
+      awareness.destroy();
+    }
+  });
+
+  it("trade-off: a gc plant at an id from a copy saved before #422 is left alone", async () => {
+    const { send, reconnect, hints, done } = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      await discardedLoad(store, device, send, "Hi ", true);
+      expect(await send(gcPlant(BOB, 1, 1))).toBe("ok");
+      const [resumed] = await restoredTabs(store, device, [LATE]);
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
+        "update_overlap",
+      );
+      expect(hints).toEqual([{ client: BOB, clock: 1, kind: "gc" }]);
+      // The copy stored no ids: Bob's earlier id looks like a forged one.
+      const awareness = new Awareness(resumed.doc);
+      expect(
+        await claimClientId(resumed.doc, resumed.acknowledged, BOB, awareness),
+      ).toBe(true);
+      expect(
+        reissueClocks(resumed.doc, hints[0], {
+          awareness,
+          acknowledged: resumed.acknowledged,
+        }),
+      ).toBeNull();
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
+        "update_overlap",
+      );
+      awareness.destroy();
+    } finally {
+      done();
+    }
+  });
+
+  it("a placement hint there is re-issued as before", async () => {
+    const tab = withForgedEntry();
+    const acknowledged: AcknowledgedClocks = new Map();
+    deviceClocks(tab, acknowledged, tabLocks(null));
+    const awareness = new Awareness(tab);
+    await claimClientId(tab, acknowledged, FORGED, awareness);
+    expect(
+      reissueClocks(
+        tab,
+        { client: FORGED, clock: 0 },
+        { awareness, acknowledged },
+      ),
+    ).not.toBeNull();
+    awareness.destroy();
+  });
+
+  it("the server's gc hint says so; its others don't", () => {
+    for (const hint of [
+      { client: 1, clock: 2, kind: "gc" as const },
+      { client: 1, clock: 2 },
+    ])
+      expect(parseOverlapHint(encodeOverlapHint(hint))).toEqual(hint);
+    expect(
+      parseOverlapHint(
+        JSON.stringify({
+          type: "tinydocy:update_overlap",
+          client: 1,
+          clock: 2,
+          kind: "placement",
+        }),
+      ),
+    ).toEqual({ client: 1, clock: 2 });
+  });
 });

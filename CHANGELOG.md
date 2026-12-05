@@ -9,6 +9,69 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: hold deletes over a reconnect's own unverified clocks (#428)
+
+#### Security
+
+- **Deleted text planted at someone's offline clocks:** client ids aren't
+  authenticated, so while a person is away someone can write text under
+  their id at their next clocks, in a paragraph of the attacker's own that
+  stays live, and delete only that text. When the person reconnects with
+  offline edits at those clocks, their state vector already covers them, so
+  the server's sync step 2 carries no structs there, only that delete. It
+  used to delete their own live offline text on their side before the
+  `placement` refusal of their re-send arrived, and the re-issue then moved
+  text that was already deleted: lost for everyone. It needed no guessed
+  placement, and it reproduced on `main` against a real Hocus.
+  - From the server's sync step 1 until the reconnect re-send's outcome is
+    known, a session now holds every received delete over the clocks that
+    re-send covers (its own clocks past their last acknowledgement, stored
+    ids from the device copy included) and applies the rest of each frame
+    (`lib/sync/held-deletes.ts`, `verifyOnSync` in
+    `lib/sync/overlap-verify.ts`).
+  - Accepted (the server acknowledged the re-send): the held deletes apply.
+    This keeps the honest case: a peer deleted text whose acknowledgement
+    the dropped socket lost, and it ends up deleted.
+  - Refused, or the socket closed first: they are dropped. Yjs puts a
+    document's whole delete set in every sync step 2, so the rejoin brings
+    them again, after the re-issue, when they hit only the given-up ids.
+  - Nothing is held forever: a close, a destroy or a new sync ends the
+    hold, and a server that answers neither way within 10 s
+    (`HOLD_TIMEOUT_MS`) gets the honest reading (the deletes apply).
+  - The hold wraps the provider's `onMessage` on that one instance; nothing
+    in HocuspocusProvider is patched.
+- **A pre-#399 copy racing in two tabs no longer stops on
+  `schema_rejected`:** the server's overlap hint now names a `gc` conflict
+  (`kind: "gc"`; older clients ignore the field), and a session skips the
+  re-issue of a `gc` hint at an id that neither it nor its device copy ever
+  wrote under (not its own id, no acknowledged or stored clock). Such an id
+  is a forged map entry an old copy still holds, which the guard collected;
+  re-issued as the session's own, it was refused for its schema on every
+  reload. That tab keeps the forged value locally, as a reload already did.
+
+#### Still open
+
+- A plant with the person's exact placement and deleted content at their
+  offline clocks: the server can't compare deleted content, so their
+  re-send passes as a repeat and the held deletes apply, exactly as in the
+  honest lost-acknowledgement case. Only an authenticated client id (the
+  per-device secret proposal in #428, an owner decision) tells them apart.
+  Guessing the placement means guessing where they typed offline (typing on
+  at the end of their own text is predictable).
+- A `gc` plant at an id from a copy saved before #422 (it stored no ids):
+  the session can't tell it from a forged entry, so it no longer re-issues
+  it, and the document pauses after five refusals until a reload. Such
+  copies gain stored ids on their next save.
+- With `HOCUS_REDIS` across several instances, the guard's in-process
+  writer tracking still counts a person whose connection moves instance as
+  reconnected (production runs one instance). The desktop app has no
+  acknowledged clocks or reconnect re-send, so neither change covers it.
+
+#### Deploy
+
+- Nothing to do. Server and clients ship together; a client from before
+  this change ignores the hint's new field.
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
