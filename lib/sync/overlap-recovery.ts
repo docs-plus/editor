@@ -6,6 +6,7 @@ import { anchorKey, COMMENT_ORIGIN, COMMENTS_ROOT } from "@/lib/comments/model";
 import { GIVEN_UP } from "@/lib/offline/local-doc-store";
 import {
   type AcknowledgedClocks,
+  knownClientId,
   ownsClientId,
 } from "@/lib/sync/acknowledged-clocks";
 import { followClientId, type OverlapHint } from "@/lib/sync/overlap-hint";
@@ -100,6 +101,16 @@ export function reissueClocks(
       : acknowledged !== undefined && ownsClientId(acknowledged, client));
   // Frames sent before the close replay on the rejoin and repeat the hint.
   if (clock >= end || gaveUp.has(client) || !owned) return null;
+  // Collected clocks under an id neither this session nor its device copy
+  // ever wrote (#428): a forged entry an old copy still holds, which the
+  // guard collected. Re-issued as this session's own, its re-send would
+  // be refused for its schema on every reload.
+  if (
+    hint.kind === "gc" &&
+    acknowledged !== undefined &&
+    !knownClientId(doc, acknowledged, client)
+  )
+    return null;
   const next = freshClientId(doc);
   doc.transact((transaction) => {
     renumber(transaction, client, clock, next);
