@@ -143,6 +143,9 @@ Search logs for these JSON event names:
   `ws_server_full`, `ws_upgrade_rate`
 - `ws_throttle_ban` (Throttle banned an IP; `scope` is `sandbox`, or `shares` for share documents, which have their own allowance, `SHARE_THROTTLE_*`), `ws_auth_timeout`
 - `ws_update_too_large`, `ws_awareness_too_large`
+- `ws_sync_check_refused`: a sync check left unanswered (`why`: `rate` or
+  `malformed`), once per document per window; see "Sync checks" under
+  `ws_update_overlap` below.
 - `ws_awareness_foreign_client`: an awareness state naming a client id another connection owns was dropped (someone trying to overwrite another person's presence, P4.7). Logged once per document per minute, with `held` counting the drops since the last line. Removals of such ids are dropped silently: ordinary clients send them when another person's computer sleeps.
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
@@ -277,10 +280,37 @@ Search logs for these JSON event names:
     over the clocks its re-send covers until that re-send is checked. On
     the `placement` refusal it drops them and re-issues; the rejoin's sync
     step 2 brings them again and they hit only the given-up ids. On
-    acceptance they apply (a peer's delete whose acknowledgement the
-    dropped socket lost). A close or a new sync ends the hold, and after
-    10 s without an answer they apply. Nothing is logged for the hold
-    itself; the refusal is an ordinary `placement` line.
+    acceptance, which the session learns from a sync check's echo (below),
+    they apply (a peer's delete whose acknowledgement the dropped socket
+    lost). A close or a new sync ends the hold. Without an answer they are
+    dropped and the session syncs again (after 10, 20, 40 and 80 s); then
+    the document pauses with the `update_overlap` notice until a reload,
+    still never applying them. Nothing is logged for the hold itself; the
+    refusal is an ordinary `placement` line.
+  - Sync checks (#428, `lib/sync/sync-check.ts`): after each sync's frames
+    (its sync step 2 and any re-send), a session sends a stateless
+    `tinydocy:sync_check:<nonce>` (16 to 64 URL-safe characters; the
+    client sends 32 hex) and the guard echoes `tinydocy:sync_checked:<nonce>`
+    to that connection only, from `beforeHandleMessage`. Hocuspocus runs
+    that hook and applies each of a connection's frames one at a time, so
+    the echo means every earlier frame was applied; a refused frame closes
+    the document and the check behind it is never read. Sessions move
+    their acknowledged clocks on echoes, not on the provider's count.
+    - Limits: at most `SYNC_CHECKS_PER_MINUTE` (20) answered per
+      connection per minute; an honest session sends one per (re)connect
+      and at most three more while a re-send goes unanswered. A frame too
+      long to hold one is passed to Hocus unread. Never relayed: this
+      server defines no `onStateless`, so Hocuspocus forwards a client's
+      stateless frames nowhere.
+    - Abuse: `ws_sync_check_refused` with `why` (`rate`: past the limit;
+      `malformed`: the prefix with a bad nonce), once per document per
+      window with `held` counting the rest. An unanswered check costs the
+      sender only its own sync (it re-syncs, then pauses). A steady stream
+      from one IP is a scripted client; Throttle and the socket gates
+      bound it like any other traffic.
+    - A Hocus older than this change never echoes, so new bundles pause
+      their reconnect re-sends there: roll Hocus back only with the
+      bundle.
   - Not caught yet:
     - a plant with the person's exact placement and deleted content at
       their offline clocks: the server can't compare deleted content, so

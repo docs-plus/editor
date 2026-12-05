@@ -29,17 +29,37 @@ since the previous tag.
     ids from the device copy included) and applies the rest of each frame
     (`lib/sync/held-deletes.ts`, `verifyOnSync` in
     `lib/sync/overlap-verify.ts`).
-  - Accepted (the server acknowledged the re-send): the held deletes apply.
-    This keeps the honest case: a peer deleted text whose acknowledgement
-    the dropped socket lost, and it ends up deleted.
+  - The outcome is explicit, not read from the provider's count (which
+    restarts at 1 on every open while frames queued offline are still in
+    flight, so their acknowledgements ended the hold early): right after
+    the re-send, the session sends a sync check, a stateless
+    `tinydocy:sync_check:<nonce>` that Hocus echoes back to that connection
+    only (`lib/sync/sync-check.ts`). Hocuspocus handles a connection's
+    frames one at a time and the guard echoes from `beforeHandleMessage`,
+    so an echo means every earlier frame was applied; a refusal closes the
+    document before the check is read.
+  - Echoed: the held deletes apply. This keeps the honest case: a peer
+    deleted text whose acknowledgement the dropped socket lost, and it ends
+    up deleted.
   - Refused, or the socket closed first: they are dropped. Yjs puts a
     document's whole delete set in every sync step 2, so the rejoin brings
     them again, after the re-issue, when they hit only the given-up ids.
-  - Nothing is held forever: a close, a destroy or a new sync ends the
-    hold, and a server that answers neither way within 10 s
-    (`HOLD_TIMEOUT_MS`) gets the honest reading (the deletes apply).
+  - Unanswered within 10 s (`HOLD_TIMEOUT_MS`; a slow uplink or a stalled
+    server): dropped, and the session syncs again, waiting twice as long
+    each time. After three re-syncs (`HOLD_RESYNCS`, about 2.5 min) the
+    deletes stay held and the document pauses as after a refusal's last
+    try, until a reload. An unanswered re-send never counts as accepted.
   - The hold wraps the provider's `onMessage` on that one instance; nothing
-    in HocuspocusProvider is patched.
+    in HocuspocusProvider is patched. Stopping it in any order leaves the
+    provider whole.
+  - Acknowledged clocks move on echoes too, to the state each check
+    covered, then by counting the server's acknowledgements of later
+    frames: the provider's count reached 0 with frames still in flight, so
+    a frame lost with the socket could be recorded as acknowledged and a
+    squat at its clocks went uncaught.
+  - The guard answers at most 20 checks a minute per connection and
+    ignores malformed ones, logging `ws_sync_check_refused` once per
+    document per window. It never relays them.
 - **A pre-#399 copy racing in two tabs no longer stops on
   `schema_rejected`:** the server's overlap hint now names a `gc` conflict
   (`kind: "gc"`; older clients ignore the field), and a session skips the
@@ -69,8 +89,12 @@ since the previous tag.
 
 #### Deploy
 
-- Nothing to do. Server and clients ship together; a client from before
-  this change ignores the hint's new field.
+- Nothing to do. Hocus restarts with the deploy, before the new bundle is
+  served. Clients from before this change keep working: they send no
+  checks, and they ignore the hint's new field.
+- A new bundle against a Hocus from before this change gets no echoes: its
+  reconnect re-sends pause the document after about 2.5 min instead of
+  applying anything. Roll Hocus back only together with the bundle.
 
 ### Security: a reload remembers the device's earlier client ids (#422)
 
