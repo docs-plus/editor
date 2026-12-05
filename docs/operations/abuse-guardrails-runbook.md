@@ -149,6 +149,26 @@ Search logs for these JSON event names:
   `ws_server_full`, `ws_upgrade_rate`
 - `ws_throttle_ban` (Throttle banned an IP; `scope` is `sandbox`, or `shares` for share documents, which have their own allowance, `SHARE_THROTTLE_*`), `ws_auth_timeout`
 - `ws_update_too_large`, `ws_awareness_too_large`
+- `table_fill_skipped` (#423): Hocus loaded a document holding ragged tables
+  (rows with too few cells; only a client writing Yjs by hand makes them) and
+  skipped, for their size, some it would fill. Hocus fills only tables whose fill is past the
+  editor's own limit (`TABLE_FILL_CLIENT_MAX_BYTES`, 64 KiB; smaller ones are
+  filled by a window with its next edit there), whose fill is at most one cell
+  per row and whose spans the editor keeps as stored, in document order while
+  each estimated update fits half of the room left under the document's size
+  cap (`TABLE_FILL_HEADROOM_SHARE`, `lib/table-fill-load.ts`). A skipped table
+  stays as stored: every window shows it with a note, its layout locked (no
+  row, column, merge or split commands; typing in its cells works), and the
+  document stays editable. Nothing of it is written. Fields: `documentName`,
+  `maxDocBytes`, `docBytes`, `limitBytes`, and for the skipped tables
+  `tables`, `cells` and `estimatedBytes`, plus `filledTables`; never content.
+  Logged once per document per Hocus process (a document loads again each time
+  a client connects after the last one left). A fill that fits is written
+  once, under the server's client id, before any client syncs, and logged at
+  info level as `[hocus] filled N cell(s) in M ragged table(s) in "<name>"`.
+  A table skipped for its size fills on a later load if the document has
+  shrunk. A table past one cell per row, or with spans the editor bounds, is
+  never filled here and not logged; past 64 KiB of fill it stays locked.
 - `ws_awareness_foreign_client`: an awareness state naming a client id another connection owns was dropped (someone trying to overwrite another person's presence, P4.7). Logged once per document per minute, with `held` counting the drops since the last line. Removals of such ids are dropped silently: ordinary clients send them when another person's computer sleeps.
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
