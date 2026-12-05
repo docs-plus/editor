@@ -191,6 +191,18 @@ Search logs for these JSON event names:
     before its debounced store, the next load fills the table again and
     those clients send the first fill back: each filled row then has an
     extra empty cell, shown as an empty column. Nothing logs it.
+  - Span budget: windows bound every table they show, in document order,
+    with one shared budget; Hocus spends it the same way on each table a
+    window shows, filled or not (one with widths it can't read, or one a
+    window shows only in part), so it never fills a table whose spans a
+    window narrows.
+- `table_fill_failed` (#423): Hocus's load-time fill threw on a document.
+  The document loads as stored, with no fill (a throw while planning writes
+  nothing; one while writing keeps what was written, as one transaction),
+  and windows lock its ragged tables as for a skip. Fields: `documentName`,
+  `maxDocBytes` and `error`, the error's name only (its message can quote
+  the document). Logged once per document per Hocus process. A bug to
+  report: no stored shape should reach it.
 - `ws_sync_check_refused`: a sync check left unanswered (`why`: `rate` or
   `malformed`), once per document per window; see "Sync checks" under
   `ws_update_overlap` below.
