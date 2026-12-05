@@ -557,6 +557,8 @@ test("#106: quit with unsynced edits and a vetoing beforeunload exits within bud
   expect(marks.find((m) => m.event === "storage_closed")?.outcome).toBe(
     "clean",
   );
+  // #430: spawned before every exit (its spawn time is in the timings).
+  expect(marks.find((m) => m.event === "exit")?.watcher).toBe("spawned");
 
   // Restart the server for any test that runs after this one.
   hocus = await startHocus(

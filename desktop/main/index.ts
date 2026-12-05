@@ -96,7 +96,7 @@ import { ConsentBroker, createShareHandlers } from "./share-handlers";
 import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
-import { testHooks, testSafeStorage } from "./test-hooks";
+import { quitTestHooks, testHooks, testSafeStorage } from "./test-hooks";
 import type { UpdateController } from "./updater/update-controller";
 import { createUpdates } from "./updater/updater-electron";
 import { WhatsNewWindow } from "./whats-new-window";
@@ -237,11 +237,18 @@ function start(): void {
       if (!window) throw new Error("window gone");
       window.webContents.send("app.flushRequested", { requestId, reason });
     },
-    shutdownStorage: (ms) => storage.shutdown(ms),
+    shutdownStorage: async (ms) => {
+      const outcome = await storage.shutdown(ms);
+      await quitTestHooks?.afterStorageShutdown();
+      return outcome;
+    },
     // `app.exit` skips electron-updater's own install-on-quit (P3.3). It
     // runs before the exit watcher is armed: an AppImage install copies the
     // new image and runs it, which can take longer than the watcher waits.
-    beforeExit: () => updates?.beforeExit(),
+    beforeExit: () => {
+      quitTestHooks?.beforeExit();
+      updates?.beforeExit();
+    },
     armExitWatcher: () =>
       armExitWatcher(
         spawn,

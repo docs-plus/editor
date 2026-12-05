@@ -32,6 +32,9 @@ export const TEST_HOOK_MARKERS = [
   "test-sealed:",
   "TINYDOCY_NOTES_VERSIONS_TEST",
   "__tinydocyDiagnostics",
+  "TINYDOCY_TEST_STRANDED_THREAD",
+  "TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS",
+  "WITH RECURSIVE c(x)",
 ] as const;
 
 /** The test-hook markers `code` still contains. */
