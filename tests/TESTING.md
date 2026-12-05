@@ -347,7 +347,7 @@ The phones and tablets design (§9, PR M28) adds three Playwright projects. Emul
 - `mobile-perf/phone-load.spec.ts`: §6.2's budgets with 1.5× slack, median of five cold runs: skeleton LCP ≤ 3.75 s, first editable document ≤ 6 s, the Aa sheet's first frame after a tap (chunk fetched) ≤ 150 ms. On an M-series Mac: 2.35 s, 2.28 s and 90 ms. The warm load, the library home and the typing p95 at 4× CPU are not measured yet.
 - **Helpers** (`tests/e2e/helpers/touch.ts`): `waitForScrollRest(scroller)`. After a touch pan, wait until the page is at rest before tapping: Linux Chromium treats a tap on a coasting page as stopping the scroll, not a click, as phones do. `smallTargets(page, scope)` is the target-size audit, leaving out the document's own content.
 - Phone specs outside these projects set their own viewport and touch (`mobile-bar*.spec.ts`, `continue-chip.spec.ts`) and keep running in `chromium`.
-- Run them against your own servers: `CI= bun playwright test --project=mobile` (and `--project=mobile-webkit` after `bun playwright install webkit`); `mobile-perf` needs `bun run build` and `bun run start` (`MOBILE_PERF_BASE_URL=http://localhost:<port>`).
+- Run them against your own servers: `CI= bun playwright test --project=mobile` (and `--project=mobile-webkit` after `bun playwright install webkit`), with `next dev` started with `NEXT_PUBLIC_LIBRARY=1` for the `library-phone*` specs; `mobile-perf` needs `bun run build` and `bun run start` (`MOBILE_PERF_BASE_URL=http://localhost:<port>`).
 
 ### Feature Tests
 

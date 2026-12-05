@@ -364,9 +364,11 @@ jobs:
       - name: Install WebKit
         run: bun playwright install --with-deps webkit
 
+      # My documents is on for the library phone specs (`/library`), as in
+      # CI's Playwright shards; without it /library says it is turned off.
       - name: Start dev servers
         run: |
-          make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          NEXT_PUBLIC_LIBRARY=1 make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
           for _ in $(seq 1 120); do
             if curl -s -o /dev/null http://127.0.0.1:1234 &&
               curl -sf -o /dev/null http://localhost:3000/; then
@@ -374,7 +376,9 @@ jobs:
             fi
             sleep 1
           done
-          curl -sf -o /dev/null --max-time 120 http://localhost:3000/
+          for path in / /library; do
+            curl -sf -o /dev/null --max-time 120 "http://localhost:3000$path"
+          done
 
       - name: Run the mobile-webkit project
         run: >-
