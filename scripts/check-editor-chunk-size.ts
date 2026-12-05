@@ -427,8 +427,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   unchanged node around it (not after undo or redo). Clean builds, no
  *   flags, on `main` at 13dfbed: +28,160 → +29,305 B (406,048 → 407,193 B
  *   gz). 14,199 + 1,145 = 15,344.
+ * - DOMPurify 3.5.0 (#427, `fix/audit-dompurify-cross-spawn`): +535 B.
+ *   Upstream code only, the 3.4.17 → 3.5.0 security bump (GHSA-hrxw-jjj6-
+ *   2g2j); the editor imports DOMPurify for Mermaid SVG. Clean builds, no
+ *   flags, on `main` at 3ba2a2b: +29,304 → +29,839 B (407,192 → 407,727 B
+ *   gz). 15,344 + 535 = 15,879.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 15_344;
+export const EDITOR_CHUNK_LEDGER_BYTES = 15_879;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
