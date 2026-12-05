@@ -34,6 +34,13 @@
  *   having bundled notes, for the What's New pill (OB3).
  * - `TINYDOCY_SHARE_LINK_HOST`: the link host paired with a local sync
  *   server, so sharing can run against it (`share-endpoint.ts`).
+ * - `TINYDOCY_TEST_STRANDED_THREAD=1`: once storage has shut down, quit
+ *   leaves a worker thread stuck in one native call, terminated and not
+ *   waited for, so `app.exit()` hangs in teardown (#430, see
+ *   {@link quitTestHooks}).
+ * - `TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS`: quit's `beforeExit` (the updater's
+ *   install step) blocks main that long, as a slow AppImage install does,
+ *   so a spec can check the exit watcher waits for it (#430).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -123,3 +130,45 @@ export function exposeDiagnostics(ring: unknown): void {
     (globalThis as { __tinydocyDiagnostics?: unknown }).__tinydocyDiagnostics =
       ring;
 }
+
+/**
+ * Test builds only (#430): quit's two test hooks, `null` in the release
+ * flavor like {@link testHooks}.
+ *
+ * - `afterStorageShutdown`, with `TINYDOCY_TEST_STRANDED_THREAD=1`: what a
+ *   storage worker that didn't answer leaves behind. A worker thread runs
+ *   one SQLite query that takes minutes and is terminated, not waited for,
+ *   as `StorageClient.shutdown` does. A terminate can't interrupt a native
+ *   call, so teardown's join of that thread holds `app.exit()` until the
+ *   exit watcher kills main. Resolves once the thread is inside the query.
+ * - `beforeExit`, with `TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS`: blocks main's
+ *   thread that long, as the updater's synchronous AppImage install does.
+ */
+export const quitTestHooks =
+  typeof __TINYDOCY_TEST_HOOKS__ === "undefined" || __TINYDOCY_TEST_HOOKS__
+    ? {
+        async afterStorageShutdown(): Promise<void> {
+          if (process.env.TINYDOCY_TEST_STRANDED_THREAD !== "1") return;
+          const { Worker } = await import("node:worker_threads");
+          const thread = new Worker(
+            `const { DatabaseSync } = require("node:sqlite");
+             const db = new DatabaseSync(":memory:");
+             require("node:worker_threads").parentPort.postMessage("stuck");
+             db.prepare("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 4000000000) SELECT count(*) FROM c").get();`,
+            { eval: true },
+          );
+          await new Promise((resolve) => thread.once("message", resolve));
+          // The message is posted just before the query starts.
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          thread.terminate().catch(() => {});
+        },
+        beforeExit(): void {
+          const ms = Number(process.env.TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS);
+          if (!(ms > 0)) return;
+          const end = performance.now() + ms;
+          while (performance.now() < end) {
+            // Busy, like `execFileSync`: no timer or event runs meanwhile.
+          }
+        },
+      }
+    : null;

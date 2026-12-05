@@ -306,6 +306,28 @@ persists for a week.
    (upload the hash, not the file, to a multi-engine scanner) and raise it
    with the signing provider.
 
+### The exit watcher's PowerShell on every quit (#430)
+
+Every quit on Windows starts a hidden
+`powershell.exe -NoLogo -NoProfile -NonInteractive -InputFormat None -Command …`
+(System32's Windows PowerShell, a child of `TinyDocy.exe`) that waits up
+to 1 s for the app to exit and runs `Stop-Process -Force` on it if it
+hasn't (`desktop/main/exit-watcher.ts`). It is not detached, so it sits in
+libuv's kill-on-close job object, which only the app holds, and ends with
+the app; no `powershell.exe` outlives a
+quit. Endpoint-security tools (EDR,
+Defender's attack surface reduction rules) may flag an app that spawns
+PowerShell; point a tester or an IT team at this note. Blocking it is safe:
+when PowerShell is blocked (AppLocker, WDAC) the watcher never starts and
+the quit goes on as before #430, unwatched. The `exit` diagnostics mark
+still says `watcher: spawned`, which means only that the spawn returned.
+
+On macOS and Linux the watcher is `/bin/sh` with `PATH`
+`/usr/bin:/bin:/run/current-system/sw/bin` (the last one for NixOS). Where
+`sleep` or `cat` is in none of them, it kills nothing, and the quit goes on
+unwatched. A quit the watcher ended is logged as `exit_forced_last_run` on
+the next launch.
+
 ## Key and credential compromise
 
 Treat any suspicion as real. The order matters: stop distribution first.

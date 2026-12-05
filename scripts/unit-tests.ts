@@ -17,6 +17,7 @@
  */
 export const SERIAL_FILES = [
   "tests/unit/components/bubble-controller.test.ts",
+  "tests/unit/desktop/shell/exit-watcher.test.ts",
   "tests/unit/desktop/storage/busy-timeout.test.ts",
   "tests/unit/desktop/storage/client-shutdown.test.ts",
   "tests/unit/desktop/storage/copy-stop.test.ts",

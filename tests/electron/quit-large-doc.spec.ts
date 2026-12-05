@@ -158,4 +158,6 @@ test(`#106: close() after typing into a ${HEADINGS}-heading document exits withi
   expect(marks.find((m) => m.event === "storage_closed")?.outcome).toBe(
     "clean",
   );
+  // #430: spawned before every exit (its spawn time is in the timings).
+  expect(marks.find((m) => m.event === "exit")?.watcher).toBe("spawned");
 });
