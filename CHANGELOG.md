@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Nightly: Mobile WebKit and Mobile perf pass on CI runners
+
+#### Fixed
+
+- **Mobile WebKit (iPhone 15):** the job started `make dev` without
+  `NEXT_PUBLIC_LIBRARY=1`, so `/library` said "My documents is turned off"
+  and every `library-phone*` spec timed out (23 failures a night). It now
+  starts the dev servers with My documents on, as CI's Playwright shards
+  do, and warms `/library` before the tests. Two specs also failed on
+  Linux WebKit alone: a download's name there has underscores for spaces
+  (`Q4_plan.tinydoc`; Safari keeps the spaces), and the first `?lang=ar-XB`
+  load on a cold dev server took longer than the 5 s poll (now 30 s).
+- **Mobile perf:** the Aa sheet's first frame after a tap is CPU-bound
+  (no request during the throttled taps); GitHub's runners measure about
+  190 ms at 4× CPU against a 150 ms budget set on an M-series Mac, which
+  measures 55–90 ms. That budget is now scaled for CI with `budget()`
+  (`tests/helpers/time-budget.ts`); the cold load's network-bound budgets
+  are unchanged.
+
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 
 #### Security
