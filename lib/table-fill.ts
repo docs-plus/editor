@@ -79,6 +79,24 @@ export const TABLE_FILL_CLIENT_MAX_BYTES = 64 * 1024;
 
 type CellAttrs = Parameters<typeof removeColSpan>[0];
 
+/** A table's map (`problems` and `height` are read) and its cells by offset. */
+export type MappedTable = {
+  map: Pick<TableMap, "width" | "height" | "map" | "problems">;
+  cellAt(pos: number): PMNode | null;
+};
+
+/**
+ * Maps a table for a fill. The editor uses prosemirror-tables' cached
+ * `TableMap`; Hocus passes `linearTableMap` (`lib/table-fill-map.ts`),
+ * which finds the same problems in linear time.
+ */
+export type TableMapper = (table: PMNode) => MappedTable;
+
+const tableMap: TableMapper = (table) => ({
+  map: TableMap.get(table),
+  cellAt: (pos) => table.nodeAt(pos),
+});
+
 /** Cells each row needs and the cell attributes to set, by position. */
 type FillPlan = {
   mustAdd: number[];
@@ -93,8 +111,8 @@ type FillPlan = {
  * Cell attributes are patched where `fixTable` would set them (the last
  * patch of a cell wins, read from the raw cell as `fixTable` does).
  */
-function planFill(table: PMNode): FillPlan | null {
-  const map = TableMap.get(table);
+function planFill(table: PMNode, mapOf = tableMap): FillPlan | null {
+  const { map, cellAt } = mapOf(table);
   if (!map.problems) return null;
   const mustAdd = new Array<number>(map.height).fill(0);
   const patches = new Map<number, Record<string, unknown>>();
@@ -108,7 +126,7 @@ function planFill(table: PMNode): FillPlan | null {
       cells += problem.n;
       continue;
     }
-    const cell = table.nodeAt(problem.pos);
+    const cell = cellAt(problem.pos);
     if (!cell) continue;
     const { attrs } = cell;
     if (problem.type === "collision") {
@@ -144,10 +162,10 @@ const sizes = new WeakMap<PMNode, FillSize | null>();
  * leaves out the column widths new cells take (`fillTable`'s `patched`
  * can be larger): an estimate, the same in every window and in Hocus.
  */
-export function fillSize(table: PMNode): FillSize | null {
+export function fillSize(table: PMNode, mapOf = tableMap): FillSize | null {
   let size = sizes.get(table);
   if (size === undefined) {
-    const plan = planFill(table);
+    const plan = planFill(table, mapOf);
     size = plan && {
       cells: plan.cells,
       patched: plan.patches.size,
@@ -165,8 +183,9 @@ export const isRagged = (table: PMNode) => fillSize(table)?.ragged === true;
 export function isLargeFill(
   table: PMNode,
   maxBytes = TABLE_FILL_CLIENT_MAX_BYTES,
+  mapOf = tableMap,
 ): boolean {
-  const size = fillSize(table);
+  const size = fillSize(table, mapOf);
   return size !== null && fillBytes(size) > maxBytes;
 }
 
@@ -204,8 +223,8 @@ function fillRow(row: PMNode, add: number): PMNode {
  * window fills here before prosemirror-tables sees a table
  * (`TableSpanGuard`).
  */
-export function fillTable(table: PMNode): TableFill | null {
-  const plan = planFill(table);
+export function fillTable(table: PMNode, mapOf = tableMap): TableFill | null {
+  const plan = planFill(table, mapOf);
   if (!plan) return null;
   const { mustAdd, patches } = plan;
   const added: number[] = [];
@@ -228,7 +247,7 @@ export function fillTable(table: PMNode): TableFill | null {
   const filled = table.copy(Fragment.fromArray(rows));
   // A new cell under a column with a width shows that width as missing
   // on the next look: set it now, so one fill leaves the table whole.
-  const widths = cells > 0 ? planFill(filled) : null;
+  const widths = cells > 0 ? planFill(filled, mapOf) : null;
   if (!widths) return { table: filled, added, cells, patched: patches.size };
   return {
     table: patchRows(filled, widths.patches),

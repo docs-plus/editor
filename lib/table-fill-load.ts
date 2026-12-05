@@ -59,6 +59,7 @@ import {
   TABLE_FILL_CLIENT_MAX_BYTES,
   type TableFill,
 } from "@/lib/table-fill";
+import { linearTableMap } from "@/lib/table-fill-map";
 import {
   boundTableSpans,
   type SpanBudget,
@@ -230,6 +231,9 @@ function forEachTable(
  * `fillSize`, which leaves out new cells' widths), so a table is the
  * window's or Hocus's, never both. The fill's full size (`fillBytes` of
  * `fillTable`, widths included) is what counts against the room left.
+ * Tables are mapped in linear time (`linearTableMap`): this runs on every
+ * load, on Hocus's one event loop, and prosemirror-tables' map is
+ * quadratic in rows under a rowspan.
  */
 function plan(fragment: Y.XmlFragment, minFillBytes: number): Planned[] {
   const budget = spanBudget();
@@ -240,13 +244,10 @@ function plan(fragment: Y.XmlFragment, minFillBytes: number): Planned[] {
     const cells = rows.map((row) => row.cells.map(cellOf));
     if (plain(cells) || !spansKept(cells, budget)) return;
     const raw = skeletonOf(cells);
-    const fill = fillTable(raw);
+    if (!isLargeFill(raw, minFillBytes, linearTableMap)) return;
+    const fill = fillTable(raw, linearTableMap);
     const count = cells.reduce((sum, row) => sum + row.length, 0);
-    if (
-      fill &&
-      isLargeFill(raw, minFillBytes) &&
-      fill.cells <= spanAllowance(rows.length, count).fill
-    )
+    if (fill && fill.cells <= spanAllowance(rows.length, count).fill)
       planned.push({ rows, raw, fill });
   });
   return planned;
