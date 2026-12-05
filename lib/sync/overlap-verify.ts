@@ -278,7 +278,6 @@ function deletedAbove(item: Y.Item, frame: Frame): boolean {
  * deleted content at such an id goes uncaught, as before #422 (#428);
  * another placement or other content is still caught.
  */
-
 export function squattedClock(
   doc: Y.Doc,
   update: Uint8Array,
@@ -292,7 +291,11 @@ export function squattedClock(
   } catch {
     return null;
   }
-  let frame: Frame | null = null;
+  let built: Frame | null = null;
+  const frame = () => {
+    built ??= frameOf(decoded);
+    return built;
+  };
   for (const struct of decoded.structs) {
     if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
     if (!wrote(struct.id.client)) continue;
@@ -300,10 +303,7 @@ export function squattedClock(
       doc,
       struct,
       restoredClientId(clocks, struct.id.client),
-      () => {
-        frame ??= frameOf(decoded);
-        return frame;
-      },
+      frame,
     );
     if (clock !== null) return { client: struct.id.client, clock };
   }
