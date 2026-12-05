@@ -46,7 +46,9 @@ const ANY_OS = process.env.VISUAL_BASELINES_ANY_OS === "1";
 function baselineOrSkip(testInfo: TestInfo, name: string) {
   // The firefox project runs the chromium suite; its pixels are Gecko's.
   test.skip(
-    testInfo.project.use.browserName !== "chromium",
+    // A project spreading `devices[...]` sets only `defaultBrowserType`.
+    (testInfo.project.use.browserName ??
+      testInfo.project.use.defaultBrowserType) !== "chromium",
     "Linux Chromium baselines: compared in Chromium only",
   );
   test.skip(

@@ -260,7 +260,7 @@ jobs:
             curl -sf -o /dev/null --max-time 120 "http://localhost:3000$path"
           done
           # Fail fast rather than time out every library spec.
-          if curl -sf http://localhost:3000/library | grep -q "is turned off"; then
+          if curl -s --max-time 60 http://localhost:3000/library | grep -q "is turned off"; then
             echo "::error::My documents is off: start make dev with NEXT_PUBLIC_LIBRARY=1"
             exit 1
           fi

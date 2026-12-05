@@ -10,7 +10,6 @@ const PERSIAN_LAYOUT_CDP = "a Persian layout's key is CDP input: Chromium";
  * ⌘⇧F (Ctrl+Shift+F off macOS) pressed on a Persian layout, where the F key
  * types "ب": a real key event, so `event.key` is not a Latin letter.
  */
-
 async function pressFilterKeyOnPersianLayout(page: Page) {
   const mac = getPlaywrightModifierKey() === "Meta";
   const cdp = await page.context().newCDPSession(page);
