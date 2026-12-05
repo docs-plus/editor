@@ -154,9 +154,9 @@ since the previous tag.
   - (iv) nothing throws.
 
   It runs 60 seeds by default (about 1,300 steps in 3 s). 10,000 seeds
-  (222,358 steps, 7.9 minutes) passed on the final code; 31 relays
-  skipped the caret check for y-tiptap's text merge. Autolink is off in
-  its windows (see Known gaps).
+  (222,358 steps, 7.8 minutes) passed on the final code, with #436's
+  y-tiptap patch; 9 relays skipped the caret check for y-tiptap's text
+  merge (31 before #436). Autolink is off in its windows (see Known gaps).
 - `tests/unit/lib/table-fill-load.test.ts` and
   `tests/unit/scripts/hocus-table-fill.test.ts` cover the load-time fill.
   `tests/unit/lib/table-fill-map.test.ts` compares the linear map with
