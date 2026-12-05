@@ -9,6 +9,210 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a large ragged table no longer makes the editor read-only (#423)
+
+#### Fixed
+
+- **A large ragged table made the editor read-only.** Only a client writing
+  Yjs by hand makes a table whose rows have too few cells. Each window
+  filled such a table and wrote the fill to Yjs with its next edit. At
+  14,000 short rows that write was over 1 MB, so Hocus refused it
+  (`ws_update_too_large`, `document_too_large`) and the editor went
+  read-only.
+- **Two windows could double a ragged table's cells.** When two windows'
+  edits crossed, both wrote the fill.
+- Who fills a ragged table now depends on the fill's estimated size:
+  `fillSize` and `fillBytes` in `lib/table-fill.ts` count 96 B per cell
+  and 48 B per attribute fix. The limit is `TABLE_FILL_CLIENT_MAX_BYTES`
+  (64 KiB, or 682 empty cells):
+  - **A fill of at most 64 KiB:** a window fills the table when it edits
+    in it or places the caret in it, in the same transaction, so the fill
+    reaches Yjs with that edit. It joins the edit's undo step; a fill made
+    by placing the caret stays out of undo. A remote change shows the
+    table as stored and never fixes or writes it, and a read-only window
+    fills nothing.
+  - **A fill past 64 KiB:** no window fills, writes or shows it. The table
+    shows as stored with a short note above it ("This table is incomplete,
+    so its layout can't be changed here.", `role="note"`), and its layout
+    is locked (`extensions/table-span/table-lock.ts`):
+    - The row, column, merge, split, header, cell-attribute and
+      cell-selection commands report disabled through `editor.can()`, so
+      the toolbar, menus, slash menu and shortcuts show them off.
+    - prosemirror-tables' arrow keys, triple click, cell selection, fix-ups
+      and column resizing stand aside. Pasted cells go in as their text.
+    - A cell selection left over the table becomes a caret, so
+      prosemirror-tables' map of it, which has holes, is never read.
+    - The guard refuses local steps that change its rows, cells or spans.
+    - Typing in its cells works.
+  - **Hocus fills the large ones when a document loads.** It fills them in
+    `afterLoadDocument` (`lib/table-fill-load.ts`), before any client
+    syncs, under its own client id and with the editor's `fillTable`, so
+    the next load opens them whole. It fills a table only when:
+    - its fill is past the windows' limit, sized as a window sizes it (the
+      same `fillSize`, which leaves out new cells' column widths, so no
+      table is filled by both);
+    - the editor keeps its spans as stored;
+    - its fill is at most one cell per row;
+    - its estimated update fits half of the room left under the
+      document's cap (`TABLE_FILL_HEADROOM_SHARE`), counted in document
+      order.
+
+    It logs a fill as `[hocus] filled N cell(s) in M ragged table(s)` and
+    a skip as `table_fill_skipped` (once per document, sizes only). The
+    room it counts is the full fill, widths included. It assumes it is the
+    document's only writer, so `HOCUS_TABLE_FILL_ON_LOAD` (`1` or `0`)
+    turns it on or off. It is off by default with Redis (`HOCUS_REDIS=1`,
+    which can run more than one instance), and Hocus says so once at
+    startup. Production runs one instance with Redis, so it sets `1`.
+
+    It maps tables in linear time (`lib/table-fill-map.ts`), finding the
+    same width and problems as prosemirror-tables' `TableMap`, whose map is
+    quadratic in rows under a rowspan. With it, 30,000 rows under one
+    rowspan took 2.5-7 s per load on Hocus's one event loop, even with
+    nothing to fill; now about 40-90 ms.
+
+    It spends the windows' shared span budget on every table a window
+    shows, in document order, before deciding whether to fill it: a table
+    whose widths it can't read, or one a window shows only in part, still
+    narrows the tables after it in every window. It matches what windows
+    show for the shapes the tests cover (rows, cells and tables y-tiptap
+    drops for text or a missing block); other hand-written shapes can
+    still disagree (#450). A fill that
+    throws is logged once per document as `table_fill_failed` (the error's
+    name only) and the document loads as stored, so no load fails on it.
+- **Why 64 KiB:** two windows whose edits cross can each write a small
+  fill. At 64 KiB that doubling costs at most 128 KiB, 6% of production's
+  2 MiB cap, and one fill is a single step. It is a code constant, not an
+  environment setting, because windows and Hocus must read the same
+  number.
+- `fillTable` fills every short row at its end. prosemirror-tables puts the
+  last short row's cells at its start in some cases (#1023). `fillTable`
+  also sets new cells' column widths in the same pass, so one fill leaves
+  the table whole.
+- A table whose column widths only disagree is not locked. Up to 64 KiB a
+  window sets them in one pass with its next edit there. Past it no window
+  sets them: they stay as stored, and Hocus sets them on load.
+  prosemirror-tables' `fixTables` would set them a step per cell on every
+  keystroke there: typing one character in a header width over 3,000 rows
+  took 52 s, now about 40 ms.
+- prosemirror-tables 1.8.5 can throw when it pastes cells with some spans
+  into a table (`No cell with offset … found`, `No table found`, a row's
+  index out of range), as on `main`. That paste now falls back to the
+  plain paste. Any other error from it is logged with `console.warn`
+  before the fallback, and a paste that went in before a throw is not
+  pasted again.
+- A remote keystroke over the #423 table (14,000 short rows, two writable
+  windows) takes about 94 ms here (median of three), against about
+  335 ms before.
+- Editor chunk group +1,907 B gz: the guard's sizing and locked-table
+  filter (+633 B), `table-lock.ts` (about 1.2 KB) and the fill's table
+  mapper (55 B). The ledger line is in `scripts/check-editor-chunk-size.ts`,
+  after #436's, measured with clean builds on `main` at 99531a3:
+  408,301 → 410,208 B. The details spec's ledger Total row, which #436
+  left without its 119 B, now counts both lines.
+
+#### Known gaps
+
+- A locked table stays locked until Hocus loads the document again, after
+  its last client leaves. An always-open document such as the playground
+  waits for a Hocus restart.
+- Hocus skips some tables, and they stay locked:
+  - fills past half of the room under the cap, such as the #423 table at
+    the 2 MiB cap (about 1.3 MB of fill);
+  - fills past one cell per row.
+- A remote change can make a small table ragged while the caret is in it.
+  Its structure commands then stay off until this window's next edit or
+  caret move there.
+- Two windows that edit the same small ragged table before either has the
+  other's change both write its fill, up to 64 KiB each. Offline copies
+  do the same.
+- A local prosemirror-tables operation that leaves a ragged table with
+  more than 64 KiB of fill locks it until Hocus fills it on a later load,
+  where `main` filled it. An example is pasting cells over a rowspan in a
+  table of 700 or more rows.
+- An editor build from before this change keeps filling and writing as it
+  did until it reloads.
+- A local change to a table left as stored keeps prosemirror-tables from
+  fixing any table in that transaction (it fixes them all in one call), so
+  an empty table changed in the same transaction is removed only by a later
+  change to it.
+- The note is in the interface language the page loaded with; a change
+  of language shows on reload, as everywhere else.
+- Hocus's load fill is not idempotent. If Hocus stops after clients have
+  the fill but before its debounced store, the next load fills the table
+  again, and each filled row ends up with an extra column of empty cells.
+- Two tables past their span allowance in one document can be bounded
+  differently by a window that changed one of them than by a fresh window,
+  as on `main` (span guard).
+- A window showing a large table under a rowspan still maps it with
+  prosemirror-tables' `TableMap`, whose cost grows with the square of the
+  rows, as on `main`: every window showing it pays it on each change to
+  that table, local or remote (about 1 s a keystroke at 14,000 rows, about
+  9 s at 30,000). Hocus uses the linear map.
+- Hocus decides which rows and cells a window shows with its own checks,
+  not the schema's content rules: for hand-written shapes beyond those the
+  tests cover (blocks that don't fit a cell, element names the schema
+  lacks) it can spend the span budget otherwise than windows, and fill a
+  table they narrow or leave one they keep, within each table's span
+  allowance (#450).
+- y-tiptap 3.3.1 moves a caret in another block when two windows type
+  into the same empty paragraph at once (its text merge), with or without
+  tables.
+- `@docs.plus/extension-hyperlink` autolinks text inside a remote change
+  that spans several blocks, such as a table or list re-rendered from Yjs.
+  y-tiptap never writes that link, so only that window shows it until its
+  next reload. This happens without tables too and is not changed here.
+
+#### Tests
+
+- `tests/unit/extensions/table-fill-fuzz.test.ts` runs seeded ragged
+  tables in two windows with overlapping relays. After each step:
+  - (i) each window shows what a fresh window does;
+  - (ii) relative positions round-trip within and across windows;
+  - (iii) in the window that made the step, before the other window's
+    changes arrive: Yjs gains no cell in a locked table, and no more than
+    the step's own cells plus one fill (at most the limit) per table the
+    step changed or the caret entered;
+  - (iv) nothing throws.
+
+  It runs 60 seeds by default (about 1,300 steps in 3 s). 10,000 seeds
+  (222,358 steps, 7.8 minutes) passed on the final code, with #436's
+  y-tiptap patch; 9 relays skipped the caret check for y-tiptap's text
+  merge (31 before #436). Autolink is off in its windows (see Known gaps).
+- `tests/unit/lib/table-fill-load.test.ts` and
+  `tests/unit/scripts/hocus-table-fill.test.ts` cover the load-time fill.
+  `tests/unit/lib/table-fill-map.test.ts` compares the linear map with
+  `TableMap` (width, map, problems in order, fill size and fill) on 5,000
+  seeded random tables and loads 30,000 rows under a rowspan within a
+  time budget; `table-fill-map-fuzz.test.ts` compares them on 3,000
+  hostile ones (24 rows, spans of 30 and more and now and then a million,
+  empty, short and long width arrays, NaN, infinite, negative and 0
+  widths, and whether it throws). The load test puts 11
+  shapes of a crafted table above a spanned one and checks that Hocus
+  fills the second exactly when y-tiptap's projection keeps its spans
+  (those shapes only, #450), and that a fill that throws leaves the document loading.
+  `table-fill.test.ts` covers the editor: the 682 and 683 rows edge (also
+  with new cells that take column widths, read the same way by Hocus), the
+  limit minus one, at and plus one byte, the disabled commands, the note
+  (also with a catalog that loads after it), the paste fallback, TableMap
+  safety, and typing in a 3,000-row table whose widths alone disagree
+  (time budget). The Hocus test checks that Redis turns the load fill off
+  and `HOCUS_TABLE_FILL_ON_LOAD=1` turns it back on, with a Redis of its
+  own when `redis-server` is installed.
+- `table-fill.spec.ts` covers the #423 table (no fill written, never
+  read-only, remote keystrokes within budget), a short table and a load
+  filled by Hocus. `table-span.spec.ts` covers a pasted locked table.
+
+#### Deploy
+
+- Hocus behaviour changes, so restart it with the deploy (`scripts/deploy.sh`
+  already does). `ecosystem.config.cjs` gains `HOCUS_TABLE_FILL_ON_LOAD=1`
+  for Hocus, which the deploy's PM2 restart (`--update-env`) picks up.
+  Without it, Hocus with Redis skips the load fill and logs that at
+  startup. No data changes. Each document with a large
+  ragged table is filled once, on its next load: look for
+  `[hocus] filled` lines and `table_fill_skipped` events.
+
 ### Desktop: the exit watcher no longer kills a slow but healthy quit (#449)
 
 #### Fixed

@@ -19,6 +19,7 @@ const ENV_KEYS = [
   "HOCUS_REDIS",
   "HOCUS_REDIS_HOST",
   "HOCUS_REDIS_PORT",
+  "HOCUS_TABLE_FILL_ON_LOAD",
   "HOCUS_MIN_CLIENT_SCHEMA",
   "CLOSED_RETENTION_DAYS",
   "CLOSED_DOCUMENTS_LIST",
@@ -148,5 +149,18 @@ describe("guardrail-config", () => {
 
     process.env.CLOSED_RETENTION_DAYS = "-1";
     expect((await loadConfigModule()).CLOSED_RETENTION_DAYS).toBe(7);
+  });
+  it("fills large ragged tables on load by default, not with Redis unless set (#423)", async () => {
+    expect((await loadConfigModule()).HOCUS_TABLE_FILL_ON_LOAD).toBe(true);
+    process.env.HOCUS_REDIS = "1";
+    expect((await loadConfigModule()).HOCUS_TABLE_FILL_ON_LOAD).toBe(false);
+    process.env.HOCUS_TABLE_FILL_ON_LOAD = "1";
+    expect((await loadConfigModule()).HOCUS_TABLE_FILL_ON_LOAD).toBe(true);
+    delete process.env.HOCUS_REDIS;
+    process.env.HOCUS_TABLE_FILL_ON_LOAD = "0";
+    expect((await loadConfigModule()).HOCUS_TABLE_FILL_ON_LOAD).toBe(false);
+    // Anything else reads as unset.
+    process.env.HOCUS_TABLE_FILL_ON_LOAD = "yes";
+    expect((await loadConfigModule()).HOCUS_TABLE_FILL_ON_LOAD).toBe(true);
   });
 });

@@ -1,11 +1,15 @@
 /**
- * A ragged table is filled out once (#415). prosemirror-tables' `fixTables`
- * filled a short row with a step of its own, and y-tiptap hands the raw
- * table back, as Yjs holds it, on every remote change until the window's
- * next local edit writes the fill, so in a writable window each
- * collaborator keystroke refilled it: 14 s at 14,000 rows. The table guard
- * now fills it in one cached step, and writes nothing from a remote
- * change, so two windows that fill at once can't add the same cells twice.
+ * Ragged tables, rows short of cells as a raw Yjs write leaves them (#415,
+ * #423). prosemirror-tables' `fixTables` filled one with a step per short
+ * row, on every remote change: 14 s per collaborator keystroke at 14,000
+ * rows. A window's next edit then wrote the fill, over 1 MB there, past
+ * the size cap (the editor went read-only), and two windows whose edits
+ * crossed both wrote it.
+ *
+ * Now a window shows a ragged table as stored and fills one whose fill is
+ * at most `TABLE_FILL_CLIENT_MAX_BYTES` (64 KiB) with its own edit there,
+ * written with that edit. A larger one stays as stored, its layout locked
+ * with a note, and Hocus fills it when the document next loads.
  */
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { type Browser, expect, type Page, test } from "@playwright/test";
@@ -62,6 +66,21 @@ async function connect(name: string) {
 
 type Client = Awaited<ReturnType<typeof connect>>;
 
+/** Waits until Hocus has unloaded `name` and loads it afresh, filled. */
+async function reloadedFilled(name: string) {
+  await expect
+    .poll(
+      async () => {
+        const reader = await connect(name);
+        const widths = yRowWidths(reader);
+        reader.provider.destroy();
+        return widths.length > 0 && widths.every((n) => n === widths[0]);
+      },
+      { timeout: 30_000, intervals: [500] },
+    )
+    .toBe(true);
+}
+
 /** Waits until the server has everything `client` wrote. */
 const flushed = (client: Client) =>
   expect
@@ -113,9 +132,36 @@ const titleStartsWith = (page: Page, prefix: string) =>
     { polling: "raf", timeout: 60_000 },
   );
 
+/** The caret into `page`'s cell holding `value`, after `offset` chars. */
+const caretInText = (page: Page, value: string, offset: number) =>
+  page.evaluate(
+    ([v, o]) => {
+      const editor = window.__tiptap_editor;
+      let at = -1;
+      editor?.state.doc.descendants((node, pos) => {
+        if (at < 0 && node.isText && node.text === v) at = pos + Number(o);
+      });
+      if (at < 0) throw new Error(`no ${v}`);
+      editor?.chain().focus().setTextSelection(at).run();
+    },
+    [value, offset] as const,
+  );
+
+/** The caret at the start of the empty paragraph below the table. */
+const caretBelowTable = (page: Page) =>
+  page.evaluate(() => {
+    const editor = window.__tiptap_editor;
+    let at = -1;
+    editor?.state.doc.forEach((node, offset) => {
+      if (node.type.name === "table") at = offset + node.nodeSize + 1;
+    });
+    editor?.chain().focus().setTextSelection(at).run();
+  });
+
 /**
  * Two writable windows open on a new document; then a raw client inserts
- * a ragged table of `rows` short rows, which reaches both at once.
+ * a ragged table of `rows` short rows, which reaches both at once. Both
+ * show it as stored, and neither writes a fill.
  */
 async function twoWindowsGetRaggedTable(browser: Browser, rows: number) {
   const docId = `test-fill-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -146,9 +192,8 @@ async function twoWindowsGetRaggedTable(browser: Browser, rows: number) {
       { timeout: 60_000 },
     );
 
-  // Both filled it out, and neither wrote the fill.
   for (const page of pages)
-    expect(tally(await rowWidths(page))).toEqual({ 2: rows + 1 });
+    expect(tally(await rowWidths(page))).toEqual({ 1: rows, 2: 1 });
   await pages[0].waitForTimeout(1000);
   expect(tally(yRowWidths(writer))).toEqual({ 1: rows, 2: 1 });
 
@@ -159,7 +204,7 @@ async function twoWindowsGetRaggedTable(browser: Browser, rows: number) {
   return { docId, writer, pages, close };
 }
 
-test("two writable windows fill 14,000 short rows once and take remote keystrokes at once", async ({
+test("14,000 short rows stay as stored and locked: typing in a cell and below it writes no fill, the window stays writable, and remote keystrokes land at once (#423)", async ({
   browser,
 }) => {
   test.setTimeout(180_000);
@@ -167,6 +212,16 @@ test("two writable windows fill 14,000 short rows once and take remote keystroke
     browser,
     ROWS,
   );
+
+  // Each window says why the table's layout can't change.
+  for (const page of pages) {
+    const note = page.locator(".tiptap .table-locked-note");
+    await expect(note).toHaveCount(1);
+    await expect(note).toHaveAttribute("role", "note");
+    await expect(note).toHaveText(
+      "This table is incomplete, so its layout can't be changed here.",
+    );
+  }
 
   // Each collaborator keystroke used to refill the table, a step per row:
   // 14 s each.
@@ -190,50 +245,159 @@ test("two writable windows fill 14,000 short rows once and take remote keystroke
   // About 335 ms locally; a busy shared runner has measured 2.4 s. The
   // budget still fails the old refill (9-14 s) by a wide margin.
   for (const list of times) expect(list[1]).toBeLessThan(budget(1500));
-  // Still nothing written.
+
+  // Typing in a cell and below the table: the keystrokes land, the
+  // structure commands stay off, and no fill is written.
+  const [page] = pages;
+  await caretInText(page, "r5", 2);
+  expect(
+    await page.evaluate(() => window.__tiptap_editor?.can().addRowAfter()),
+  ).toBe(false);
+  await page.keyboard.type("x");
+  await caretBelowTable(page);
+  await page.keyboard.type("below");
+  await expect
+    .poll(() => writer.doc.getXmlFragment("default").toString(), {
+      timeout: 30_000,
+    })
+    .toMatch(/r5x[\s\S]*below/);
+  await pages[1].waitForFunction(
+    () => window.__tiptap_editor?.state.doc.textContent.includes("below"),
+    undefined,
+    { timeout: 30_000 },
+  );
+  await page.waitForTimeout(1000);
   expect(tally(yRowWidths(writer))).toEqual({ 1: ROWS, 2: 1 });
-  for (const page of pages)
-    expect(tally(await rowWidths(page))).toEqual({ 2: ROWS + 1 });
+  for (const p of pages) {
+    expect(tally(await rowWidths(p))).toEqual({ 1: ROWS, 2: 1 });
+    expect(await p.evaluate(() => window.__tiptap_editor?.isEditable)).toBe(
+      true,
+    );
+  }
+  expect(await pastTitle(pages[0])).toBe(await pastTitle(pages[1]));
   await close();
 });
 
-test("two writable windows that fill at once converge without duplicating cells", async ({
+test("a short ragged table fills with a window's first edit in it, written with that edit, once", async ({
   browser,
 }) => {
   test.setTimeout(120_000);
-  const rows = 2000;
-  const { docId, pages, close } = await twoWindowsGetRaggedTable(browser, rows);
-
-  // Each window edits in turn, each edit reaching the other first. The
-  // first edit writes the fill, which the second window then holds.
-  await pages[0].evaluate(() =>
-    window.__tiptap_editor?.chain().focus().insertContentAt(1, "A ").run(),
+  const rows = 40;
+  const { docId, writer, pages, close } = await twoWindowsGetRaggedTable(
+    browser,
+    rows,
   );
-  await titleStartsWith(pages[1], "A ");
+  for (const page of pages)
+    await expect(page.locator(".tiptap .table-locked-note")).toHaveCount(0);
+
+  // The first window's keystroke in a cell fills the table, and Yjs gets
+  // the fill with it; the second window shows it whole, as written.
+  await caretInText(pages[0], "r7", 2);
+  await pages[0].keyboard.type("A");
+  await expect
+    .poll(() => JSON.stringify(tally(yRowWidths(writer))), { timeout: 30_000 })
+    .toBe(JSON.stringify({ 2: rows + 1 }));
+  await expect
+    .poll(async () => JSON.stringify(tally(await rowWidths(pages[1]))), {
+      timeout: 30_000,
+    })
+    .toBe(JSON.stringify({ 2: rows + 1 }));
+
+  // Then the second window types in a filled cell: nothing is added twice.
   await pages[1].evaluate(() => {
     const editor = window.__tiptap_editor;
     let at = -1;
     editor?.state.doc.descendants((node, pos) => {
-      // Into the cell filled in after "r7".
-      if (node.isText && node.text === "r7") at = pos + 2 + 4;
+      // Into the cell filled in after "r9".
+      if (node.isText && node.text === "r9") at = pos + 2 + 4;
     });
     editor?.chain().focus().setTextSelection(at).insertContent("B").run();
   });
   await expect
     .poll(
       async () => (await pastTitle(pages[0])) === (await pastTitle(pages[1])),
-      { timeout: 60_000 },
+      { timeout: 30_000 },
     )
     .toBe(true);
-  expect(await pastTitle(pages[0])).toContain('"text":"B"');
-
-  // Yjs holds a whole table: every row two cells, none twice.
+  expect(await pastTitle(pages[0])).toMatch(/r7A[\s\S]*"text":"B"/);
   const reader = await connect(docId);
   await expect
-    .poll(() => JSON.stringify(tally(yRowWidths(reader))), { timeout: 60_000 })
+    .poll(() => JSON.stringify(tally(yRowWidths(reader))), { timeout: 30_000 })
     .toBe(JSON.stringify({ 2: rows + 1 }));
+  reader.provider.destroy();
+  await close();
+});
+
+test("Hocus fills a stored ragged table past the editor's share once on load, and two windows typing in its filled cells add no cell twice", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  // 1,000 cells of fill: past the editor's 64 KiB.
+  const rows = 1000;
+  const docId = `test-fill-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const writer = await connect(docId);
+  Y.applyUpdate(
+    writer.doc,
+    Y.encodeStateAsUpdate(jsonToYDoc(docWith(ragged(rows)))),
+  );
+  await flushed(writer);
+  writer.provider.destroy();
+  // Filled on the next load, under the server's id.
+  await reloadedFilled(docId);
+
+  const contexts = [await browser.newContext(), await browser.newContext()];
+  const pages = await Promise.all(contexts.map((context) => context.newPage()));
+  await Promise.all(
+    pages.map(async (page) => {
+      const editor = new EditorPage(page);
+      await editor.goto(docId);
+      await editor.waitForSync();
+    }),
+  );
+  for (const page of pages) {
+    expect(tally(await rowWidths(page))).toEqual({ 2: rows + 1 });
+    await expect(page.locator(".tiptap .table-locked-note")).toHaveCount(0);
+  }
+
+  // Both type into a filled cell at once, in rows next to each other.
+  // (Not the same cell: two first keystrokes into one empty paragraph at
+  // once can lose text in y-tiptap, tables or not.)
+  await Promise.all(
+    pages.map((page, i) =>
+      page.evaluate(
+        ([row, word]) => {
+          const editor = window.__tiptap_editor;
+          let at = -1;
+          editor?.state.doc.descendants((node, pos) => {
+            // Into the cell filled in after the row's own.
+            if (node.isText && node.text === row) at = pos + 2 + 4;
+          });
+          editor
+            ?.chain()
+            .focus()
+            .setTextSelection(at)
+            .insertContent(word)
+            .run();
+        },
+        [`r${7 + i}`, `w${i}`],
+      ),
+    ),
+  );
+  await expect
+    .poll(
+      async () => (await pastTitle(pages[0])) === (await pastTitle(pages[1])),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  const reader = await connect(docId);
+  await expect
+    .poll(() => reader.doc.getXmlFragment("default").toString(), {
+      timeout: 30_000,
+    })
+    .toMatch(/w0.*w1|w1.*w0/);
+  expect(tally(yRowWidths(reader))).toEqual({ 2: rows + 1 });
   for (const page of pages)
     expect(tally(await rowWidths(page))).toEqual({ 2: rows + 1 });
   reader.provider.destroy();
-  await close();
+  for (const context of contexts) await context.close();
 });

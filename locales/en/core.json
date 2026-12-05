@@ -159,6 +159,7 @@
   "core.status.users": "{count} users online",
   "core.style.mixed": "Mixed",
   "core.style.title": "Title",
+  "core.table.locked": "This table is incomplete, so its layout can't be changed here.",
   "core.theme.fromDark": "Theme: Dark, use system theme",
   "core.theme.fromLight": "Theme: Light, switch to dark mode",
   "core.theme.fromSystem": "Theme: System, switch to light mode",

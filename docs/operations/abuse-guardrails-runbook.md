@@ -100,6 +100,11 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
 - `HOCUS_REDIS=1` to enable Hocuspocus Redis pub/sub extension (opt-in)
 - `HOCUS_REDIS_HOST` (default: `127.0.0.1`)
 - `HOCUS_REDIS_PORT` (default: `6380`, non-default to avoid host Redis conflicts)
+- `HOCUS_TABLE_FILL_ON_LOAD` (#423): `1` fills a loaded document's large ragged
+  tables, `0` doesn't. Default: on, but off with `HOCUS_REDIS=1`, because the
+  fill assumes the loading process is the document's only writer and Redis can
+  run several. Production runs one instance with Redis and sets `1` in
+  `ecosystem.config.cjs`; set `0` there before running a second instance.
 
 Redis deployment notes:
 
@@ -149,6 +154,57 @@ Search logs for these JSON event names:
   `ws_server_full`, `ws_upgrade_rate`
 - `ws_throttle_ban` (Throttle banned an IP; `scope` is `sandbox`, or `shares` for share documents, which have their own allowance, `SHARE_THROTTLE_*`), `ws_auth_timeout`
 - `ws_update_too_large`, `ws_awareness_too_large`
+- `table_fill_skipped` (#423): Hocus loaded a document holding ragged tables
+  (rows with too few cells; only a client writing Yjs by hand makes them) and
+  skipped, for their size, some it would fill. Hocus fills only tables whose fill is past the
+  editor's own limit (`TABLE_FILL_CLIENT_MAX_BYTES`, 64 KiB; smaller ones are
+  filled by a window with its next edit there), whose fill is at most one cell
+  per row and whose spans the editor keeps as stored, in document order while
+  each estimated update fits half of the room left under the document's size
+  cap (`TABLE_FILL_HEADROOM_SHARE`, `lib/table-fill-load.ts`). A skipped table
+  stays as stored: every window shows it with a note, its layout locked (no
+  row, column, merge or split commands; typing in its cells works), and the
+  document stays editable. Nothing of it is written. Fields: `documentName`,
+  `maxDocBytes`, `docBytes`, `limitBytes`, and for the skipped tables
+  `tables`, `cells` and `estimatedBytes`, plus `filledTables`; never content.
+  Logged once per document per Hocus process (a document loads again each time
+  a client connects after the last one left). A fill that fits is written
+  once, under the server's client id, before any client syncs, and logged at
+  info level as `[hocus] filled N cell(s) in M ragged table(s) in "<name>"`.
+  A table skipped for its size fills on a later load if the document has
+  shrunk. A table past one cell per row, or with spans the editor bounds, is
+  never filled here and not logged; past 64 KiB of fill it stays locked.
+  A table whose column widths alone disagree past 64 KiB is not locked; no
+  window sets them, and the load fill sets them like any other.
+  - Cost: each load reads every table's cells. A table with spans, column
+    widths or uneven rows also gets a skeleton and a map of it in linear time
+    (`lib/table-fill-map.ts`; prosemirror-tables' own map is quadratic in rows
+    under a rowspan and took 6-7 s per load at 30,000 rows). Only a table past
+    the windows' limit gets its fill built, and when any is planned the
+    document is encoded once to measure it. 30,000 rows under a rowspan cost
+    about 40-90 ms per load, whole or filled. A skipped table pays that again
+    on every load (each time a client connects after the last one left), with
+    no log after the first.
+  - One writer: the fill is not idempotent. With `HOCUS_TABLE_FILL_ON_LOAD`
+    off (the default under `HOCUS_REDIS=1`) Hocus fills nothing on load and
+    says so once at startup. If Hocus stops after clients received a fill but
+    before its debounced store, the next load fills the table again and
+    those clients send the first fill back: each filled row then has an
+    extra empty cell, shown as an empty column. Nothing logs it.
+  - Span budget: windows bound every table they show, in document order,
+    with one shared budget; Hocus spends it the same way on each table a
+    window shows, filled or not (one with widths it can't read, or one a
+    window shows only in part). It matches the windows for the shapes the
+    tests cover (rows, cells and tables y-tiptap drops for text or a
+    missing block); other hand-written shapes can still disagree, within
+    each table's span allowance (#450).
+- `table_fill_failed` (#423): Hocus's load-time fill threw on a document.
+  The document loads as stored, with no fill (a throw while planning writes
+  nothing; one while writing keeps what was written, as one transaction),
+  and windows lock its ragged tables as for a skip. Fields: `documentName`,
+  `maxDocBytes` and `error`, the error's name only (its message can quote
+  the document). Logged once per document per Hocus process. A bug to
+  report: no stored shape should reach it.
 - `ws_sync_check_refused`: a sync check left unanswered (`why`: `rate` or
   `malformed`), once per document per window; see "Sync checks" under
   `ws_update_overlap` below.

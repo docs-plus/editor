@@ -91,4 +91,14 @@
   &.resize-cursor {
     cursor: col-resize;
   }
+
+  // On a table left as stored, its layout locked (#423, `table-lock.ts`).
+  // Shadcn tokens, so it follows the light and dark themes.
+  .table-locked-note {
+    margin: 0 0 0.375rem;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    user-select: none;
+  }
 }
