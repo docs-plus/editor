@@ -166,3 +166,29 @@ describe("encodedTinydocSize (P2.8+ cap)", () => {
     ).toBe(file.byteLength);
   });
 });
+
+describe("exported table borders", () => {
+  const style = () => {
+    const html = documentToHtml(doc(), "Plan");
+    const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
+    const print = css.indexOf("@media print");
+    return { screen: css.slice(0, print), print: css.slice(print) };
+  };
+
+  test("on screen: separated, each edge drawn once (Gecko lays collapsed rowspans out quadratically, #438)", () => {
+    const { screen } = style();
+    expect(screen).toContain(
+      "table { border-collapse: separate; border-spacing: 0; border-top: 1px solid rgba(127, 127, 127, 0.4); border-left: 1px solid rgba(127, 127, 127, 0.4); }",
+    );
+    expect(screen).toContain(
+      "td, th { border: 0 solid rgba(127, 127, 127, 0.4); border-right-width: 1px; border-bottom-width: 1px;",
+    );
+    expect(screen).not.toContain("collapse;");
+  });
+
+  test("printed: collapsed, so a table split across pages keeps its edges", () => {
+    const { print } = style();
+    expect(print).toContain("table { border-collapse: collapse; border: 0; }");
+    expect(print).toContain("td, th { border-width: 1px; }");
+  });
+});
