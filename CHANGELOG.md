@@ -94,10 +94,11 @@ since the previous tag.
 - A remote keystroke over the #423 table (14,000 short rows, two writable
   windows) takes about 94 ms here (median of three), against about
   335 ms before.
-- Editor chunk group +1,906 B gz: the guard's sizing and locked-table
+- Editor chunk group +1,907 B gz: the guard's sizing and locked-table
   filter (+633 B), `table-lock.ts` (about 1.2 KB) and the fill's table
   mapper (55 B). The ledger line is in `scripts/check-editor-chunk-size.ts`,
-  measured with clean builds on `main` at 38373d4: 408,183 → 410,089 B.
+  after #436's, measured with clean builds on `main` at 99531a3:
+  408,301 → 410,208 B.
 
 #### Known gaps
 

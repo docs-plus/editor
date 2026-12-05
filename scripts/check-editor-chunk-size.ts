@@ -456,7 +456,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   at ebc2a0a: +29,839 → +29,958 B (407,727 → 407,846 B gz). On `main`
  *   at 12ebc50, after #433's 412 B and #437's 43 B: 16,334 + 119 = 16,453.
  * - Ragged tables filled by size (#423, `t3/fix-ragged-table-fill-server`):
- *   +1,906 B. `TableSpanGuard` fills a ragged table whose fill is at most
+ *   +1,907 B. `TableSpanGuard` fills a ragged table whose fill is at most
  *   64 KiB with a local edit or caret in it (`fillSize`, `fillBytes`,
  *   `lib/table-fill.ts`) and refuses local steps that change a larger,
  *   locked one's rows, cells or spans (+633 B over the guard and fill on
@@ -470,10 +470,10 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   `lib/table-fill.ts` takes a table mapper, Hocus's linear one (+55 B).
  *   The load-time fill (`lib/table-fill-load.ts`, `lib/table-fill-map.ts`)
  *   is Hocus's, not in the group. Clean builds, no flags, on `main` at
- *   38373d4: +30,295 → +32,201 B (408,183 → 410,089 B gz). 16,453 +
- *   1,906 = 18,359.
+ *   99531a3 (after #436): +30,413 → +32,320 B (408,301 → 410,208 B gz).
+ *   16,453 + 1,907 = 18,360.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 18_359;
+export const EDITOR_CHUNK_LEDGER_BYTES = 18_360;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
