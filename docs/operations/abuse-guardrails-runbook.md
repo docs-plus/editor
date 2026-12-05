@@ -206,7 +206,11 @@ Search logs for these JSON event names:
     catches it instead: it compares every update it receives under an id
     it wrote with its own items at those clocks, before Yjs applies it,
     and on a mismatch re-issues at once and sends a delete over the
-    squatted clocks. Nothing is logged on the server for it.
+    squatted clocks. Nothing is logged on the server for it. Under an id
+    taken in from the device copy, deleted content over the copy's live
+    items counts as a delete the copy missed, not a squat: an earlier page
+    load's last deletes can reach the server and not the copy, and
+    Hocuspocus broadcasts a document's stored state as it loads it.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
     reconnecting. A squatter who plants at every fresh id is not limited:
@@ -216,7 +220,8 @@ Search logs for these JSON event names:
     tries. Look for `update_overlap_cut` or connections writing under that
     person's ids.
   - Not caught yet: a deleted or GC plant at a disconnected person's next
-    clock silently drops their keystrokes (#421). A long squat under an id
+    clock silently drops their keystrokes (#421), at an id from an earlier
+    page load too. A long squat under an id
     from an earlier page load still leaves the copies apart when the copy
     was saved before #422, the id fell out of the 32 kept, or the browser
     has no Web Locks (there, two tabs restoring one copy together can also

@@ -56,6 +56,13 @@ since the previous tag.
   can both re-issue an id, as before.
 - A session's write to the device copy now finishes before the session lets
   its locks go, and each save waits (up to 500 ms) for its id's lock first.
+- An earlier page load's last deletes (a tab closed just before a reload)
+  can reach the server and not the copy, which saves on a debounce, and
+  Hocuspocus broadcasts a document's stored state as it loads it, so the
+  reload can get those items again as deleted content over the copy's live
+  ones. Under a stored id that is a delete the copy missed, never a squat:
+  the deleted content stays deleted. A plant with the owner's placement and
+  deleted content at a stored id therefore goes uncaught, as before (#421).
 - The desktop app keeps its awareness rule for now; it has no stored ids.
 
 #### Deploy
