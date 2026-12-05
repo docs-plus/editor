@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fix: a joined live document keeps one title on a slow computer
+### Nightly: a joined live document keeps one title; the Firefox axe check fits its budget
 
 #### Fixed
 
@@ -35,6 +35,10 @@ since the previous tag.
     join was never confirmed in that window (no seed, no continue chip).
     Its status chip still says Live, not Joining, until the first sync in
     that case.
+- **Firefox nightly: the continue chip's axe test timed out.** It ran
+  light and dark in one test, each a full open, leave and reopen (about
+  15 s in Gecko on CI), past the 30 s test budget. Each theme is now its
+  own test. Axe itself finishes in about 1 s; nothing hangs.
 
 #### Tests
 
