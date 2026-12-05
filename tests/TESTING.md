@@ -329,7 +329,7 @@ What Firefox does differently, and how the specs handle it:
 - **A clicked button doesn't take focus on macOS** (Gecko and WebKit). A toolbar click with the outline overlay open used to leave it open when the action rebuilt the outline and removed the focused item; the overlay now also closes when focus lands outside it from nowhere. `outline-overlay.spec.ts` gates it on Chromium (blur, then focus a toolbar button).
 - **Autoscroll.** A middle-click over text starts Gecko's autoscroll (Playwright's build turns it on), and the next click only ends it, so a spec that middle-clicks a link would lose its following click. The project sets `general.autoScroll: false`.
 - **Computed styles serialize differently** (`font-family` without quotes, fractional heights), so `page-classic-styles.spec.ts`, whose snapshot is Chromium's, runs on chromium only, and the page font checks compare families without quotes.
-- **Gecko parses and lays out a big pasted table about three times slower** (300 colspan tables: 0.5 s against 0.17 s), so `table-span.spec.ts` gives that paste twice the time there.
+- **Gecko parses and lays out a big pasted table about three times slower** (300 colspan tables: 0.5 s against 0.17 s), so `table-span.spec.ts` gives that paste twice the time there, and its stored-table opens wait for the table within 30 s rather than `goto`'s 10 s for the editor (14,000 rows: 5 s here, over 10 s on CI).
 
 ### Phones and tablets (`mobile`, `mobile-webkit`, `mobile-perf`)
 

@@ -33,7 +33,9 @@ since the previous tag.
 - **Browser differences in the assertions:** the page font checks compare
   `font-family` without quotes (Gecko quotes only where it must); the
   300-table colspan paste allows Gecko twice the time (about 3× slower
-  than Chromium there).
+  than Chromium there), and the stored-table opens wait for the table
+  within 30 s, not 10 s for the editor (Gecko lays out 14,000 rows in
+  over 10 s on CI).
 - **Races a slow runner loses:** `toolbar-surfaces` reads the formatting
   row by name (a selected paragraph also shows the selection bubble's
   row, which has the same buttons); the Mermaid templates note is checked
