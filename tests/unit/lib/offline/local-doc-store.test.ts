@@ -4,8 +4,10 @@ import * as Y from "yjs";
 
 import {
   bindLocalCopy,
+  type ClientClocks,
   createMemoryBackend,
   type DocStoreBackend,
+  GIVEN_UP,
   LOCAL_ORIGIN,
   LocalDocStore,
   legacyStoreKey,
@@ -794,18 +796,33 @@ describe("write stamps across tabs", () => {
   });
 });
 
+/** A session's clocks as it saves them: ids it wrote, then ids it took in. */
+const session = (
+  own: [number, number][],
+  restored: [number, number][] = [],
+) => ({ own, restored });
+
 describe("client clocks stored with a copy (#422)", () => {
   it("round-trip, and another tab's save keeps them", async () => {
     const { store } = makeStore();
-    await store.save("a", yState("x"), undefined, undefined, [
-      [7, 3],
-      [8, 0],
-    ]);
+    await store.save(
+      "a",
+      yState("x"),
+      undefined,
+      undefined,
+      session([
+        [7, 3],
+        [8, 0],
+      ]),
+    );
     // Another tab: its own id first, an id both know with a later clock.
-    await store.save("a", yState("y"), undefined, undefined, [
-      [9, 1],
-      [7, 5],
-    ]);
+    await store.save(
+      "a",
+      yState("y"),
+      undefined,
+      undefined,
+      session([[9, 1]], [[7, 5]]),
+    );
     expect((await store.load("a"))?.clients).toEqual([
       [9, 1],
       [7, 5],
@@ -816,11 +833,45 @@ describe("client clocks stored with a copy (#422)", () => {
   it("keep the most recent ids", () => {
     const own = Array.from(
       { length: OFFLINE_MAX_CLIENT_IDS + 5 },
-      (_, index) => [index + 1, index] as const,
+      (_, index) => [index + 1, index] as [number, number],
     );
-    const { clocks } = mergeClientClocks(own, undefined);
+    const { clocks } = mergeClientClocks(session(own), undefined);
     expect(clocks).toHaveLength(OFFLINE_MAX_CLIENT_IDS);
     expect(clocks[0]).toEqual([1, 0]);
+  });
+
+  it("an older tab's save keeps a newer tab's id when the list is full", () => {
+    // A newer tab wrote offline under 777 and saved.
+    const stored = mergeClientClocks(session([[777, 0]]), {
+      v: 1,
+      clocks: Array.from({ length: OFFLINE_MAX_CLIENT_IDS - 1 }, (_, index) => [
+        1000 + index,
+        5,
+      ]),
+    });
+    // An older tab, which took in those 31 ids and writes under its own.
+    const older = session(
+      [[2000, 3]],
+      stored.clocks.filter(([client]) => client !== 777),
+    );
+    const { clocks } = mergeClientClocks(older, stored);
+    expect(clocks).toHaveLength(OFFLINE_MAX_CLIENT_IDS);
+    expect(clocks[0]).toEqual([2000, 3]);
+    expect(clocks[1]).toEqual([777, 0]);
+    // The oldest goes.
+    expect(clocks.some(([client]) => client === 1030)).toBe(false);
+  });
+
+  it("drop given-up ids before live ones", () => {
+    const live = Array.from(
+      { length: OFFLINE_MAX_CLIENT_IDS },
+      (_, index) => [index + 1, 0] as [number, number],
+    );
+    const { clocks } = mergeClientClocks(
+      session([[500, GIVEN_UP], ...live.slice(0, 1)], live.slice(1)),
+      undefined,
+    );
+    expect(clocks).toEqual(live);
   });
 
   it("read as none when malformed or of another version", () => {
@@ -869,29 +920,39 @@ describe("client clocks stored with a copy (#422)", () => {
       clients: { v: 1, clocks: [[1, "oops"]] },
     });
     expect((await store.load("a"))?.clients).toEqual([]);
-    await store.save("a", yState("x"), undefined, undefined, [[4, 2]]);
+    await store.save("a", yState("x"), undefined, undefined, session([[4, 2]]));
     expect((await store.load("a"))?.clients).toEqual([[4, 2]]);
   });
 
   it("go with the copy when it expires or is removed", async () => {
     let now = 0;
     const { store } = makeStore(() => now);
-    await store.save("a", yState("x"), undefined, undefined, [[4, 2]]);
+    await store.save("a", yState("x"), undefined, undefined, session([[4, 2]]));
     now = (OFFLINE_DOC_MAX_AGE_DAYS + 1) * DAY;
     // An expired copy's clocks aren't merged into the next save either.
-    await store.save("a", yState("y"), undefined, undefined, [[5, 0]]);
+    await store.save("a", yState("y"), undefined, undefined, session([[5, 0]]));
     expect((await store.load("a"))?.clients).toEqual([[5, 0]]);
     await store.remove("a");
     expect(await store.load("a")).toBeNull();
   });
 
-  it("are saved by the binding and restored with the copy", async () => {
+  it("are saved by the binding, restored before it hydrates, and saved when they move", async () => {
     const { store } = makeStore();
-    let saved: [number, number][] = [[3, 1]];
+    let saved = session([[3, 1]]);
     const restored: unknown[] = [];
+    let save = () => {};
     const clientClocks = {
       saved: () => saved,
-      restore: (clocks: unknown) => restored.push(clocks),
+      restore: async (clocks: ClientClocks) => {
+        await tick();
+        restored.push(clocks);
+      },
+      watch: (onMove: () => void) => {
+        save = onMove;
+        return () => {
+          save = () => {};
+        };
+      },
     };
     const doc = new Y.Doc();
     const binding = bindLocalCopy(doc, "a", store, {
@@ -900,12 +961,19 @@ describe("client clocks stored with a copy (#422)", () => {
     });
     expect(await binding.hydrated).toBe(false);
     doc.getText("t").insert(0, "x");
-    saved = [[3, 2]];
     await binding.flush();
+    // The clocks move with no document change: saved after the debounce.
+    saved = session([[3, 2]]);
+    save();
+    await tick(20);
+    expect((await store.load("a"))?.clients).toEqual([[3, 2]]);
     binding.destroy();
     const reload = bindLocalCopy(new Y.Doc(), "a", store, { clientClocks });
     expect(await reload.hydrated).toBe(true);
+    // Restored before `hydrated` settles, so before the provider attaches.
     expect(restored).toEqual([[[3, 2]]]);
     reload.destroy();
+    // Destroyed: a move asks for nothing.
+    save();
   });
 });

@@ -3,10 +3,11 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import { GIVEN_UP } from "@/lib/offline/local-doc-store";
 import {
   type AcknowledgedClocks,
   acknowledge,
-  GIVEN_UP,
+  heldElsewhere,
 } from "@/lib/sync/acknowledged-clocks";
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
@@ -38,13 +39,14 @@ import {
  *
  * The ids earlier page loads on this device wrote under are stored with
  * the device copy, with their acknowledged clocks (`acknowledged-clocks.ts`,
- * #422), and a page load restored from it checks them as its own: a squat
- * at one of them is caught however long it runs. An id it holds more of
- * than the server without a stored clock (a copy saved before #422) has no
- * acknowledged clock, so everything the server holds of it is sent again;
- * a squat at least as long as its offline edits leaves the server ahead of
- * the copy and goes uncaught there, as for any id someone else kept
- * writing under.
+ * #422). A page load restored from it takes in each one whose device lock
+ * it gets (one session per device owns an id) and checks them as its own:
+ * a squat at one of them is caught however long it runs. An id it holds
+ * more of than the server without a stored clock (a copy saved before
+ * #422) has no acknowledged clock, so everything the server holds of it is
+ * sent again, unless another session on the device owns it; a squat at
+ * least as long as its offline edits leaves the server ahead of the copy
+ * and goes uncaught there, as for any id someone else kept writing under.
  *
  * The re-send stops at what the server holds: past that, the session's
  * sync step 2 already sends its items, and a run reaching past a clock the
@@ -112,7 +114,14 @@ export function unverifiedUpdate(
     const held = Math.min(server.get(client) ?? 0, state);
     if (acknowledged !== undefined && held > acknowledged)
       runs.set(client, [acknowledged, held]);
-    else if (acknowledged === undefined && held > 0 && state > held)
+    // An earlier page load's id with no stored clock, unless another
+    // session on this device owns it.
+    else if (
+      acknowledged === undefined &&
+      held > 0 &&
+      state > held &&
+      !heldElsewhere(clocks, client)
+    )
       runs.set(client, [0, held]);
   }
   return runs.size === 0 ? null : encodeRuns(doc, runs);

@@ -17,8 +17,10 @@ import {
 } from "@/lib/offline";
 import {
   type AcknowledgedClocks,
+  claimClientId,
   deviceClocks,
 } from "@/lib/sync/acknowledged-clocks";
+import { ClientLocks } from "@/lib/sync/client-locks";
 import {
   followClientId,
   type OverlapHint,
@@ -107,8 +109,10 @@ type Entry = CollabSession & {
   stableTimer?: ReturnType<typeof setTimeout>;
   /** Which of this document's clocks someone else wrote first (#414). */
   overlapHint: OverlapHint | null;
-  /** Clocks the server acknowledged, per id this session wrote (#414). */
+  /** Clocks the server acknowledged, per id this session owns (#414). */
   acknowledged: AcknowledgedClocks;
+  /** The device locks on the ids this session owns (#422). */
+  locks: ClientLocks;
 };
 
 function notify(entry: Entry): void {
@@ -187,6 +191,7 @@ export function acquireCollabSession(name: string): CollabSession {
     retryTries: 0,
     overlapHint: null,
     acknowledged: new Map(),
+    locks: new ClientLocks(name),
   };
   provider.on("synced", () => {
     // Save the first server copy now, not after the debounce: the tab list
@@ -298,12 +303,25 @@ function retryAfterRefusal(entry: Entry, name: string, reason: string): void {
   }
   // Someone else wrote this document's clocks from `hint` on first (#414):
   // re-issued under a fresh client id while detached, so the re-issue goes
-  // out with the rejoin's sync step 2.
-  if (hint)
+  // out with the rejoin's sync step 2. An earlier page load's id is
+  // re-issued only once its device lock is this session's (#422).
+  if (!hint) {
+    rejoinAfter(entry, name);
+    return;
+  }
+  void claimClientId(entry.doc, entry.acknowledged, hint.client).then(() => {
+    if (sessions.get(name) !== entry) return;
     reissueClocks(entry.doc, hint, {
       awareness: (entry.provider.awareness as Awareness | null) ?? null,
       acknowledged: entry.acknowledged,
     });
+    rejoinAfter(entry, name);
+  });
+}
+
+/** Attaches `entry` again after the refusal backoff. */
+function rejoinAfter(entry: Entry, name: string): void {
+  clearTimeout(entry.retryTimer);
   entry.retryTimer = setTimeout(() => {
     entry.retryTimer = undefined;
     // Edits made during the wait can run out the offline budget; that
@@ -348,7 +366,11 @@ export function releaseCollabSession(name: string): void {
     sessions.delete(name);
     clearTimeout(entry.retryTimer);
     clearTimeout(entry.stableTimer);
-    void entry.binding?.flush().finally(() => entry.binding?.destroy());
+    // The last save names the ids it owns before their locks go.
+    void (entry.binding?.flush() ?? Promise.resolve()).finally(() => {
+      entry.binding?.destroy();
+      entry.locks.release();
+    });
     entry.provider.destroy();
     entry.doc.destroy();
   };
@@ -375,7 +397,7 @@ function attachWithLocalCopy(entry: Entry, name: string): void {
   // so a removal while the copy is still read also stops the rebind below.
   const generation = store.generation(name);
   // The ids earlier page loads wrote under come back with the copy (#422).
-  const clientClocks = deviceClocks(entry.doc, entry.acknowledged);
+  const clientClocks = deviceClocks(entry.doc, entry.acknowledged, entry.locks);
   entry.binding = bindLocalCopy(entry.doc, name, store, {
     generation,
     clientClocks,

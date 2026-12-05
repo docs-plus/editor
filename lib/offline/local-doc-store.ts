@@ -20,6 +20,11 @@ export const OFFLINE_MAX_DOCS = 30;
  * ones written under most recently.
  */
 export const OFFLINE_MAX_CLIENT_IDS = 32;
+/**
+ * The stored clock of a client id whose items moved to a fresh id
+ * (`overlap-recovery.ts`): nothing under it is this device's any more.
+ */
+export const GIVEN_UP = Number.MAX_SAFE_INTEGER;
 /** Version of the stored client clocks; any other version reads as none. */
 const CLIENT_CLOCKS_VERSION = 1;
 /** Yjs client ids are unsigned 32-bit integers. */
@@ -68,12 +73,24 @@ type StoredClientClocks = {
   clocks: [client: number, clock: number][];
 };
 
+/** A session's {@link ClientClocks}, as it saves them. */
+export type SessionClientClocks = {
+  /** The ids it wrote under, its current one first. */
+  own: ClientClocks;
+  /** The ids it took in from the copy, in their stored order. */
+  restored: ClientClocks;
+};
+
 /** What a session saves and restores of its {@link ClientClocks}. */
 export type ClientClocksBinding = {
-  /** The session's clocks, most recent first. */
-  saved(): ClientClocks;
-  /** Takes in the clocks stored with the copy, before the provider attaches. */
-  restore(clocks: ClientClocks): void;
+  saved(): SessionClientClocks;
+  /**
+   * Takes in the clocks stored with the copy; the provider attaches once it
+   * settles.
+   */
+  restore(clocks: ClientClocks): Promise<void>;
+  /** Calls `save` when the clocks move without a document change. */
+  watch(save: () => void): () => void;
 };
 
 /** Persistence backend: IndexedDB in browsers, a Map in tests. */
@@ -151,25 +168,45 @@ export function parseClientClocks(value: unknown): ClientClocks {
 }
 
 /**
- * `own` (the saving session's clocks, most recent first), then the stored
- * ones it lacks, capped at {@link OFFLINE_MAX_CLIENT_IDS}: another tab's
- * save never drops ids this device wrote under. An id in both keeps the
- * higher clock; both are acknowledgements, and the session that gave an id
- * up marks it with the highest.
+ * The ids the saving session wrote under first, then the stored ones in
+ * their order, then any it took in that the store lacks: another tab's save
+ * never moves ids it only took in ahead of ids written since. An id in both
+ * keeps the higher clock; both are acknowledgements, and the session that
+ * gave an id up marks it {@link GIVEN_UP}. Past
+ * {@link OFFLINE_MAX_CLIENT_IDS}, given-up ids go first, then the oldest.
  */
 export function mergeClientClocks(
-  own: ClientClocks,
+  session: SessionClientClocks,
   stored: unknown,
 ): StoredClientClocks {
   const merged = new Map<number, number>();
-  for (const [client, clock] of [...own, ...parseClientClocks(stored)]) {
+  for (const [client, clock] of [
+    ...session.own,
+    ...parseClientClocks(stored),
+    ...session.restored,
+  ]) {
     if (!isClientId(client) || !isClock(clock)) continue;
     merged.set(client, Math.max(merged.get(client) ?? 0, clock));
   }
   return {
     v: CLIENT_CLOCKS_VERSION,
-    clocks: [...merged].slice(0, OFFLINE_MAX_CLIENT_IDS),
+    clocks: newestClocks([...merged]),
   };
+}
+
+/** At most {@link OFFLINE_MAX_CLIENT_IDS} of `clocks`, dropping given-up ids first. */
+function newestClocks(
+  clocks: [client: number, clock: number][],
+): [client: number, clock: number][] {
+  let excess = clocks.length - OFFLINE_MAX_CLIENT_IDS;
+  if (excess <= 0) return clocks;
+  const kept = [...clocks];
+  for (let index = kept.length - 1; index >= 0 && excess > 0; index--) {
+    if (kept[index][1] !== GIVEN_UP) continue;
+    kept.splice(index, 1);
+    excess--;
+  }
+  return kept.slice(0, OFFLINE_MAX_CLIENT_IDS);
 }
 
 function isUnchanged(
@@ -334,7 +371,7 @@ export class LocalDocStore {
     update: Uint8Array,
     generation = this.generation(name),
     lastWriteId?: string,
-    clients: ClientClocks = [],
+    clients: SessionClientClocks = { own: [], restored: [] },
   ): Promise<string | undefined> {
     return this.serialize(name, async () => {
       if (generation !== this.generation(name)) return undefined;
@@ -523,11 +560,15 @@ export function bindLocalCopy(
       disabled = true;
     }
   };
-  const onUpdate = (_update: Uint8Array, origin: unknown) => {
-    if (origin === LOCAL_ORIGIN || disabled) return;
+  const schedule = () => {
+    if (disabled || destroyed) return;
     clearTimeout(timer);
     timer = setTimeout(write, debounceMs);
   };
+  const onUpdate = (_update: Uint8Array, origin: unknown) => {
+    if (origin !== LOCAL_ORIGIN) schedule();
+  };
+  let unwatch = () => {};
 
   // LOCAL_ORIGIN updates never reach onUpdate, so the merged state is saved
   // explicitly; the legacy copy is deleted only once that save succeeded.
@@ -551,10 +592,11 @@ export function bindLocalCopy(
   };
 
   const hydrated = (hydrate ? store.load(name) : Promise.resolve(null))
-    .then((copy) => {
+    .then(async (copy) => {
       if (destroyed || !copy) return false;
       if (copy.current) Y.applyUpdate(doc, copy.current, LOCAL_ORIGIN);
-      clientClocks?.restore(copy.clients);
+      await clientClocks?.restore(copy.clients);
+      if (destroyed) return false;
       if (copy.legacy) {
         Y.applyUpdate(doc, copy.legacy.update, LOCAL_ORIGIN);
         migration = migrate(copy.legacy, Y.encodeStateAsUpdate(doc));
@@ -566,7 +608,9 @@ export function bindLocalCopy(
       return false;
     })
     .finally(() => {
-      if (!destroyed) doc.on("update", onUpdate);
+      if (destroyed) return;
+      doc.on("update", onUpdate);
+      if (clientClocks) unwatch = clientClocks.watch(schedule);
     });
 
   return {
@@ -581,6 +625,7 @@ export function bindLocalCopy(
       destroyed = true;
       clearTimeout(timer);
       doc.off("update", onUpdate);
+      unwatch();
     },
   };
 }
