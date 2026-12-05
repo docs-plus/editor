@@ -307,6 +307,9 @@ describe("share.join (P4.5)", () => {
         | { ok: false; code: string };
       remote?: Record<string, unknown> | null;
       docBytes?: number;
+      /** `holdFirstJoinSync`: a join that never synced waits for it. */
+      hold?: () => Promise<void>;
+      connection?: unknown;
     } = {},
   ) {
     const registry = new OpenDocRegistry();
@@ -321,6 +324,11 @@ describe("share.join (P4.5)", () => {
         (options.existing
           ? { kind: "held", docId: options.existing, trashed: false }
           : { kind: "none" }),
+      connection: async () =>
+        options.connection ?? {
+          ok: true,
+          value: { server: "wss://s", documentName: "share:x" },
+        },
       join: async (link: unknown) => {
         joins.push(link);
         await options.gate;
@@ -354,6 +362,7 @@ describe("share.join (P4.5)", () => {
         return options.answer ?? 0;
       },
       now: () => 0,
+      holdFirstJoinSync: options.hold,
     });
     return { handlers, prompts, joins, restored };
   }
@@ -461,25 +470,40 @@ describe("share.join (P4.5)", () => {
     }
   });
 
-  test("a joined document reads as joining until it holds content", async () => {
+  test("a joined document reads as joining until it stored the server's content", async () => {
     const remote = {
       shareId: SHARE,
       role: "edit",
       owner: false,
       status: "live",
       statusReason: null,
+      received: false,
     };
-    const empty = joinSetup({ remote, docBytes: 0 });
+    // The schema stamp (or anything else of its own) is stored, but
+    // nothing from the server yet: still joining (#440 review).
+    const empty = joinSetup({ remote, docBytes: 2 });
     expect(await empty.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
       ok: true,
       value: { status: "joining" },
     });
-    const synced = joinSetup({ remote, docBytes: 120 });
+    const viewOnly = joinSetup({ remote: { ...remote, status: "view_only" } });
+    expect(await viewOnly.handlers.state(WINDOW, { docId: DOC })).toMatchObject(
+      { ok: true, value: { status: "joining" } },
+    );
+    const synced = joinSetup({ remote: { ...remote, received: true } });
     expect(await synced.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
       ok: true,
       value: { status: "live" },
     });
-    // The owner's own empty document never reads as joining.
+    // A paused or ended join keeps its stored status.
+    const paused = joinSetup({
+      remote: { ...remote, status: "paused", statusReason: "refused" },
+    });
+    expect(await paused.handlers.state(WINDOW, { docId: DOC })).toMatchObject({
+      ok: true,
+      value: { status: "paused" },
+    });
+    // The owner's own document never reads as joining.
     const owned = joinSetup({
       remote: { ...remote, owner: true },
       docBytes: 0,
@@ -488,6 +512,49 @@ describe("share.join (P4.5)", () => {
       ok: true,
       value: { status: "live" },
     });
+  });
+
+  test("test builds hold a never-synced join's connection, nothing else", async () => {
+    const remote = {
+      shareId: SHARE,
+      role: "edit",
+      owner: false,
+      status: "live",
+      statusReason: null,
+      received: false,
+    };
+    let release = () => {};
+    let held = 0;
+    const hold = () => {
+      held++;
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    const joining = joinSetup({ remote, hold });
+    let answered = false;
+    const pending = joining.handlers
+      .connection(WINDOW, { docId: DOC })
+      .then((answer) => {
+        answered = true;
+        return answer;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(held).toBe(1);
+    expect(answered).toBe(false);
+    release();
+    expect((await pending).ok).toBe(true);
+    // Synced before, or the owner's: dials at once.
+    for (const row of [
+      { ...remote, received: true },
+      { ...remote, owner: true },
+    ]) {
+      const other = joinSetup({ remote: row, hold });
+      expect((await other.handlers.connection(WINDOW, { docId: DOC })).ok).toBe(
+        true,
+      );
+    }
+    expect(held).toBe(1);
   });
 
   test("off unless enabled, and rate-limited per window", async () => {

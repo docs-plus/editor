@@ -56,6 +56,13 @@ export type RemoteRow = {
   statusReason: string | null;
   createdAt: number;
   modifiedAt: number;
+  /**
+   * The document has stored an update from the server
+   * (`docs.remote_changed_at`, set by the first `remote` append). A join
+   * without one never synced: it must sync before it may be seeded or
+   * renamed (P4.5).
+   */
+  received: boolean;
 };
 
 export type SealedSecrets = {
@@ -123,10 +130,13 @@ const toRow = (row: Record<string, unknown>): RemoteRow => ({
   statusReason: row.status_reason === null ? null : String(row.status_reason),
   createdAt: Number(row.created_at),
   modifiedAt: Number(row.modified_at),
+  received: row.received === 1,
 });
 
 const COLUMNS = `doc_id, server, share_id, role, status, status_reason,
-  created_at, modified_at, owner_secret IS NOT NULL AS has_owner`;
+  created_at, modified_at, owner_secret IS NOT NULL AS has_owner,
+  (SELECT remote_changed_at IS NOT NULL FROM docs WHERE docs.id = remotes.doc_id)
+    AS received`;
 
 /**
  * Records a committed share or a join (replacing an earlier row of the

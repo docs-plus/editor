@@ -9,6 +9,85 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Nightly: a joined live document keeps one title; the Firefox axe check fits its budget (#440)
+
+#### Fixed
+
+- **Desktop: a joined document could open as "Untitled" with the shared
+  title under an empty one** (nightly `share-join.spec.ts` on
+  windows-latest, both attempts). A join opens ready but not confirmed
+  until its first sync, and the editor mounted on its empty document.
+  Tiptap's Yjs binding writes the editor's own empty title and paragraph
+  into the document on its first view update (presence arriving, a
+  focus), so when the first sync came later than that, as on a loaded
+  Windows runner, the server's content landed beside them. Reproduced on
+  macOS by delaying main's `share.state` answer: 2 or 3 of 5 joins had two
+  titles.
+  - The window now shows the skeleton until the join's first sync, the
+    server's content arriving, or the join ending
+    (`components/desktop/share/first-sync-gate.tsx`). Every other
+    document is ready and confirmed at once and never waits; nothing can
+    be typed into a join that has no content yet, which would have landed
+    beside the server's title too. Once lifted it stays open and observes
+    nothing more.
+  - While it waits, a banner over the skeleton says why in the status
+    chip's words ("Opening the live document…", "You're offline…", or the
+    paused reason) with **Cancel joining**, so a join whose server is
+    unreachable no longer looks like a page that is just slow.
+  - Any sync now confirms the document, not only one that leaves Joining
+    (`use-live-share.ts`).
+- **Desktop: reopening a join that never synced made two titles too.**
+  Main told a join from its empty storage, but the window stores the
+  schema stamp before the first sync, so a join closed before its first
+  sync (a reload, a document switch, a quit) read as Live next time and
+  was seeded beside the shared title. Main now asks the share's row
+  whether anything from the server was ever stored (`received`, the
+  document's `remote_changed_at`, set by the first `remote` append; no
+  library format change). The chip says Joining, not "Live · connecting",
+  until then.
+- **Desktop: Cancel did nothing during a join.** It only aborted a share's
+  upload. During a join (Joining, Offline or Paused before the first
+  sync) it now gives the join up through the sync reducer
+  (`JOIN_CANCELLED`) and `share.stopSyncing`: an empty copy goes to Trash
+  and the window shows the library ("Stopped joining. The empty copy is in
+  Trash."); a copy that already holds text stays as a Local document. A
+  paused join's chip offers Cancel too.
+- **Desktop: renaming a join that never synced from the library** put a
+  title heading of its own into the empty document, beside the shared
+  title once it arrived. It is refused now: "This live document hasn't
+  arrived yet. Rename it once it opens." (`awaiting_first_sync`).
+- **Firefox nightly: the continue chip's axe test timed out.** It ran
+  light and dark in one test, each a full open, leave and reopen (about
+  15 s in Gecko on CI), past the 30 s test budget. Each theme is now its
+  own test. Axe itself finishes in about 1 s; nothing hangs.
+
+#### Tests
+
+- `tests/unit/components/desktop/first-sync-gate.test.ts`: a join shows
+  the skeleton, never the editor, until it is confirmed or the server's
+  content is in; a Local document shows the editor at once; the editor
+  shown while the document loads gives way to the skeleton once it is
+  known to be a join; once lifted the gate stays open and stops observing;
+  the banner's words follow the join (Joining, Offline, Paused) and its
+  Cancel; one handle per document, given back on unmount.
+- `tests/unit/components/desktop/live-share-first-sync.test.ts`: the first
+  sync confirms a join whether the share read says Joining or Live;
+  Cancel during a join leaves the share and hands an empty copy to the
+  shell unseeded, keeps a copy holding text as Local, and goes on joining
+  when main refuses.
+- `share-handlers.test.ts`: a join reads as joining until its row has
+  `received`, with the schema stamp stored; test builds hold only a
+  never-synced join's connection. `format-3-live.test.ts`: `received`
+  follows the first `remote` append only, not a migration or a local
+  edit. `desktop-root.test.ts`: a never-synced join's rename is refused
+  and nothing is written. `status-chip-present.test.ts`: a paused join
+  offers Cancel.
+- `share-join.spec.ts` holds the first sync (`__tinydocyJoinHold`, a
+  test-build hook in main, absent from release bundles) so every run sees
+  the skeleton and its banner before the content, then checks one title;
+  a new test lets a join wait past the grace (Offline banner), cancels it
+  and checks the library shows and the link asks again.
+
 ### Fixed: Firefox shows a table under a long rowspan at once (#431)
 
 #### Fixed

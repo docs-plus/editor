@@ -39,6 +39,7 @@ import { assetAvailableHex } from "@/lib/assets/live-assets";
 import { isRemoteOrigin } from "@/lib/platform/local-session";
 import type { SyncAttachment } from "@/lib/platform/sync-attachment";
 import {
+  isJoining,
   JOINING,
   type SyncState,
   syncStateFromRemote,
@@ -304,14 +305,6 @@ export function trackOfflineEdits(
     },
     stop: () => doc.off("update", onUpdate),
   };
-}
-
-/** Still waiting for a join's first sync (Joining, or paused before it). */
-function isJoining(state: SyncState): boolean {
-  return (
-    state.kind === "joining" ||
-    (state.kind === "paused" && state.joining === true)
-  );
 }
 
 /**

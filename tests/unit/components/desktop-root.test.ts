@@ -108,6 +108,27 @@ describe("renameThroughSession (G4)", () => {
     open.release();
   });
 
+  it("refuses a join that hasn't synced: its title is still coming (#440)", async () => {
+    const library = new MemoryDocLibrary();
+    library.createDoc("doc");
+    const session = createLocalSession({
+      store: new MemoryDocStore({ library }),
+      describe: describeDoc,
+      scheduleIdle,
+      awaitsFirstSync: async () => true,
+    });
+    const error = await renameThroughSession(session, setTitleText)(
+      "doc",
+      "Mine",
+    ).catch((e: unknown) => e);
+    expect((error as { code?: string }).code).toBe("awaiting_first_sync");
+    // Nothing was written: no title heading of its own.
+    const open = session.open("doc");
+    expect(open.doc.getXmlFragment("default").length).toBe(0);
+    open.release();
+    expect(library.titleOf("doc")).toBeNull();
+  });
+
   it("fails with the store's code when another window holds it", async () => {
     const library = new MemoryDocLibrary();
     await new MemoryDocStore({ library }).load("doc");
@@ -136,6 +157,10 @@ describe("reportLibraryError", () => {
       reportLibraryError({ code: "library_unavailable" }, "reload");
       expect(getNotice()?.text).toContain("Couldn't update the library");
       expect(getNotice()?.text).not.toContain("library_unavailable");
+      reportLibraryError({ code: "awaiting_first_sync" }, "rename");
+      expect(getNotice()?.text).toBe(
+        "This live document hasn't arrived yet. Rename it once it opens.",
+      );
     } finally {
       console.warn = warn;
     }
