@@ -57,6 +57,12 @@ import {
   RELEASE_DELAY_MS,
   runStoredStep,
 } from "@/lib/platform/local-session";
+import {
+  browserLocks,
+  type HeldLock,
+  type LocksLike,
+  tryLock,
+} from "@/lib/web-locks";
 
 import {
   browserChannels,
@@ -66,15 +72,7 @@ import {
   docChannelName,
   parseDocChannelMessage,
 } from "./doc-channel";
-import {
-  browserLocks,
-  docLockName,
-  type HeldLock,
-  type LocksLike,
-  queueLock,
-  stealLock,
-  tryLock,
-} from "./web-lease";
+import { docLockName, queueLock, stealLock } from "./web-lease";
 
 /** Edit here waits this long for the writer before offering a steal (§4.2). */
 export const HANDOFF_TIMEOUT_MS = 3000;

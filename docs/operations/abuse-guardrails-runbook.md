@@ -189,14 +189,33 @@ Search logs for these JSON event names:
     own clocks the server holds past their last acknowledgement, up to
     the server's state (`lib/sync/overlap-verify.ts`). A squat made while
     it was offline is then refused with a hint like a live one, instead of
-    being skipped. In that case the logged `ip` is the victim's.
+    being skipped. In that case the logged `ip` is the victim's. A reload
+    writes under a fresh id, so the device copy keeps the ids earlier page
+    loads wrote under with their acknowledged clocks (the 32 most recent,
+    #422), and a restored session checks those as its own too. Which tab
+    owns an id is decided on the device by a Web Lock
+    (`tinydocy-client/<document>/<id>`), never by awareness, so faked
+    presence can't block a recovery and two restored tabs can't both
+    re-issue one id. Without Web Locks the rule from before #422 applies:
+    stored ids aren't taken in, the reconnect re-sends everything the
+    server holds of an earlier load's id, and a hint re-issues it (as
+    before #422; the provider has cleared other clients' awareness by
+    then). A lock manager that rejects requests counts as none.
   - Squats the server can't see: a plant with the person's own placement
     and deleted content agrees with anything they write there, so their
     frames are skipped as repeats, with no line at all. The session
     catches it instead: it compares every update it receives under an id
     it wrote with its own items at those clocks, before Yjs applies it,
     and on a mismatch re-issues at once and sends a delete over the
-    squatted clocks. Nothing is logged on the server for it.
+    squatted clocks. Nothing is logged on the server for it. Under an id
+    taken in from the device copy, deleted content over the copy's live
+    items counts as a delete the copy missed, not a squat: an earlier page
+    load's last deletes can reach the server and not the copy, and
+    Hocuspocus broadcasts a document's stored state as it loads it. A
+    collected struct there counts so only when a block above the item is
+    deleted in the copy or in that frame, with every block in between
+    collected in that frame (Yjs collects content only under a deleted
+    block); over live offline edits it is still a squat.
   - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
     struct carries no placement or content, so a plant needs only the
     person's id and next clock. Hocus ends up holding their clocks
@@ -254,10 +273,12 @@ Search logs for these JSON event names:
     placement to guess: the attacker's own live paragraph will do), still
     drops their keystrokes. The server's sync step 2 deletes them on the
     person's side before the `placement` refusal arrives, so the re-issue
-    moves text that is already deleted (#428). A GC plant is caught. A long squat under an id from an earlier page load of the
-    device's offline copy leaves the copies apart (#422), and a collected
-    plant there at least as long as the offline edits drops them; both are
-    caught once the copy stores the ids it wrote under (#425).
+    moves text that is already deleted (#428). A GC plant is caught, also
+    at an id the device copy stores from an earlier page load. A long
+    squat or collected plant under an id from an earlier page load still
+    goes uncaught when the copy was saved before #422, the id fell out of
+    the 32 kept, or the browser has no Web Locks (there, two tabs
+    restoring one copy together can also both re-issue an id).
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

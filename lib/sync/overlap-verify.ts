@@ -3,6 +3,13 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import { GIVEN_UP } from "@/lib/offline/local-doc-store";
+import {
+  type AcknowledgedClocks,
+  acknowledge,
+  heldElsewhere,
+  restoredClientId,
+} from "@/lib/sync/acknowledged-clocks";
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
@@ -31,12 +38,16 @@ import {
  * items there are a `placement` conflict, refused with a hint, and the
  * session re-issues them (`overlap-recovery.ts`).
  *
- * An id it holds more of than the server without having written it (an
- * earlier page load's offline edits, from the device copy) has no
- * acknowledged clock, so everything the server holds of it is sent again.
- * Left uncaught: a squat at least as long as such offline edits, which
- * leaves the server ahead of the copy, as it is for any id someone else
- * kept writing under.
+ * The ids earlier page loads on this device wrote under are stored with
+ * the device copy, with their acknowledged clocks (`acknowledged-clocks.ts`,
+ * #422). A page load restored from it takes in each one whose device lock
+ * it gets (one session per device owns an id) and checks them as its own:
+ * a squat at one of them is caught however long it runs. An id it holds
+ * more of than the server without a stored clock (a copy saved before
+ * #422) has no acknowledged clock, so everything the server holds of it is
+ * sent again, unless another session on the device owns it; a squat at
+ * least as long as its offline edits leaves the server ahead of the copy
+ * and goes uncaught there, as for any id someone else kept writing under.
  *
  * The re-send stops at what the server holds: past that, the session's
  * sync step 2 already sends its items, and a run reaching past a clock the
@@ -49,9 +60,6 @@ import {
  * ({@link squattedClock}). If they aren't, it re-issues its clocks from
  * there at once and sends the server a delete over the squatted ones.
  */
-
-/** Clock the server last acknowledged, per client id this session wrote. */
-export type AcknowledgedClocks = Map<number, number>;
 
 /** y-protocols' message type and sync steps. */
 const MESSAGE_SYNC = 0;
@@ -89,11 +97,6 @@ function serverStateVector(
   }
 }
 
-/** After every acknowledgement: what the server now holds of `doc`'s own id. */
-export function acknowledge(doc: Y.Doc, clocks: AcknowledgedClocks): void {
-  clocks.set(doc.clientID, Y.getState(doc.store, doc.clientID));
-}
-
 /**
  * This session's items the server holds past their last acknowledgement,
  * as an update to send again, or null when there are none.
@@ -112,7 +115,14 @@ export function unverifiedUpdate(
     const held = Math.min(server.get(client) ?? 0, state);
     if (acknowledged !== undefined && held > acknowledged)
       runs.set(client, [acknowledged, held]);
-    else if (acknowledged === undefined && held > 0 && state > held)
+    // An earlier page load's id with no stored clock, unless another
+    // session on this device owns it.
+    else if (
+      acknowledged === undefined &&
+      held > 0 &&
+      state > held &&
+      !heldElsewhere(clocks, client)
+    )
       runs.set(client, [0, held]);
   }
   return runs.size === 0 ? null : encodeRuns(doc, runs);
@@ -166,8 +176,7 @@ function endingAt(struct: Y.Item | Y.GC, to: number): Y.Item | Y.GC {
 
 /** Whether `client` is an id this session wrote under and still holds. */
 const wroteUnder = (doc: Y.Doc, clocks: AcknowledgedClocks, client: number) =>
-  client === doc.clientID ||
-  (clocks.get(client) ?? Number.MAX_SAFE_INTEGER) < Number.MAX_SAFE_INTEGER;
+  client === doc.clientID || (clocks.get(client) ?? GIVEN_UP) < GIVEN_UP;
 
 /**
  * Whether an update (V1) holds only one client's structs, under an id
@@ -187,6 +196,67 @@ function onlyOthers(update: Uint8Array, wrote: (client: number) => boolean) {
   }
 }
 
+type DecodedUpdate = ReturnType<typeof Y.decodeUpdate>;
+
+/** A received frame's delete set and its collected structs, by client. */
+interface Frame {
+  ds: DecodedUpdate["ds"];
+  collected: Map<number, Y.GC[]>;
+}
+
+function frameOf({ structs, ds }: DecodedUpdate): Frame {
+  const collected = new Map<number, Y.GC[]>();
+  for (const struct of structs) {
+    if (!(struct instanceof Y.GC)) continue;
+    const runs = collected.get(struct.id.client);
+    if (runs) runs.push(struct);
+    else collected.set(struct.id.client, [struct]);
+  }
+  for (const runs of collected.values())
+    runs.sort((a, b) => a.id.clock - b.id.clock);
+  return { ds, collected };
+}
+
+/** Whether a collected struct in `frame` covers `id` (binary search). */
+function collectedIn(frame: Frame, id: Y.ID): boolean {
+  const runs = frame.collected.get(id.client);
+  if (!runs) return false;
+  let low = 0;
+  let high = runs.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const run = runs[middle];
+    if (id.clock < run.id.clock) high = middle - 1;
+    else if (id.clock >= run.id.clock + run.length) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+const parentItem = (item: Y.Item) =>
+  item.parent instanceof Y.AbstractType ? item.parent._item : null;
+
+/**
+ * Whether a block above `item` is deleted here or in `frame`'s delete set.
+ * Yjs collects everything under a deleted block, and the frames that bring
+ * such a delete (the stored state Hocuspocus broadcasts on load, sync step
+ * 2) name only that block in their delete set, not the collected content
+ * below it (a paragraph's text sits two levels down), so the walk climbs
+ * through ancestors the frame collects too. A chain of collected structs
+ * alone ends at a live block or the root: still a plant.
+ */
+function deletedAbove(item: Y.Item, frame: Frame): boolean {
+  for (
+    let parent = parentItem(item);
+    parent !== null;
+    parent = parentItem(parent)
+  ) {
+    if (parent.deleted || Y.isDeleted(frame.ds, parent.id)) return true;
+    if (!collectedIn(frame, parent.id)) return false;
+  }
+  return false;
+}
+
 /**
  * Where a received update (V1) writes clocks this session wrote with
  * something it didn't write there: another placement, other content, or
@@ -194,6 +264,19 @@ function onlyOthers(update: Uint8Array, wrote: (client: number) => boolean) {
  * items only ever repeat them (the server echoes every update to its
  * sender too), and its own deleted items match anything. Null when every
  * overlap is its own.
+ *
+ * Under an id taken in from the device copy (#422), deleted or collected
+ * content over a live item is a delete the copy missed, never counted as a
+ * squat: the copy is saved on a debounce, so an earlier page load's last
+ * deletes often reached the server and not the copy, and the server sends
+ * those items again (Hocuspocus broadcasts a document's stored state as it
+ * loads it, which can reach the reload before its own sync). Re-issuing
+ * them would bring the deleted content back. A collected struct counts as
+ * such a delete only when a block above the live item is deleted (Yjs
+ * collects nothing else; see `deletedAbove`), so a GC plant at a stored
+ * id's next clocks is still caught. A plant with the owner's placement and
+ * deleted content at such an id goes uncaught, as before #422 (#428);
+ * another placement or other content is still caught.
  */
 export function squattedClock(
   doc: Y.Doc,
@@ -202,23 +285,42 @@ export function squattedClock(
 ): OverlapHint | null {
   const wrote = (client: number) => wroteUnder(doc, clocks, client);
   if (onlyOthers(update, wrote)) return null;
-  let structs: readonly unknown[];
+  let decoded: DecodedUpdate;
   try {
-    structs = Y.decodeUpdate(update).structs;
+    decoded = Y.decodeUpdate(update);
   } catch {
     return null;
   }
-  for (const struct of structs) {
+  let built: Frame | null = null;
+  const frame = () => {
+    built ??= frameOf(decoded);
+    return built;
+  };
+  for (const struct of decoded.structs) {
     if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
     if (!wrote(struct.id.client)) continue;
-    const clock = firstForeign(doc, struct);
+    const clock = firstForeign(
+      doc,
+      struct,
+      restoredClientId(clocks, struct.id.client),
+      frame,
+    );
     if (clock !== null) return { client: struct.id.client, clock };
   }
   return null;
 }
 
-/** The first clock `incoming` holds that isn't `doc`'s own item there. */
-function firstForeign(doc: Y.Doc, incoming: Y.Item | Y.GC): number | null {
+/**
+ * The first clock `incoming` holds that isn't `doc`'s own item there.
+ * `restored`: the id came from the device copy, so deleted or collected
+ * content over its live items is a delete the copy missed.
+ */
+function firstForeign(
+  doc: Y.Doc,
+  incoming: Y.Item | Y.GC,
+  restored: boolean,
+  frame: () => Frame,
+): number | null {
   const { client, clock } = incoming.id;
   const end = Math.min(clock + incoming.length, Y.getState(doc.store, client));
   const structs = doc.store.clients.get(client);
@@ -233,7 +335,10 @@ function firstForeign(doc: Y.Doc, incoming: Y.Item | Y.GC): number | null {
     if (!(own instanceof Y.Item)) continue;
     const at = Math.max(clock, own.id.clock);
     if (!(incoming instanceof Y.Item)) {
-      if (!own.deleted) return at;
+      // Yjs collects an item only under a deleted block, so a collected
+      // struct over a restored id's live item is a missed delete only when
+      // a block above it is deleted here or in this frame.
+      if (!own.deleted && !(restored && deletedAbove(own, frame()))) return at;
       continue;
     }
     if (
@@ -245,7 +350,7 @@ function firstForeign(doc: Y.Doc, incoming: Y.Item | Y.GC): number | null {
       return at;
     if (isCollected(own)) continue;
     if (isCollected(incoming)) {
-      if (!own.deleted) return at;
+      if (!own.deleted && !restored) return at;
       continue;
     }
     const differs = firstContentDifference(

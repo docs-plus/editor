@@ -8,17 +8,18 @@
  * - `tinydocy-lib/maintenance`: Trash purge and backup-folder writes, taken
  *   with `ifAvailable` (§4.1).
  *
- * A held lock is a promise the callback keeps pending; `release()` settles
- * it. When another tab steals the lock, the browser rejects the holder's
- * `request()` with `AbortError` (Web Locks §"steal"), which {@link HeldLock}
- * reports as `stolen`.
+ * Holding, releasing and stealing a lock are in `lib/web-locks.ts`.
  *
  * Without `navigator.locks` (Lockdown Mode, Safari before 15.4) every tab
  * is a writer and maintenance never runs (§4.3).
  */
 
-/** The part of `LockManager` the lease uses; tests pass a fake. */
-export type LocksLike = Pick<LockManager, "request">;
+import {
+  type HeldLock,
+  holdLock,
+  type LocksLike,
+  tryLock,
+} from "@/lib/web-locks";
 
 /** The lock naming one document's writer (§4.1). */
 export function docLockName(docId: string): string {
@@ -27,69 +28,6 @@ export function docLockName(docId: string): string {
 
 /** Trash purge and backup-folder writes (§4.1). */
 export const MAINTENANCE_LOCK = "tinydocy-lib/maintenance";
-
-/** This browser's lock manager, or null without Web Locks. */
-export function browserLocks(): LocksLike | null {
-  if (typeof navigator === "undefined") return null;
-  const locks = (navigator as Navigator & { locks?: LockManager }).locks;
-  return locks && typeof locks.request === "function" ? locks : null;
-}
-
-/** A lock this tab holds until `release()`, or until another tab steals it. */
-export type HeldLock = {
-  /** Settles once, when another tab steals the lock; never after `release()`. */
-  readonly stolen: Promise<void>;
-  release(): void;
-};
-
-/**
- * Requests `name` and holds it. Resolves with the lock once granted, or
- * with null when `ifAvailable` finds it taken. Rejects (`AbortError`) when
- * `signal` aborts before the grant.
- */
-function hold(
-  locks: LocksLike,
-  name: string,
-  options: LockOptions,
-): Promise<HeldLock | null> {
-  return new Promise((resolveGrant, rejectGrant) => {
-    let granted = false;
-    let released = false;
-    let markStolen: () => void = () => {};
-    const stolen = new Promise<void>((resolve) => {
-      markStolen = resolve;
-    });
-    locks
-      .request(name, { mode: "exclusive", ...options }, (lock) => {
-        if (!lock) {
-          resolveGrant(null);
-          return undefined;
-        }
-        granted = true;
-        return new Promise<void>((releaseHold) => {
-          resolveGrant({
-            stolen,
-            release() {
-              released = true;
-              releaseHold();
-            },
-          });
-        });
-      })
-      .catch((error: unknown) => {
-        if (!granted) rejectGrant(error);
-        else if (!released) markStolen();
-      });
-  });
-}
-
-/** Takes `name` if no tab holds it; null otherwise. */
-export function tryLock(
-  locks: LocksLike,
-  name: string,
-): Promise<HeldLock | null> {
-  return hold(locks, name, { ifAvailable: true });
-}
 
 /**
  * Queues for `name`; resolves when granted. A mirror queues only while
@@ -100,7 +38,7 @@ export async function queueLock(
   name: string,
   signal: AbortSignal,
 ): Promise<HeldLock> {
-  const held = await hold(locks, name, { signal });
+  const held = await holdLock(locks, name, { signal });
   // Without `ifAvailable` the callback always gets a lock.
   if (!held) throw new DOMException("not granted", "AbortError");
   return held;
@@ -114,7 +52,7 @@ export async function stealLock(
   locks: LocksLike,
   name: string,
 ): Promise<HeldLock> {
-  const held = await hold(locks, name, { steal: true });
+  const held = await holdLock(locks, name, { steal: true });
   if (!held) throw new DOMException("not granted", "AbortError");
   return held;
 }

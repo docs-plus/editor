@@ -43,6 +43,7 @@ import {
 import { isAssetMime } from "@/lib/assets/limits";
 import { nameKey } from "@/lib/filenames";
 import { LIBRARY_JSON_NAME } from "@/lib/library-format/schema";
+import type { LocksLike } from "@/lib/web-locks";
 
 import {
   backupJson,
@@ -53,7 +54,7 @@ import {
 import type { LibraryDb } from "./library-db";
 import { readWebLibraryStores } from "./library-json";
 import { META_KEYS, type MetaRow, STORES } from "./library-schema";
-import { type LocksLike, MAINTENANCE_LOCK, withMaintenance } from "./web-lease";
+import { MAINTENANCE_LOCK, withMaintenance } from "./web-lease";
 
 export const FOLDER_MARKER_NAME = ".tinydocy-backup.json";
 export const BACKUP_FOLDER_META_KEY = "backup_folder";

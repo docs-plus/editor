@@ -101,12 +101,10 @@ import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
-import {
-  browserLocks,
-  withMaintenance,
-} from "@/lib/platform/web/library/web-lease";
+import { withMaintenance } from "@/lib/platform/web/library/web-lease";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
 import { isMac } from "@/lib/shortcuts";
+import { browserLocks } from "@/lib/web-locks";
 
 import { useBackupFolder } from "./backup-folder-ui";
 import {

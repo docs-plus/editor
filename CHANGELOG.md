@@ -9,6 +9,72 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: a reload remembers the device's earlier client ids (#422)
+
+#### Security
+
+- **A long squat under an id from an earlier page load:** a page load
+  restored from the device copy writes under a fresh client id. It used to
+  forget the ids its earlier loads wrote under, so a squat at one of them
+  (any run at least as long as that load's offline edits) went uncaught and
+  left the copies apart for good, the #414 harm through a reload. A phone
+  discarding the tab offline was enough.
+  - The device copy now keeps the client ids this device wrote the document
+    under, each with the clock the server last acknowledged
+    (`lib/offline/local-doc-store.ts`, `lib/sync/acknowledged-clocks.ts`).
+    A restored session takes them in before it connects, so its reconnect
+    re-send and receive check cover them: the squat is refused with a hint
+    and the offline edits move to a fresh id, as for a live squat.
+  - Bounded: the 32 most recent ids per document (`OFFLINE_MAX_CLIENT_IDS`),
+    merged across tabs, versioned, and read as none when malformed. An
+    older tab's save keeps ids newer tabs wrote; given-up ids go first when
+    the list is full. They go with the copy on expiry, removal and "Delete
+    offline copies", and `NEXT_PUBLIC_OFFLINE_CACHE=0` still deletes
+    everything.
+  - One session per device owns each id, decided by a Web Lock
+    (`tinydocy-client/<document>/<id>`, `lib/sync/client-locks.ts`), not by
+    awareness. A session holds the lock of every id it writes under and
+    takes one before treating a stored id as its own, so two tabs restoring
+    the same copy (browser session restore) never re-issue an id twice, and
+    presence someone fakes under a closed tab's id can't stop its recovery.
+    A session whose lock request is refused leaves that id to the tab that
+    holds it. The locks go when the session closes.
+  - Earlier page loads' ids with no stored clock (copies from before this
+    change) follow the same rule: re-issued only once their lock is taken.
+  - An acknowledgement that moves a stored clock asks for a save (debounced
+    with the copy's other saves), so a reload doesn't send again what the
+    server holds.
+- A copy saved before this change carries no ids, so the first reload of it
+  is covered only as before; ids written from then on are kept.
+- Without Web Locks (Lockdown Mode, Safari before 15.4) the rule from before
+  this change applies: stored ids aren't taken in, so a reconnect re-sends
+  everything the server holds of an earlier page load's id, and a hint
+  re-issues it (the awareness check from before can't hold by then: the
+  provider has already cleared other clients). A lock manager that rejects
+  requests counts as none. A short squat is caught there as
+  before; a long one still isn't, and two tabs restoring one copy together
+  can both re-issue an id, as before.
+- A session's write to the device copy now finishes before the session lets
+  its locks go, and each save waits (up to 500 ms) for its id's lock first.
+- An earlier page load's last deletes (a tab closed just before a reload)
+  can reach the server and not the copy, which saves on a debounce, and
+  Hocuspocus broadcasts a document's stored state as it loads it, so the
+  reload can get those items again as deleted content over the copy's live
+  ones. Under a stored id that is a delete the copy missed, never a squat:
+  the deleted content stays deleted. A plant with the owner's placement and
+  deleted content at a stored id therefore goes uncaught, as before (#428).
+  A collected (GC) struct there counts as a missed delete only when the
+  copy's item sits, at any depth (a list item's or a table cell's
+  paragraph too), in a block deleted in the copy or in that same frame,
+  with everything between collected in it as well (Yjs collects content
+  only under a deleted block), so a collected plant over a reload's live
+  offline edits is still caught and re-issued.
+- The desktop app keeps its awareness rule for now; it has no stored ids.
+
+#### Deploy
+
+- Client only. Nothing to do.
+
 ### Security: collected structs planted at someone's next clock are refused (#421)
 
 #### Security
@@ -67,11 +133,11 @@ since the previous tag.
   next clocks still drops their keystrokes, wherever it is placed: the
   server's sync step 2 deletes them on their side before the `placement`
   refusal arrives (#428).
-- A page reload with unsynced offline edits starts a new client id and
-  forgets the old one (#422), so a plant at least as long as those edits
-  is never re-sent over and still drops them. Caught once the device copy
-  stores the ids it wrote under (#425); copies saved before that stay
-  exposed until they sync or expire (14 days).
+- A page reload with unsynced offline edits starts a new client id, so a
+  plant at the earlier load's id at least as long as those edits is never
+  re-sent over and still drops them when the device copy doesn't store
+  that id: copies saved before #422 (above) until they sync or expire (14
+  days), ids past the 32 kept, and browsers without Web Locks.
 - A device copy synced before #399 left pending structs out of sync step 2
   (2026-12-02) may hold a forged map entry live that the server holds
   collected; it keeps it. Copies not saved since then expire by 2026-12-16.
@@ -224,13 +290,7 @@ since the previous tag.
   collected (GC) content. Their frames there are skipped and, on
   reconnect, the server's delete set deletes them on their side too. The
   copies agree, but those keystrokes are lost (#421 covers the collected
-  case; the deleted-content case stays open).
-- A reload with unsynced offline edits (a phone discarding the tab is
-  enough) gives the session a new client id, and it forgets the ids its
-  earlier loads wrote under. A squat at such an id's next clock, of any
-  length the attacker picks, then goes uncaught and leaves the copies
-  apart for good, the original #414 harm (#422: keep the device's ids and
-  acknowledged clocks with the offline copy).
+  case; the deleted-content case stays open, #428).
 - Desktop has no reconnect re-send or receive check yet.
 - With Redis across several Hocus instances, a plant and the person's
   write reaching different instances can still leave the copies apart.

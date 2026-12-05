@@ -1,0 +1,213 @@
+import type { Awareness } from "y-protocols/awareness";
+import * as Y from "yjs";
+
+import {
+  type ClientClocks,
+  type ClientClocksBinding,
+  GIVEN_UP,
+} from "@/lib/offline/local-doc-store";
+import type { ClientLocks } from "@/lib/sync/client-locks";
+
+/**
+ * Clock the server last acknowledged, per client id this session owns: the
+ * ids it wrote under, and the ids an earlier page load on this device wrote
+ * that it took in from the device copy (#422). A given-up id
+ * (`overlap-recovery.ts`) holds {@link GIVEN_UP}.
+ */
+export type AcknowledgedClocks = Map<number, number>;
+
+/** What a session restored from the device copy keeps beside its clocks. */
+type DeviceSide = {
+  locks: ClientLocks;
+  /** Ids taken in from the copy, in their stored order. */
+  restored: Set<number>;
+  /**
+   * Ids from the copy another session on this device holds: it re-sends
+   * and re-issues them, so this one leaves them alone.
+   */
+  elsewhere: Set<number>;
+  /** Without Web Locks: hinted ids no live session shows in awareness. */
+  adopted: Set<number>;
+  /** Asks the device copy for a save (the clocks moved). */
+  changed: () => void;
+};
+
+const sides = new WeakMap<AcknowledgedClocks, DeviceSide>();
+
+const isOwned = (clock: number | undefined) =>
+  clock !== undefined && clock < GIVEN_UP;
+
+/**
+ * Whether this session owns `client`'s clocks, to re-send and re-issue: an
+ * id it wrote under or took in (and hasn't given up), or one whose device
+ * lock it holds (without Web Locks: one it adopted, {@link claimClientId}).
+ */
+export function ownsClientId(
+  clocks: AcknowledgedClocks,
+  client: number,
+): boolean {
+  const side = sides.get(clocks);
+  return (
+    isOwned(clocks.get(client)) ||
+    !!side?.locks.holds(client) ||
+    !!side?.adopted.has(client)
+  );
+}
+
+/** Whether this session took `client` in from the device copy (#422). */
+export const restoredClientId = (clocks: AcknowledgedClocks, client: number) =>
+  sides.get(clocks)?.restored.has(client) ?? false;
+
+/** Whether another session on this device owns `client` (#422). */
+export const heldElsewhere = (clocks: AcknowledgedClocks, client: number) =>
+  sides.get(clocks)?.elsewhere.has(client) ?? false;
+
+/**
+ * Before re-issuing an id the server hinted that this session doesn't own
+ * yet (an earlier page load's): takes its device lock. When another
+ * session holds it, the id is left to that session and not re-sent from
+ * here again.
+ *
+ * Without Web Locks, the rule from before #422: the id is this session's
+ * unless a live session shows it in `awareness`. The provider clears other
+ * clients' awareness before the refusal's Close arrives, so in practice the
+ * id is re-issued, and two tabs restoring one copy at once can both
+ * re-issue it, as before #422.
+ */
+export async function claimClientId(
+  doc: Y.Doc,
+  clocks: AcknowledgedClocks,
+  client: number,
+  awareness: Awareness | null = null,
+): Promise<boolean> {
+  if (client === doc.clientID || ownsClientId(clocks, client)) return true;
+  const side = sides.get(clocks);
+  if (!side) return false;
+  if (side.locks.supported) {
+    if (await side.locks.claim(client)) {
+      side.elsewhere.delete(client);
+      return true;
+    }
+    // Taken by another session, unless the claim found the lock manager
+    // broken (`ClientLocks` then counts it as none).
+    if (side.locks.supported) {
+      side.elsewhere.add(client);
+      return false;
+    }
+  }
+  const shown =
+    awareness !== null &&
+    client !== awareness.clientID &&
+    awareness.getStates().has(client);
+  if (!shown) side.adopted.add(client);
+  return !shown;
+}
+
+/** How long a save waits for its own id's lock before naming it anyway. */
+const OWN_LOCK_WAIT_MS = 500;
+
+/**
+ * The session's side of the stored client clocks (#422): what it saves
+ * with the device copy and how it takes them in when the copy is restored,
+ * before the provider attaches.
+ *
+ * - Saved: the ids it wrote under (its current one first, once it wrote
+ *   under it, from clock 0 until the server acknowledges any of it), then
+ *   those it took in. Each save first waits (up to {@link OWN_LOCK_WAIT_MS})
+ *   for the device lock ({@link ClientLocks}) on the id it writes under.
+ * - Restored: an id is taken in only if its device lock is free, so one
+ *   session re-sends and re-issues it, however many tabs restore the copy.
+ *   Given-up ids are kept as given up.
+ * - Without Web Locks nothing is taken in, and nothing is left to another
+ *   session: the copy's earlier ids are checked as before #422 (everything
+ *   the server holds of one is sent again, and a hint re-issues it unless
+ *   awareness shows it), so a squat longer than its offline edits goes
+ *   uncaught there.
+ */
+export function deviceClocks(
+  doc: Y.Doc,
+  clocks: AcknowledgedClocks,
+  locks: ClientLocks,
+): ClientClocksBinding {
+  const side: DeviceSide = {
+    locks,
+    restored: new Set(),
+    elsewhere: new Set(),
+    adopted: new Set(),
+    changed: () => {},
+  };
+  sides.set(clocks, side);
+  return {
+    async saved() {
+      const own: [number, number][] = [];
+      if (Y.getState(doc.store, doc.clientID) > 0) {
+        // Held before this save names it (the save is debounced, so typing
+        // never waits for it); a lock request that never settles must not
+        // stop the copy being saved.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          locks.claim(doc.clientID),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, OWN_LOCK_WAIT_MS);
+          }),
+        ]);
+        clearTimeout(timer);
+        own.push([doc.clientID, clocks.get(doc.clientID) ?? 0]);
+      }
+      for (const [client, clock] of clocks)
+        if (client !== doc.clientID && !side.restored.has(client))
+          own.push([client, clock]);
+      const restored: [number, number][] = [];
+      for (const client of side.restored)
+        restored.push([client, clocks.get(client) ?? GIVEN_UP]);
+      return { own, restored };
+    },
+    async restore(stored: ClientClocks) {
+      if (!locks.supported) return;
+      const fresh = stored.filter(
+        ([client]) => client !== doc.clientID && !clocks.has(client),
+      );
+      const claimed = await Promise.all(
+        fresh.map(([client, clock]) =>
+          clock === GIVEN_UP ? true : locks.claim(client),
+        ),
+      );
+      // A lock manager that rejected the claims: the no-locks rule.
+      if (!locks.supported) return;
+      fresh.forEach(([client, clock], index) => {
+        if (!claimed[index]) {
+          side.elsewhere.add(client);
+          return;
+        }
+        clocks.set(client, clock);
+        side.restored.add(client);
+      });
+    },
+    watch(save) {
+      side.changed = save;
+      return () => {
+        if (side.changed === save) side.changed = () => {};
+      };
+    },
+  };
+}
+
+/**
+ * After every acknowledgement: what the server now holds of `doc`'s own
+ * id, and of the ids it took in from the device copy (its sync step 2 and
+ * re-send carried everything it holds of them). A move asks the device
+ * copy for a save, so a reload doesn't re-send what the server holds.
+ */
+export function acknowledge(doc: Y.Doc, clocks: AcknowledgedClocks): void {
+  const side = sides.get(clocks);
+  let moved = false;
+  const advance = (client: number) => {
+    const state = Y.getState(doc.store, client);
+    if (state !== (clocks.get(client) ?? 0)) moved = true;
+    clocks.set(client, state);
+  };
+  advance(doc.clientID);
+  for (const client of side?.restored ?? [])
+    if (isOwned(clocks.get(client))) advance(client);
+  if (moved) side?.changed();
+}

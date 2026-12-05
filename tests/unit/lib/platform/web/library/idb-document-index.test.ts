@@ -25,8 +25,8 @@ import {
 import {
   docLockName,
   MAINTENANCE_LOCK,
-  tryLock,
 } from "@/lib/platform/web/library/web-lease";
+import { tryLock } from "@/lib/web-locks";
 import { createFakeBrowser } from "@/tests/helpers/fake-idb";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 import {

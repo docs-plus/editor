@@ -178,6 +178,12 @@ export const hocusSyncAttachment: SyncAttachment = {
               if (!options.doc.isDestroyed)
                 reissueClocks(options.doc, hint, {
                   awareness: options.awareness,
+                  // No acknowledged clocks here yet: an earlier session's
+                  // id is this window's unless another live session shows it.
+                  owns: (client) =>
+                    !options.awareness ||
+                    client === options.awareness.clientID ||
+                    !options.awareness.getStates().has(client),
                 });
             })
             .catch(() => {});

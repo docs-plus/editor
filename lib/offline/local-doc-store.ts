@@ -15,6 +15,20 @@ export const OFFLINE_NAMESPACE = "s2";
 export const OFFLINE_DOC_MAX_AGE_DAYS = 14;
 /** At most this many documents are kept on the device. */
 export const OFFLINE_MAX_DOCS = 30;
+/**
+ * At most this many client ids are remembered per document (#422): the
+ * ones written under most recently.
+ */
+export const OFFLINE_MAX_CLIENT_IDS = 32;
+/**
+ * The stored clock of a client id whose items moved to a fresh id
+ * (`overlap-recovery.ts`): nothing under it is this device's any more.
+ */
+export const GIVEN_UP = Number.MAX_SAFE_INTEGER;
+/** Version of the stored client clocks; any other version reads as none. */
+const CLIENT_CLOCKS_VERSION = 1;
+/** Yjs client ids are unsigned 32-bit integers. */
+const MAX_CLIENT_ID = 0xffff_ffff;
 /** Origin for updates applied from the local copy. */
 export const LOCAL_ORIGIN = Symbol("tinydocy-local-copy");
 
@@ -33,6 +47,50 @@ export type StoredDoc = {
    * tab's. Absent on copies written by older bundles.
    */
   writeId?: string;
+  /**
+   * The client ids this device wrote the document under, with the clock
+   * the server last acknowledged of each ({@link StoredClientClocks}).
+   * Read through {@link parseClientClocks}: absent on copies written by
+   * older bundles, and anything malformed reads as none.
+   */
+  clients?: unknown;
+};
+
+/**
+ * Client ids this device wrote a document under, each with the clock the
+ * server last acknowledged of it, most recent first (#422). A page load
+ * writes under a fresh id; one restored from the device copy takes these
+ * in, so it checks the ids earlier page loads wrote under as its own.
+ */
+export type ClientClocks = readonly (readonly [
+  client: number,
+  clock: number,
+])[];
+
+/** How {@link ClientClocks} are stored next to a copy. */
+type StoredClientClocks = {
+  v: typeof CLIENT_CLOCKS_VERSION;
+  clocks: [client: number, clock: number][];
+};
+
+/** A session's {@link ClientClocks}, as it saves them. */
+export type SessionClientClocks = {
+  /** The ids it wrote under, its current one first. */
+  own: ClientClocks;
+  /** The ids it took in from the copy, in their stored order. */
+  restored: ClientClocks;
+};
+
+/** What a session saves and restores of its {@link ClientClocks}. */
+export type ClientClocksBinding = {
+  saved(): Promise<SessionClientClocks>;
+  /**
+   * Takes in the clocks stored with the copy; the provider attaches once it
+   * settles.
+   */
+  restore(clocks: ClientClocks): Promise<void>;
+  /** Calls `save` when the clocks move without a document change. */
+  watch(save: () => void): () => void;
 };
 
 /** Persistence backend: IndexedDB in browsers, a Map in tests. */
@@ -40,14 +98,16 @@ export interface DocStoreBackend {
   get(key: string): Promise<StoredDoc | undefined>;
   put(doc: StoredDoc): Promise<void>;
   /**
-   * Writes `{ ...doc, update: merge(stored) }` under `doc.key`, reading and
+   * Writes `{ ...doc, ...merge(stored) }` under `doc.key`, reading and
    * writing with no other writer in between, so two tabs saving one
    * document never drop each other's edits. `merge` is synchronous; if it
    * throws, nothing is written and the promise rejects with that error.
    */
   putMerged(
-    doc: Omit<StoredDoc, "update">,
-    merge: (stored: StoredDoc | undefined) => Uint8Array,
+    doc: Omit<StoredDoc, "update" | "clients">,
+    merge: (
+      stored: StoredDoc | undefined,
+    ) => Pick<StoredDoc, "update" | "clients">,
   ): Promise<void>;
   delete(key: string): Promise<void>;
   /**
@@ -75,7 +135,79 @@ export type WriteStamp = { updatedAt: number; byteLength: number };
 export type LoadedCopy = {
   current: Uint8Array | null;
   legacy: StoredDoc | null;
+  /** Stored with the current copy; empty without one. */
+  clients: ClientClocks;
 };
+
+const isClientId = (value: unknown): value is number =>
+  Number.isInteger(value) &&
+  (value as number) >= 0 &&
+  (value as number) <= MAX_CLIENT_ID;
+
+const isClock = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
+
+/**
+ * The client clocks stored with a copy, or none when the record is absent,
+ * of another version or malformed in any way (a client id twice, more than
+ * {@link OFFLINE_MAX_CLIENT_IDS}, a clock that isn't a safe integer).
+ */
+export function parseClientClocks(value: unknown): ClientClocks {
+  if (typeof value !== "object" || value === null) return [];
+  const { v, clocks } = value as Partial<StoredClientClocks>;
+  if (v !== CLIENT_CLOCKS_VERSION || !Array.isArray(clocks)) return [];
+  if (clocks.length > OFFLINE_MAX_CLIENT_IDS) return [];
+  const seen = new Set<number>();
+  for (const entry of clocks as unknown[]) {
+    if (!Array.isArray(entry) || entry.length !== 2) return [];
+    const [client, clock] = entry;
+    if (!isClientId(client) || !isClock(clock) || seen.has(client)) return [];
+    seen.add(client);
+  }
+  return clocks;
+}
+
+/**
+ * The ids the saving session wrote under first, then the stored ones in
+ * their order, then any it took in that the store lacks: another tab's save
+ * never moves ids it only took in ahead of ids written since. An id in both
+ * keeps the higher clock; both are acknowledgements, and the session that
+ * gave an id up marks it {@link GIVEN_UP}. Past
+ * {@link OFFLINE_MAX_CLIENT_IDS}, given-up ids go first, then the oldest.
+ */
+export function mergeClientClocks(
+  session: SessionClientClocks,
+  stored: unknown,
+): StoredClientClocks {
+  const merged = new Map<number, number>();
+  for (const [client, clock] of [
+    ...session.own,
+    ...parseClientClocks(stored),
+    ...session.restored,
+  ]) {
+    if (!isClientId(client) || !isClock(clock)) continue;
+    merged.set(client, Math.max(merged.get(client) ?? 0, clock));
+  }
+  return {
+    v: CLIENT_CLOCKS_VERSION,
+    clocks: newestClocks([...merged]),
+  };
+}
+
+/** At most {@link OFFLINE_MAX_CLIENT_IDS} of `clocks`, dropping given-up ids first. */
+function newestClocks(
+  clocks: [client: number, clock: number][],
+): [client: number, clock: number][] {
+  let excess = clocks.length - OFFLINE_MAX_CLIENT_IDS;
+  if (excess <= 0) return clocks;
+  const kept = [...clocks];
+  for (let index = kept.length - 1; index >= 0 && excess > 0; index--) {
+    if (kept[index][1] !== GIVEN_UP) continue;
+    kept.splice(index, 1);
+    excess--;
+  }
+  return kept.slice(0, OFFLINE_MAX_CLIENT_IDS);
+}
 
 function isUnchanged(
   doc: StoredDoc | undefined,
@@ -181,7 +313,11 @@ export class LocalDocStore {
     const current = await this.read(storeKey(this.serverHost, name));
     const legacy = await this.read(legacyStoreKey(this.serverHost, name));
     if (!current && !legacy) return null;
-    return { current: current?.update ?? null, legacy };
+    return {
+      current: current?.update ?? null,
+      legacy,
+      clients: parseClientClocks(current?.clients),
+    };
   }
 
   private async read(key: string): Promise<StoredDoc | null> {
@@ -227,13 +363,15 @@ export class LocalDocStore {
    * Resolves this write's id when the written copy holds nothing beyond
    * `update`; undefined when the save was dropped or took in edits the
    * caller lacks, so its next save merges again. A failed read or merge
-   * rejects and leaves the stored copy untouched.
+   * rejects and leaves the stored copy untouched. `clients` are merged into
+   * the stored client clocks ({@link mergeClientClocks}).
    */
   save(
     name: string,
     update: Uint8Array,
     generation = this.generation(name),
     lastWriteId?: string,
+    clients: SessionClientClocks = { own: [], restored: [] },
   ): Promise<string | undefined> {
     return this.serialize(name, async () => {
       if (generation !== this.generation(name)) return undefined;
@@ -248,7 +386,14 @@ export class LocalDocStore {
         (stored) => {
           const result = mergeStored(stored, update, now, lastWriteId);
           own = result.own;
-          return result.merged;
+          const current = stored && isCurrent(stored, now);
+          return {
+            update: result.merged,
+            clients: mergeClientClocks(
+              clients,
+              current ? stored.clients : undefined,
+            ),
+          };
         },
       );
       return own ? writeId : undefined;
@@ -349,8 +494,9 @@ export type LocalBinding = {
   /** Resolves once the local copy (if any) is applied; true if it had content. */
   hydrated: Promise<boolean>;
   /**
-   * Writes pending changes now; with `force`, writes the copy even when
-   * nothing is pending (another tab deleted the offline copies).
+   * Writes pending changes now, or waits for a write already under way;
+   * with `force`, writes the copy even when nothing is pending (another
+   * tab deleted the offline copies).
    */
   flush(force?: boolean): Promise<void>;
   destroy(): void;
@@ -360,8 +506,10 @@ export type LocalBinding = {
  * Mirrors `doc` into the store: applies the saved copy first (with
  * LOCAL_ORIGIN), then merges its state into the stored copy shortly after
  * every change, local or remote. A legacy copy is merged too, saved under
- * the current key, and only then retired. Storage errors never break editing; they only
- * disable the local copy for this document.
+ * the current key, and only then retired. With `clientClocks`, the stored
+ * client clocks are restored with the copy and every save merges in the
+ * session's own. Storage errors never break editing; they only disable the
+ * local copy for this document.
  */
 export function bindLocalCopy(
   doc: Y.Doc,
@@ -371,6 +519,7 @@ export function bindLocalCopy(
     debounceMs = 750,
     hydrate = true,
     generation = store.generation(name),
+    clientClocks,
   }: {
     debounceMs?: number;
     /** False to only save (the copy was not read in time). */
@@ -381,6 +530,8 @@ export function bindLocalCopy(
      * destroyed this binding.
      */
     generation?: number;
+    /** The session's client clocks (#422), saved with every write. */
+    clientClocks?: ClientClocksBinding;
   } = {},
 ): LocalBinding {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -392,23 +543,40 @@ export function bindLocalCopy(
   // save skips the merge.
   let lastWriteId: string | undefined;
   const save = async (update: Uint8Array) => {
-    lastWriteId = await store.save(name, update, generation, lastWriteId);
+    const clients = await clientClocks?.saved();
+    lastWriteId = await store.save(
+      name,
+      update,
+      generation,
+      lastWriteId,
+      clients,
+    );
   };
 
-  const write = async () => {
+  // The last write begun: a flush waits for one already under way, so a
+  // session's last save lands before it lets its client id locks go.
+  let writing: Promise<void> = Promise.resolve();
+  const write = () => {
     timer = undefined;
-    if (disabled || destroyed) return;
-    try {
-      await save(Y.encodeStateAsUpdate(doc));
-    } catch {
-      disabled = true;
-    }
+    if (disabled || destroyed) return writing;
+    writing = (async () => {
+      try {
+        await save(Y.encodeStateAsUpdate(doc));
+      } catch {
+        disabled = true;
+      }
+    })();
+    return writing;
   };
-  const onUpdate = (_update: Uint8Array, origin: unknown) => {
-    if (origin === LOCAL_ORIGIN || disabled) return;
+  const schedule = () => {
+    if (disabled || destroyed) return;
     clearTimeout(timer);
     timer = setTimeout(write, debounceMs);
   };
+  const onUpdate = (_update: Uint8Array, origin: unknown) => {
+    if (origin !== LOCAL_ORIGIN) schedule();
+  };
+  let unwatch = () => {};
 
   // LOCAL_ORIGIN updates never reach onUpdate, so the merged state is saved
   // explicitly; the legacy copy is deleted only once that save succeeded.
@@ -432,9 +600,11 @@ export function bindLocalCopy(
   };
 
   const hydrated = (hydrate ? store.load(name) : Promise.resolve(null))
-    .then((copy) => {
+    .then(async (copy) => {
       if (destroyed || !copy) return false;
       if (copy.current) Y.applyUpdate(doc, copy.current, LOCAL_ORIGIN);
+      await clientClocks?.restore(copy.clients);
+      if (destroyed) return false;
       if (copy.legacy) {
         Y.applyUpdate(doc, copy.legacy.update, LOCAL_ORIGIN);
         migration = migrate(copy.legacy, Y.encodeStateAsUpdate(doc));
@@ -446,14 +616,16 @@ export function bindLocalCopy(
       return false;
     })
     .finally(() => {
-      if (!destroyed) doc.on("update", onUpdate);
+      if (destroyed) return;
+      doc.on("update", onUpdate);
+      if (clientClocks) unwatch = clientClocks.watch(schedule);
     });
 
   return {
     hydrated,
     async flush(force = false) {
       await migration;
-      if (!timer && !force) return;
+      if (!timer && !force) return writing;
       clearTimeout(timer);
       await write();
     },
@@ -461,6 +633,7 @@ export function bindLocalCopy(
       destroyed = true;
       clearTimeout(timer);
       doc.off("update", onUpdate);
+      unwatch();
     },
   };
 }
@@ -530,7 +703,7 @@ export function createIndexedDbBackend(): DocStoreBackend | null {
           try {
             s.put({
               ...doc,
-              update: merge(req.result as StoredDoc | undefined),
+              ...merge(req.result as StoredDoc | undefined),
             });
           } catch (error) {
             mergeError = error;
@@ -574,7 +747,7 @@ export function createMemoryBackend(): DocStoreBackend {
       docs.set(doc.key, doc);
     },
     putMerged: async (doc, merge) => {
-      docs.set(doc.key, { ...doc, update: merge(docs.get(doc.key)) });
+      docs.set(doc.key, { ...doc, ...merge(docs.get(doc.key)) });
     },
     delete: async (key) => {
       docs.delete(key);
