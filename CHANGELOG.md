@@ -18,6 +18,9 @@ since the previous tag.
   PR until the version moves. The floor in `package.json` is now `^3.5.0`.
 - **cross-spawn 7.1.0 → 7.1.1** (GHSA-w3gc-668g-rf8f, command injection on
   Windows), a dev-only dependency of ESLint and shadcn; lockfile only.
+- Editor chunk group +535 B gz (upstream DOMPurify code; ledger line in
+  `scripts/check-editor-chunk-size.ts`, measured with clean builds on
+  `main` at 3ba2a2b: 407,192 → 407,727 B).
 
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 
