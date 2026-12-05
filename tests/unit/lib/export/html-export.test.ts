@@ -166,3 +166,11 @@ describe("encodedTinydocSize (P2.8+ cap)", () => {
     ).toBe(file.byteLength);
   });
 });
+
+describe("exported table borders", () => {
+  test("are separated, never collapsed (Gecko lays collapsed rowspans out quadratically, #438)", () => {
+    const html = documentToHtml(doc(), "Plan");
+    expect(html).toContain("border-collapse: separate");
+    expect(html).not.toContain("border-collapse: collapse");
+  });
+});

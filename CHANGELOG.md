@@ -9,6 +9,16 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: exported tables lay out fast in Firefox (#438)
+
+- **HTML export (Download as HTML, Send a copy):** exported tables drew
+  collapsed borders, which Gecko lays out in time quadratic in a rowspan's
+  length, so a hostile document with 14,000 rows under one cell took about
+  1.7 s to show once exported and opened in Firefox. They now draw
+  separated borders, as the editor does since #437 (`lib/export/html-page.ts`):
+  about 30 ms in Firefox and Chromium. The grid, light and dark, looks the
+  same.
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
