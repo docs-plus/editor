@@ -96,6 +96,12 @@ export type ShareHandlerDeps = {
   notifyStopped?: (docId: string) => void;
   log?: (event: string, fields?: SafeFields) => void;
   now?: () => number;
+  /**
+   * Test builds only (`test-hooks.ts` `joinSyncHold`): what a join that
+   * never synced waits for before it may dial, so a spec holds the window
+   * on its first-sync skeleton for as long as it needs.
+   */
+  holdFirstJoinSync?: () => Promise<void> | undefined;
 };
 
 /**
@@ -539,9 +545,13 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     links: byDoc(async (docId) =>
       fromShare(await deps.service.links(docId), (links) => links),
     ),
-    connection: byDoc(async (docId) =>
-      fromShare(await deps.service.connection(docId), (value) => value),
-    ),
+    connection: byDoc(async (docId) => {
+      if (deps.holdFirstJoinSync) {
+        const row = await deps.call("getRemote", { docId });
+        if (row && awaitsFirstSync(row)) await deps.holdFirstJoinSync();
+      }
+      return fromShare(await deps.service.connection(docId), (value) => value);
+    }),
     // The new share is pending: the window uploads and commits it (P4.4b).
     reset: byDoc(async (docId) =>
       fromShare(await deps.service.resetLink(docId), (value) => value),

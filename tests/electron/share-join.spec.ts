@@ -5,6 +5,11 @@
  * copy shows the shared text without a seeded title of its own, edits sync
  * both ways, and joining again opens the same document without asking.
  * Against Hocus with `HOCUS_SHARES=on` on `E2E_HOCUS_PORT`.
+ *
+ * The first sync is held (`__tinydocyJoinHold`, a test-build hook in main)
+ * so the window shows its first-sync skeleton on every run, not only on a
+ * slow runner: its banner says why, and Cancel joining leaves the share
+ * and returns to the library (#440).
  */
 import { join } from "node:path";
 
@@ -82,6 +87,39 @@ async function stubPrompts(app: ElectronApplication, response: number) {
   }, response);
 }
 
+/**
+ * Holds every never-synced join's first dial in main until the returned
+ * release runs (`joinSyncHold` in `desktop/main/test-hooks.ts`).
+ */
+async function holdFirstSync(app: ElectronApplication) {
+  await app.evaluate(() => {
+    const scope = globalThis as {
+      __tinydocyJoinHold?: Promise<void>;
+      __releaseJoin?: () => void;
+    };
+    scope.__tinydocyJoinHold = new Promise<void>((resolve) => {
+      scope.__releaseJoin = resolve;
+    });
+  });
+  return () =>
+    app.evaluate(() => {
+      const scope = globalThis as {
+        __tinydocyJoinHold?: Promise<void>;
+        __releaseJoin?: () => void;
+      };
+      scope.__releaseJoin?.();
+      scope.__tinydocyJoinHold = undefined;
+    });
+}
+
+const BANNER = '[data-testid="first-sync-banner"]';
+
+const setDark = (page: Page, dark: boolean) =>
+  page.evaluate(
+    (on) => document.documentElement.classList.toggle("dark", on),
+    dark,
+  );
+
 const prompts = (app: ElectronApplication) =>
   app.evaluate(() => (globalThis as { __prompts?: string[] }).__prompts ?? []);
 
@@ -152,6 +190,7 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
     .toEqual(["TinyDocy can't open this link."]);
   await expect(dialog).toBeVisible();
 
+  const release = await holdFirstSync(guest.app);
   await dialog.getByRole("textbox").fill(link);
   await dialog.getByRole("button", { name: "Open" }).click();
   await expect(dialog).toBeHidden();
@@ -159,6 +198,26 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
     "TinyDocy can't open this link.",
     "Join this live document?",
   ]);
+
+  // Before the first sync: the skeleton and why, never the editor.
+  const banner = page.locator(BANNER);
+  await expect(banner.getByRole("status")).toHaveText(
+    "Opening the live document. Your copy is saved here as it arrives.",
+  );
+  await expect(
+    banner.getByRole("button", { name: "Cancel joining" }),
+  ).toBeVisible();
+  await expect(page.locator(EDITOR)).toHaveCount(0);
+  await expect(page.locator(".dk-chip")).toHaveText("Joining…");
+  // The library lists the new document a moment after main made it; until
+  // then the shell's Trash notice shows (not the gate's): wait it out.
+  await expect(page.getByText("is in Trash. Restore it")).toHaveCount(0);
+  await page.screenshot({ path: join(RESULTS, "share-join-wait-light.png") });
+  await setDark(page, true);
+  await page.screenshot({ path: join(RESULTS, "share-join-wait-dark.png") });
+  await setDark(page, false);
+  await release();
+  await expect(banner).toBeHidden({ timeout: 30_000 });
 
   const chip = page.locator(".dk-chip");
   await expect(chip).toHaveText("Live", { timeout: 30_000 });
@@ -241,4 +300,53 @@ test("a tinydocy:// link from the OS joins too", async () => {
     )
     .toBe(true);
   expect(await prompts(guest.app)).toEqual(["Join this live document?"]);
+});
+
+test("a join that never connects says why, and Cancel joining leaves it", async () => {
+  const owner = await start();
+  const link = await shareText(owner, "Never here");
+
+  const guest = await start();
+  const page = await firstPage(guest.app);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await stubPrompts(guest.app, 0);
+  // Never released: the server is never reached.
+  await holdFirstSync(guest.app);
+  await openLinkFromMenu(guest.app);
+  const dialog = page.getByRole("dialog", { name: "Open Link" });
+  await dialog.getByRole("textbox").fill(link);
+  await dialog.getByRole("button", { name: "Open" }).click();
+  await expect(dialog).toBeHidden();
+
+  const banner = page.locator(BANNER);
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  // Past the driver's grace (10 s) a dial that never syncs reads Offline.
+  await expect(banner.getByRole("status")).toHaveText(
+    "You're offline. The live document opens when you reconnect.",
+    { timeout: 30_000 },
+  );
+  await expect(page.locator(".dk-chip")).toHaveText("Offline");
+  await expect(page.locator(EDITOR)).toHaveCount(0);
+  await page.screenshot({
+    path: join(RESULTS, "share-join-offline-light.png"),
+  });
+  await setDark(page, true);
+  await page.screenshot({ path: join(RESULTS, "share-join-offline-dark.png") });
+  await setDark(page, false);
+
+  await banner.getByRole("button", { name: "Cancel joining" }).click();
+  await expect(page.getByTestId("desktop-place")).toBeVisible();
+  await expect(
+    page.getByText("Stopped joining. The empty copy is in Trash."),
+  ).toBeVisible();
+  await page.screenshot({
+    path: join(RESULTS, "share-join-cancelled-light.png"),
+  });
+  // This device left the share: the link asks again, as a new join.
+  await openLinkFromMenu(guest.app);
+  await dialog.getByRole("textbox").fill(link);
+  await dialog.getByRole("button", { name: "Open" }).click();
+  await expect
+    .poll(() => prompts(guest.app))
+    .toEqual(["Join this live document?", "Join this live document?"]);
 });
