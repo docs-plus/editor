@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: Firefox shows a table under a long rowspan at once (#431)
+
+#### Fixed
+
+- **A table under a long rowspan froze Firefox.** Gecko works out
+  collapsed table borders in time quadratic in a rowspan's length. A
+  stored table with one cell over 14,000 rows took 1.7 s of style and
+  layout before it showed (stock Firefox 161 and Playwright's build;
+  5 s or more on CI). Chromium took 0.12 s. Anyone can write such a table
+  to the public sandbox through raw Yjs, so it could freeze every Firefox
+  reader.
+  - Editor tables now draw separated borders: each cell draws its right
+    and bottom edge, and the table draws its top and left
+    (`table-node.scss`). This is linear in both engines. The same table
+    now lays out in 0.05 s in Firefox and is unchanged in Chromium.
+  - Lines, cell sizes, header shading, the selection tint and the
+    column-resize handle look the same. The one difference: where two
+    lines cross, collapsed translucent borders painted the pixel twice,
+    and now paint it once.
+- `table-span.spec.ts` times that table's layout in each engine. It
+  fails on collapsed borders in Firefox (1.7 s against 0.4 s). Stored
+  tables open within `goto`'s 10 s again, as in Chromium.
+- The Page popover's axe check still skips in Firefox. Its "Page
+  crashed" was a crash of Playwright's Linux Gecko build, not a page
+  error: stock Firefox 161 runs the check clean.
+- Editor chunk group +43 B gz, CSS only. The ledger line is in
+  `scripts/check-editor-chunk-size.ts`, measured with clean builds on
+  `main` at ebc2a0a: 407,727 → 407,770 B.
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
