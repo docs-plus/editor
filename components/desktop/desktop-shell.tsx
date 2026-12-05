@@ -103,7 +103,7 @@ import {
   RemoteImagesBanner,
 } from "./remote-images-banner";
 import type { OpenOutcome } from "./restore-version";
-import { FirstSyncGate } from "./share/first-sync-gate";
+import { FirstSyncGate, type JoinWait } from "./share/first-sync-gate";
 import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dialog";
 import { ShareControl } from "./share/share-control";
 import { useDocComments } from "./share/use-doc-comments";
@@ -1497,7 +1497,7 @@ function ShellLayout({
   bridge?: TinydocyBridge;
   session: DocSession;
 }) {
-  const { actions, fileActions, snapshot } = useLibrary();
+  const { actions, fileActions, snapshot, index } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
   const toggleSidebar = useCallback(() => {
     if (narrow) setSidebarOpen(!sidebarOpen);
@@ -1513,6 +1513,20 @@ function ShellLayout({
     view.kind === "doc" ? view.id : null,
     (id) => actions.open(id),
     liveAssets,
+    // A join cancelled before anything arrived: its empty copy goes to
+    // Trash, and the window shows the library (P4.5, #440 review).
+    (id) => {
+      actions.openPlace({ kind: "library" });
+      void index
+        .trash([id])
+        .then(({ trashed }) =>
+          announce(
+            trashed.length > 0
+              ? "Stopped joining. The empty copy is in Trash."
+              : "Stopped joining.",
+          ),
+        );
+    },
   );
   const comments = useDocComments(
     bridge,
@@ -1721,6 +1735,7 @@ function ShellLayout({
             playgroundId={playgroundId}
             templateIds={templateIds}
             comments={comments}
+            join={live}
           />
         </section>
       </div>
@@ -1764,6 +1779,7 @@ function MainArea({
   playgroundId,
   templateIds,
   comments,
+  join,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -1773,6 +1789,8 @@ function MainArea({
   templateIds: ReadonlySet<string>;
   /** Its comments, once its lineage is known (`useDocComments`). */
   comments?: DocumentComments;
+  /** The document's join, for the first-sync skeleton's banner (P4.5). */
+  join?: JoinWait;
 }): ReactNode {
   const { snapshot } = useLibrary();
   if (view.kind === "place") {
@@ -1825,7 +1843,7 @@ function MainArea({
           <DocPageFrame docId={view.id}>
             {({ readOnly, outlineOverlay }) => (
               // A join shows the skeleton until its first sync (P4.5).
-              <FirstSyncGate key={view.id} docId={view.id}>
+              <FirstSyncGate key={view.id} docId={view.id} join={join}>
                 <DocumentEditor
                   documentId={view.id}
                   readOnly={readOnly || trashed}
