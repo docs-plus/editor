@@ -66,6 +66,23 @@ since the previous tag.
   window briefly shows its word twice before the delete arrives. The
   final text was right in every run.
 
+### Fixed: exported tables lay out fast in Firefox (#438)
+
+#### Fixed
+
+- **HTML export (Download as HTML, Send a copy):** exported tables drew
+  collapsed borders, which Gecko lays out in time quadratic in a rowspan's
+  length, so a hostile document with 14,000 rows under one cell took over
+  a second to show once exported and opened in Firefox. On screen they now
+  draw separated borders, the model editor tables use (#437), in
+  `lib/export/html-page.ts`: about 30 ms in Firefox and Chromium.
+  - In Chromium and Firefox the grid looks the same, light and dark, except
+    where two lines cross (painted once now, not twice). Safari draws inner
+    lines as light as the outer edges (it painted shared collapsed borders
+    twice).
+  - Printed, tables still collapse their borders, so a table split across
+    pages keeps its top and left edges on each page.
+
 ### Fixed: a document over the size limit can be copied to a new one (#431)
 
 #### Fixed
