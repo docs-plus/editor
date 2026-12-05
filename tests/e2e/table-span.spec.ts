@@ -463,7 +463,15 @@ test.describe("collaboration", () => {
       Y.encodeStateAsUpdate(jsonToYDoc(docWith(...blocks))),
     );
     await push(writer);
-    const ms = await timeUntilTable(page, () => openEditor(page, docId));
+    // The editor shows with its tables, so the open waits for them within
+    // `timeUntilTable`'s 30 s rather than `goto`'s 10 s for `.tiptap`: 300
+    // hostile tables above a sheet take about 9 s to show on a busy CI
+    // runner (#447), and Gecko lays out 14,000 rows in about 5 s here.
+    const editor = new EditorPage(page);
+    const ms = await timeUntilTable(page, () =>
+      editor.goto(docId, { waitForEditor: false }),
+    );
+    await editor.waitForSync();
     return { docId, ms };
   }
 
