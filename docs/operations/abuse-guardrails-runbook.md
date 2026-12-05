@@ -188,7 +188,10 @@ Search logs for these JSON event names:
     own clocks the server holds past their last acknowledgement, up to
     the server's state (`lib/sync/overlap-verify.ts`). A squat made while
     it was offline is then refused with a hint like a live one, instead of
-    being skipped. In that case the logged `ip` is the victim's.
+    being skipped. In that case the logged `ip` is the victim's. A reload
+    writes under a fresh id, so the device copy keeps the ids earlier page
+    loads wrote under with their acknowledged clocks (the 32 most recent,
+    #422), and a restored session checks those as its own too.
   - Squats the server can't see: a plant with the person's own placement
     and deleted content agrees with anything they write there, so their
     frames are skipped as repeats, with no line at all. The session
@@ -205,9 +208,9 @@ Search logs for these JSON event names:
     tries. Look for `update_overlap_cut` or connections writing under that
     person's ids.
   - Not caught yet: a deleted or GC plant at a disconnected person's next
-    clock silently drops their keystrokes (#421), and a long squat under
-    an id from an earlier page load of the device's offline copy leaves
-    the copies apart (#422).
+    clock silently drops their keystrokes (#421). A long squat under an id
+    from an earlier page load still leaves the copies apart when the copy
+    was saved before #422 or the id fell out of the 32 kept.
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

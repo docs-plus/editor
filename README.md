@@ -116,7 +116,9 @@ flowchart LR
 - **One WebSocket per browser tab.** `lib/collab-session.ts` multiplexes every
   document on a shared socket. It reuses sessions across remounts, keeps
   sessions with unsynced edits alive, and restores offline copies
-  (`lib/offline/`) before the socket attaches.
+  (`lib/offline/`) before the socket attaches. A copy also keeps the client
+  ids this device wrote the document under, so a reload still checks them
+  for squats (#414, #422).
 - **The page renders before the editor loads.** The server sends an app-shell
   skeleton with real intro text (good for SEO and slow connections). The
   editor bundle loads separately while the tab list syncs.
@@ -173,7 +175,7 @@ contacts). See the deploy runbook's
 | `NEXT_PUBLIC_GA_MEASUREMENT_ID` | unset | Opt-in Google Analytics 4 (`G-…`). Visitors must click Allow; GPC and DNT are honoured. See the [analytics runbook](docs/operations/analytics-runbook.md). |
 | `NEXT_PUBLIC_PRIVACY_CONTROLLER`, `NEXT_PUBLIC_PRIVACY_EMAIL` | unset | Data controller and contact on `/privacy`. Set both before enabling analytics. |
 | `NEXT_PUBLIC_SERVICE_WORKER` | on | `0` unregisters the worker and deletes its caches. See the [service worker runbook](docs/operations/service-worker-runbook.md). |
-| `NEXT_PUBLIC_OFFLINE_CACHE` | on | `0` turns off offline document copies and deletes stored ones. |
+| `NEXT_PUBLIC_OFFLINE_CACHE` | on | `0` turns off offline document copies (and the client ids stored with them) and deletes stored ones. |
 | `NEXT_PUBLIC_LIBRARY` | off | `1` turns on My documents at `/library` (folders, tags, Trash and Quick Open, as on desktop), plus a Public chip and a My documents link in the sandbox's tab bar: the personal library stored in this browser, with no socket, no analytics and its own strict CSP (inline scripts by hash, computed after `next build` into `.next/library-csp.json`). Off, `/library` says the library is turned off and never touches storage; nothing links to it yet. `0` later hides it again and never deletes what is stored. See the web library design, §2.8 and §5.5. |
 | `NEXT_PUBLIC_LIBRARY_ORIGIN` | from `LIBRARY_HOST` | My documents' origin as the sandbox sees it ("Copy to My documents" opens it and sends only to it): `https://` + `LIBRARY_HOST` at build, or set directly for a local cross-origin test. Empty: the library shares this site's origin. |
 | `LIBRARY_ALLOW_SHARED_ORIGIN` | unset | `1` lets a production build turn on My documents without `LIBRARY_HOST`, on the sandbox's origin. For local and test builds only: there the sandbox's scripts (inline script, X's widgets, GA) could read the library (web library design W-D8). |

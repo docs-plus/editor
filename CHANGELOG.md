@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: a reload remembers the device's earlier client ids (#422)
+
+#### Security
+
+- **A long squat under an id from an earlier page load:** a page load
+  restored from the device copy writes under a fresh client id. It used to
+  forget the ids its earlier loads wrote under, so a squat at one of them
+  (any run at least as long as that load's offline edits) went uncaught and
+  left the copies apart for good, the #414 harm through a reload. A phone
+  discarding the tab offline was enough.
+  - The device copy now keeps the client ids this device wrote the document
+    under, each with the clock the server last acknowledged
+    (`lib/offline/local-doc-store.ts`, `lib/sync/acknowledged-clocks.ts`).
+    A restored session takes them in before it connects, so its reconnect
+    re-send and receive check cover them: the squat is refused with a hint
+    and the offline edits move to a fresh id, as for a live squat.
+  - Bounded: the 32 most recent ids per document (`OFFLINE_MAX_CLIENT_IDS`),
+    merged across tabs, versioned, and read as none when malformed. They go
+    with the copy on expiry, removal and "Delete offline copies", and
+    `NEXT_PUBLIC_OFFLINE_CACHE=0` still deletes everything.
+  - Another open tab may still write under a stored id, so the session
+    re-issues one only while no live session shows it in awareness, as for
+    an earlier session's id before.
+- A copy saved before this change carries no ids, so the first reload of it
+  is covered only as before; ids written from then on are kept.
+
+#### Deploy
+
+- Client only. Nothing to do.
+
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 
 #### Security
@@ -72,12 +102,6 @@ since the previous tag.
   frames there are skipped and, on reconnect, the server's delete set
   deletes them on their side too. The copies agree, but those keystrokes
   are lost, and it looks like someone deleting their text (#421).
-- A reload with unsynced offline edits (a phone discarding the tab is
-  enough) gives the session a new client id, and it forgets the ids its
-  earlier loads wrote under. A squat at such an id's next clock, of any
-  length the attacker picks, then goes uncaught and leaves the copies
-  apart for good, the original #414 harm (#422: keep the device's ids and
-  acknowledged clocks with the offline copy).
 - Desktop has no reconnect re-send or receive check yet.
 - With Redis across several Hocus instances, a plant and the person's
   write reaching different instances can still leave the copies apart.
