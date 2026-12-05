@@ -9,6 +9,43 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: a joined live document keeps one title on a slow computer
+
+#### Fixed
+
+- **Desktop: a joined document could open as "Untitled" with the shared
+  title under an empty one** (nightly `share-join.spec.ts` on
+  windows-latest, both attempts). A join opens ready but not confirmed
+  until its first sync, and the editor mounted on its empty document.
+  Tiptap's Yjs binding writes the editor's own empty title and paragraph
+  into the document on its first view update (presence arriving, a
+  focus), so when the first sync came later than that, as on a loaded
+  Windows runner, the server's content landed beside them. Reproduced on
+  macOS by delaying main's `share.state` answer: 2 or 3 of 5 joins had two
+  titles.
+  - The window now shows the skeleton until the join's first sync, the
+    server's content arriving, or the join ending
+    (`components/desktop/share/first-sync-gate.tsx`). Every other
+    document is ready and confirmed at once and never waits; nothing can
+    be typed into a join that has no content yet, which would have landed
+    beside the server's title too.
+  - Any sync now confirms the document, not only one that leaves Joining
+    (`use-live-share.ts`). Main tells a join by its empty storage, so a
+    live-share read that came after the schema stamp said Live and the
+    join was never confirmed in that window (no seed, no continue chip).
+    Its status chip still says Live, not Joining, until the first sync in
+    that case.
+
+#### Tests
+
+- `tests/unit/components/desktop/first-sync-gate.test.ts`: a join shows
+  the skeleton, never the editor, until it is confirmed or the server's
+  content is in; a Local document shows the editor at once; one handle
+  per document, given back on unmount.
+- `tests/unit/components/desktop/live-share-first-sync.test.ts`: the first
+  sync confirms a join whether the share read says Joining or Live.
+- `share-join.spec.ts` also checks the joined document has one title.
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security

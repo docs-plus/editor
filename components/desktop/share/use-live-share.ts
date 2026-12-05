@@ -281,6 +281,10 @@ export function useLiveShare(
             // what this computer lacks, in document order (spec §5.2, §5.3).
             onSynced: (role) => {
               if (generation.current !== mine) return;
+              // Any sync confirms the document, not only one that leaves
+              // Joining: this read may already say Live for a join that
+              // never synced (the schema stamp is stored by then).
+              session.markSynced?.(docId);
               if (role === "edit") void reconcile(true);
               liveAssets?.reconnected(docId);
               liveAssets?.prefetch(docId, flow.collectAssetRefs(live.doc));

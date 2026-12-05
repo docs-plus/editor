@@ -165,6 +165,8 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
   await expect.poll(() => editorText(page)).toBe("Q4 plan");
   // The library takes the shared title once the first sync is stored.
   await expect(page).toHaveTitle(/Q4 plan/, { timeout: 15_000 });
+  // One title: the editor never wrote an empty one of its own beside it.
+  await expect(page.locator(EDITOR).first().locator("h1")).toHaveCount(1);
   await expect(
     page.locator(".dk-sidebar").getByText("Q4 plan").first(),
   ).toBeVisible();

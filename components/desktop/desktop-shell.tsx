@@ -103,6 +103,7 @@ import {
   RemoteImagesBanner,
 } from "./remote-images-banner";
 import type { OpenOutcome } from "./restore-version";
+import { FirstSyncGate } from "./share/first-sync-gate";
 import type { OpenLinkDialog as OpenLinkDialogType } from "./share/open-link-dialog";
 import { ShareControl } from "./share/share-control";
 import { useDocComments } from "./share/use-doc-comments";
@@ -1823,18 +1824,20 @@ function MainArea({
         <div className="dk-doc" data-document-id={view.id}>
           <DocPageFrame docId={view.id}>
             {({ readOnly, outlineOverlay }) => (
-              <DocumentEditor
-                key={view.id}
-                documentId={view.id}
-                readOnly={readOnly || trashed}
-                readOnlyReason={
-                  trashed ? "trashed" : readOnly ? "reading" : null
-                }
-                outlineOverlay={outlineOverlay}
-                images={images}
-                linkHost={links?.host}
-                comments={comments}
-              />
+              // A join shows the skeleton until its first sync (P4.5).
+              <FirstSyncGate key={view.id} docId={view.id}>
+                <DocumentEditor
+                  documentId={view.id}
+                  readOnly={readOnly || trashed}
+                  readOnlyReason={
+                    trashed ? "trashed" : readOnly ? "reading" : null
+                  }
+                  outlineOverlay={outlineOverlay}
+                  images={images}
+                  linkHost={links?.host}
+                  comments={comments}
+                />
+              </FirstSyncGate>
             )}
           </DocPageFrame>
         </div>
