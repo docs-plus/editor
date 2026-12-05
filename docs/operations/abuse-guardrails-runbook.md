@@ -143,6 +143,18 @@ Search logs for these JSON event names:
   `ws_server_full`, `ws_upgrade_rate`
 - `ws_throttle_ban` (Throttle banned an IP; `scope` is `sandbox`, or `shares` for share documents, which have their own allowance, `SHARE_THROTTLE_*`), `ws_auth_timeout`
 - `ws_update_too_large`, `ws_awareness_too_large`
+- `table_fill_skipped` (#423): Hocus loaded a document holding ragged tables
+  (rows with too few cells, which only a client writing Yjs by hand makes)
+  whose fill would take more than half of the room left under its size cap
+  (`TABLE_FILL_HEADROOM_SHARE`, `lib/table-fill-load.ts`). Nothing was written:
+  each editor window shows the tables filled and never writes the fill, and
+  the document stays editable. Fields: `documentName`, `maxDocBytes`,
+  `docBytes`, `limitBytes`, `estimatedBytes`, `tables`, `cells`; never
+  content. A fill that fits is written once, under the server's client id,
+  before any client syncs, and logged at info level as `[hocus] filled N
+  cell(s) in M ragged table(s) in "<name>"`. Only tables filled at most one
+  cell per row, whose spans the editor keeps as stored, are filled there;
+  the editor bounds and shows the rest (`lib/table-fill-load.ts`).
 - `ws_awareness_foreign_client`: an awareness state naming a client id another connection owns was dropped (someone trying to overwrite another person's presence, P4.7). Logged once per document per minute, with `held` counting the drops since the last line. Removals of such ids are dropped silently: ordinary clients send them when another person's computer sleeps.
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
