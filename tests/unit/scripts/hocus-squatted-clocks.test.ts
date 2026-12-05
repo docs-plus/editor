@@ -133,6 +133,18 @@ function holdIncoming(socket: {
   };
 }
 
+/** Drops what `socket` receives until the returned restore: frames lost with it. */
+function dropIncoming(socket: {
+  emit: (event: string, ...args: unknown[]) => unknown;
+}) {
+  const emit = socket.emit.bind(socket);
+  socket.emit = (event: string, ...args: unknown[]) =>
+    event === "message" ? undefined : emit(event, ...args);
+  return () => {
+    socket.emit = emit;
+  };
+}
+
 async function bobSession(env: Record<string, string> = {}) {
   hocus = await spawnHocus(env);
   window.__HOCUS_URL = hocus.url;
@@ -500,6 +512,123 @@ describe("someone deleting the paragraph Bob is typing in (#421)", () => {
           session.provider.isSynced &&
           !session.provider.hasUnsyncedChanges &&
           fragment.length === 1,
+        "Bob synced",
+      );
+      expect(bob.clientID).toBe(before);
+      expect(session.rejectedReason).toBeNull();
+      expect((hocus as SpawnedHocus).logs()).not.toContain("ws_update_overlap");
+      expect(await stored(name)).toBe("some text");
+      paragraphText(bob).insert(9, "!");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("some text!");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/**
+ * Text of `length` clocks under `victim`'s id at its `next` clock, in a
+ * paragraph of the attacker's own that stays live, with only that text
+ * deleted: one update. No placement to guess, and nothing collected.
+ */
+function deletedTextPlant(
+  attacker: Provider,
+  victim: number,
+  length: number,
+): Uint8Array {
+  const own = 434_343;
+  const copy = new Y.Doc();
+  copy.clientID = own;
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(attacker.document));
+  const updates: Uint8Array[] = [];
+  copy.on("update", (update: Uint8Array) => updates.push(update));
+  const paragraph = new Y.XmlElement("paragraph");
+  const inside = new Y.XmlText();
+  paragraph.insert(0, [inside]);
+  copy.getXmlFragment("default").push([paragraph]);
+  copy.clientID = victim;
+  inside.insert(0, "z".repeat(length));
+  copy.clientID = own;
+  inside.delete(0, length);
+  return Y.mergeUpdates(updates);
+}
+
+describe("deleted text planted at Bob's next clocks (#428)", () => {
+  for (const length of [3, 20])
+    it(
+      `while Bob is offline (${length} clocks): his offline text survives, is re-issued, converges`,
+      async () => {
+        const { name, session, socket, bob } = await bobSession();
+        const before = bob.clientID;
+        const next = Y.getState(bob.store, before);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        paragraphText(bob).insert(0, "Hi ");
+        const attacker = await client(name);
+        sendRaw(attacker, deletedTextPlant(attacker, before, length));
+        await waitFor(
+          () =>
+            Y.getState(attacker.document.store, before) === next + length &&
+            attacker.document.getXmlFragment("default").length === 2,
+          "plant applied",
+        );
+        void socket.connect();
+        // Sync step 2 brings only the delete over his offline clocks: held
+        // until his re-send is refused, re-issued, and never applied to it.
+        await waitFor(
+          () =>
+            bob.clientID !== before &&
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges,
+          "Bob recovered",
+        );
+        expect(text(bob)).toBe("Hi some text");
+        expect(await stored(name)).toBe("Hi some text");
+        await waitFor(
+          () => text(attacker.document) === "Hi some text",
+          "attacker",
+        );
+        expect(session.rejectedReason).toBeNull();
+        expect((hocus as SpawnedHocus).logs()).toContain('"kind":"placement"');
+
+        paragraphText(bob).insert(3, "all ");
+        await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+        expect(text(bob)).toBe("Hi all some text");
+        expect(await stored(name)).toBe("Hi all some text");
+      },
+      TIMEOUT_MS,
+    );
+
+  it(
+    "a peer's delete whose acknowledgement Bob lost still applies once his re-send passes",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const peer = await client(name);
+      // Bob's frame lands, but the socket drops before its acknowledgement.
+      const restore = dropIncoming(socket as never);
+      paragraphText(bob).insert(0, "Hi ");
+      await waitFor(() => text(peer.document) === "Hi some text", "landed");
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      restore();
+      expect(session.provider.hasUnsyncedChanges).toBe(true);
+      // A peer deletes his text while he's away.
+      paragraphText(peer.document).delete(0, 3);
+      await waitFor(() => !peer.hasUnsyncedChanges, "delete acked");
+      expect(await stored(name)).toBe("some text");
+      void socket.connect();
+      await waitFor(
+        () =>
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges &&
+          text(bob) === "some text",
         "Bob synced",
       );
       expect(bob.clientID).toBe(before);

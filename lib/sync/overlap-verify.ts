@@ -10,6 +10,11 @@ import {
   heldElsewhere,
   restoredClientId,
 } from "@/lib/sync/acknowledged-clocks";
+import {
+  type ClockRuns,
+  HOLD_TIMEOUT_MS,
+  splitDeletes,
+} from "@/lib/sync/held-deletes";
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
@@ -67,45 +72,51 @@ const SYNC_STEP_1 = 0;
 const SYNC_STEP_2 = 1;
 const SYNC_UPDATE = 2;
 
-/** A sync frame's step and payload, or null for any other frame. */
-function syncPayload(
-  data: ArrayBuffer | Uint8Array,
-): { step: number; payload: Uint8Array } | null {
+/** A sync frame's bytes, step and payload, or null for any other frame. */
+type SyncFrame = {
+  bytes: Uint8Array;
+  step: number;
+  payload: Uint8Array;
+  /** Where the payload (with its length) starts and ends in `bytes`. */
+  start: number;
+  end: number;
+};
+
+function syncPayload(data: ArrayBuffer | Uint8Array): SyncFrame | null {
   try {
-    const decoder = decoding.createDecoder(
-      data instanceof Uint8Array ? data : new Uint8Array(data),
-    );
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const decoder = decoding.createDecoder(bytes);
     decoding.readVarString(decoder);
     if (decoding.readVarUint(decoder) !== MESSAGE_SYNC) return null;
     const step = decoding.readVarUint(decoder);
-    return { step, payload: decoding.readVarUint8Array(decoder) };
+    const start = decoder.pos;
+    const payload = decoding.readVarUint8Array(decoder);
+    return { bytes, step, payload, start, end: decoder.pos };
   } catch {
     return null;
   }
 }
 
-/** The state vector in a server's sync step 1 frame, or null for any other. */
-function serverStateVector(
-  data: ArrayBuffer | Uint8Array,
-): Map<number, number> | null {
-  const frame = syncPayload(data);
-  if (frame?.step !== SYNC_STEP_1) return null;
-  try {
-    return Y.decodeStateVector(frame.payload);
-  } catch {
-    return null;
-  }
+/** `frame` with `payload` in place of its own. */
+function withPayload(frame: SyncFrame, payload: Uint8Array): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeUint8Array(encoder, frame.bytes.subarray(0, frame.start));
+  encoding.writeVarUint8Array(encoder, payload);
+  encoding.writeUint8Array(encoder, frame.bytes.subarray(frame.end));
+  return encoding.toUint8Array(encoder);
 }
 
 /**
- * This session's items the server holds past their last acknowledgement,
- * as an update to send again, or null when there are none.
+ * This session's clocks the server holds past their last acknowledgement,
+ * per client id: what {@link unverifiedUpdate} sends again, and where
+ * received deletes wait for its outcome (`held-deletes.ts`). Null when
+ * there are none.
  */
-export function unverifiedUpdate(
+export function unverifiedRuns(
   doc: Y.Doc,
   server: ReadonlyMap<number, number>,
   clocks: AcknowledgedClocks,
-): Uint8Array | null {
+): Map<number, [from: number, to: number]> | null {
   const runs = new Map<number, [from: number, to: number]>();
   for (const client of doc.store.clients.keys()) {
     const state = Y.getState(doc.store, client);
@@ -125,7 +136,20 @@ export function unverifiedUpdate(
     )
       runs.set(client, [0, held]);
   }
-  return runs.size === 0 ? null : encodeRuns(doc, runs);
+  return runs.size === 0 ? null : runs;
+}
+
+/**
+ * This session's items the server holds past their last acknowledgement,
+ * as an update to send again, or null when there are none.
+ */
+export function unverifiedUpdate(
+  doc: Y.Doc,
+  server: ReadonlyMap<number, number>,
+  clocks: AcknowledgedClocks,
+): Uint8Array | null {
+  const runs = unverifiedRuns(doc, server, clocks);
+  return runs ? encodeRuns(doc, runs) : null;
 }
 
 /**
@@ -391,42 +415,86 @@ class UpdateFrame {
   }
 }
 
+/** The provider's own handling of a frame, which applies it. */
+type FrameHandler = (event: MessageEvent) => void;
+
+/** Deletes held over the clocks a reconnect's re-send covers (#428). */
+type Hold = {
+  runs: ClockRuns;
+  deletes: Uint8Array[];
+  /** Acknowledgements due until the re-send's, once it is sent. */
+  due: number | null;
+  /** The provider's unacknowledged count when last seen. */
+  last: number;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
 /**
  * Watches `provider` for the server's sync step 1 and, right after the
  * provider answers it, sends the items {@link unverifiedUpdate} finds; and
  * checks every update it receives for someone else's items at this
  * session's clocks ({@link squattedClock}), re-issuing before Yjs applies
  * it. Returns the stop.
+ *
+ * Until that re-send's outcome is known, received deletes over its clocks
+ * are held (`held-deletes.ts`, #428): the provider's `onMessage` is wrapped
+ * on this instance, so it applies each frame without them. A provider
+ * without one (a test double) gets the checks, and nothing is held.
  */
 export function verifyOnSync(
   provider: HocuspocusProvider,
   doc: Y.Doc,
   clocks: AcknowledgedClocks,
 ): () => void {
-  const send = (update: Uint8Array) => {
-    if (!provider.isAttached) return;
+  const send = (update: Uint8Array): boolean => {
+    if (!provider.isAttached) return false;
     provider.incrementUnsyncedChanges();
     provider.send(UpdateFrame as never, {
       documentName: provider.effectiveName,
       update,
     });
+    return true;
   };
-  const onMessage = ({ event }: { event: MessageEvent }) => {
-    const frame = syncPayload(event.data);
-    if (!frame) return;
-    if (frame.step === SYNC_STEP_1) {
-      const server = serverStateVector(event.data);
-      if (!server) return;
-      // The provider sends its sync step 2 right after this event.
-      queueMicrotask(() => {
-        const update = unverifiedUpdate(doc, server, clocks);
-        if (update) send(update);
-      });
+  const original = (provider as { onMessage?: FrameHandler }).onMessage;
+  const canHold = typeof original === "function";
+  let hold: Hold | null = null;
+  /** Ends the hold: the deletes apply (`apply`) or come again on the rejoin. */
+  const endHold = (apply: boolean) => {
+    if (!hold) return;
+    const { deletes, timer } = hold;
+    hold = null;
+    clearTimeout(timer);
+    if (apply && deletes.length > 0)
+      Y.applyUpdate(doc, Y.mergeUpdates(deletes), provider);
+  };
+  const onStep1 = (payload: Uint8Array) => {
+    // A new sync: whatever was held comes again in its sync step 2.
+    endHold(false);
+    let server: Map<number, number>;
+    try {
+      server = Y.decodeStateVector(payload);
+    } catch {
       return;
     }
-    if (frame.step !== SYNC_STEP_2 && frame.step !== SYNC_UPDATE) return;
-    // The provider applies the frame right after this event.
-    const hint = squattedClock(doc, frame.payload, clocks);
+    const runs = unverifiedRuns(doc, server, clocks);
+    if (!runs) return;
+    const held: Hold | null = canHold
+      ? { runs, deletes: [], due: null, last: 0 }
+      : null;
+    hold = held;
+    // The provider sends its sync step 2 right after this frame.
+    queueMicrotask(() => {
+      const sent = send(encodeRuns(doc, runs));
+      if (!held || hold !== held) return;
+      if (!sent) return endHold(false);
+      held.due = held.last = provider.unsyncedChanges;
+      held.timer = setTimeout(() => {
+        if (hold === held) endHold(true);
+      }, HOLD_TIMEOUT_MS);
+    });
+  };
+  const checkSquat = (payload: Uint8Array) => {
+    const hint = squattedClock(doc, payload, clocks);
     if (!hint) return;
     const end = Y.getState(doc.store, hint.client);
     const moved = reissueClocks(doc, hint, {
@@ -438,13 +506,57 @@ export function verifyOnSync(
     if (moved !== null)
       send(deleteUpdate(hint.client, hint.clock, end - hint.clock));
   };
+  /** `data` as the provider should apply it. */
+  const receive = (data: ArrayBuffer | Uint8Array): Uint8Array | null => {
+    const frame = syncPayload(data);
+    if (!frame) return null;
+    if (frame.step === SYNC_STEP_1) {
+      onStep1(frame.payload);
+      return null;
+    }
+    if (frame.step !== SYNC_STEP_2 && frame.step !== SYNC_UPDATE) return null;
+    // Checked as the server sent it, before Yjs applies any of it.
+    checkSquat(frame.payload);
+    if (!hold) return null;
+    const split = splitDeletes(frame.payload, hold.runs);
+    if (!split) return null;
+    hold.deletes.push(split.held);
+    return withPayload(frame, split.now);
+  };
+  const onMessage = ({ event }: { event: MessageEvent }) => {
+    receive(event.data);
+  };
+  const wrapped: FrameHandler = (event) => {
+    const data = receive(event.data);
+    (original as FrameHandler).call(
+      provider,
+      data ? ({ data } as MessageEvent) : event,
+    );
+  };
   const onAcknowledged = ({ number }: { number: number }) => {
+    if (hold?.due != null) {
+      if (number < hold.last) hold.due -= hold.last - number;
+      hold.last = number;
+      // The re-send passed: its clocks are this session's own.
+      if (hold.due <= 0) endHold(true);
+    }
     if (number === 0 && provider.isSynced) acknowledge(doc, clocks);
   };
-  provider.on("message", onMessage);
+  // Refused, or the socket dropped: the rejoin's sync step 2 brings them.
+  const onClose = () => endHold(false);
+  const own = Object.getOwnPropertyDescriptor(provider, "onMessage");
+  if (canHold) provider.onMessage = wrapped;
+  else provider.on("message", onMessage);
   provider.on("unsyncedChanges", onAcknowledged);
+  provider.on("close", onClose);
+  provider.on("destroy", onClose);
   return () => {
-    provider.off("message", onMessage);
+    endHold(false);
+    if (!canHold) provider.off("message", onMessage);
+    else if (own) Object.defineProperty(provider, "onMessage", own);
+    else delete (provider as { onMessage?: FrameHandler }).onMessage;
     provider.off("unsyncedChanges", onAcknowledged);
+    provider.off("close", onClose);
+    provider.off("destroy", onClose);
   };
 }
