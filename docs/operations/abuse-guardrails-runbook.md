@@ -252,10 +252,12 @@ Search logs for these JSON event names:
       entry live that the server holds collected. It keeps it, and a
       reload doesn't re-send it (the server's state vector holds it). A
       second tab sharing that copy whose sync step 2 raced the release
-      does re-send it, is refused with a `gc` hint, re-issues the forged
-      entry as its own and then stops on `schema_rejected` on every
-      reload (#428). Copies not saved since 2026-12-02 expire by
-      2026-12-16; a copy still being edited keeps the entry.
+      does re-send it and is refused with a `gc` hint (the hint now says
+      `kind: "gc"`) at an id neither that session nor the copy ever wrote
+      under, so it skips the re-issue and keeps the entry locally (#428).
+      It used to re-issue the entry as its own and then stop on
+      `schema_rejected` on every reload. Copies not saved since 2026-12-02
+      expire by 2026-12-16; a copy still being edited keeps the entry.
     - Which connection wrote a client's last clocks is tracked in the
       Hocus process (held weakly, never stored). With `HOCUS_REDIS` across
       several instances, a person whose connection moves to another
@@ -268,17 +270,33 @@ Search logs for these JSON event names:
     document), and plants the server refuses pause the person after five
     tries. Look for `update_overlap_cut` or connections writing under that
     person's ids.
-  - Not caught yet: a plant with deleted content (not collected) at a
-    disconnected person's next clocks, anywhere in the document (no
-    placement to guess: the attacker's own live paragraph will do), still
-    drops their keystrokes. The server's sync step 2 deletes them on the
-    person's side before the `placement` refusal arrives, so the re-issue
-    moves text that is already deleted (#428). A GC plant is caught, also
-    at an id the device copy stores from an earlier page load. A long
-    squat or collected plant under an id from an earlier page load still
-    goes uncaught when the copy was saved before #422, the id fell out of
-    the 32 kept, or the browser has no Web Locks (there, two tabs
-    restoring one copy together can also both re-issue an id).
+  - Deleted text planted at a disconnected person's next clocks, anywhere
+    in the document (the attacker's own live paragraph will do), is caught
+    (#428): their reconnect's sync step 2 carries only the delete over
+    their offline clocks, and their session holds every received delete
+    over the clocks its re-send covers until that re-send is checked. On
+    the `placement` refusal it drops them and re-issues; the rejoin's sync
+    step 2 brings them again and they hit only the given-up ids. On
+    acceptance they apply (a peer's delete whose acknowledgement the
+    dropped socket lost). A close or a new sync ends the hold, and after
+    10 s without an answer they apply. Nothing is logged for the hold
+    itself; the refusal is an ordinary `placement` line.
+  - Not caught yet:
+    - a plant with the person's exact placement and deleted content at
+      their offline clocks: the server can't compare deleted content, so
+      the re-send passes as a repeat and the held deletes apply, as in the
+      honest lost-acknowledgement case. Only an authenticated client id
+      (#428's per-device secret proposal, an owner decision) tells them
+      apart;
+    - a long squat or collected plant under an id from an earlier page
+      load when the copy was saved before #422, the id fell out of the 32
+      kept, or the browser has no Web Locks (there, two tabs restoring one
+      copy together can also both re-issue an id). A `gc` plant at an id
+      from a copy saved before #422 is no longer re-issued at all (the
+      session can't tell it from a forged entry, above): the document
+      pauses after five refusals until a reload;
+    - with `HOCUS_REDIS` across several instances, see the writer
+      tracking above; and the desktop app, which has no reconnect re-send.
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.
