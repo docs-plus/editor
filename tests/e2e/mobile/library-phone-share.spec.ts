@@ -23,6 +23,15 @@ const row = (page: Page, kind: string) =>
 
 type Shared = { title?: string; text?: string; files?: string[] };
 
+/**
+ * A download's name as the browser saves it: Playwright's WebKit off a Mac
+ * (WebKitGTK) turns spaces into underscores, where Safari keeps them.
+ */
+const savedName = (name: string, browserName: string) =>
+  browserName === "webkit" && process.platform !== "darwin"
+    ? name.replaceAll(" ", "_")
+    : name;
+
 /** Stubs the share sheet: `canShare` answers `can`; `share` records. */
 async function stubShare(
   page: Page,
@@ -94,7 +103,10 @@ async function openSendCopy(page: Page) {
 test.describe("Send a copy where the browser can share files", () => {
   test.use({ userAgent: ANDROID });
 
-  test("HTML: Preparing, then Share… as a second tap", async ({ page }) => {
+  test("HTML: Preparing, then Share… as a second tap", async ({
+    page,
+    browserName,
+  }) => {
     await stubShare(page, { can: true });
     await openLibrary(page);
     await newDocument(page, "Q4 plan");
@@ -135,7 +147,9 @@ test.describe("Send a copy where the browser can share files", () => {
     await row(page, "tinydoc")
       .getByRole("button", { name: "Download" })
       .click();
-    expect((await download).suggestedFilename()).toBe("Q4 plan.tinydoc");
+    expect((await download).suggestedFilename()).toBe(
+      savedName("Q4 plan.tinydoc", browserName),
+    );
     await expect(row(page, "tinydoc")).toContainText(
       "Downloaded. Open it on a computer with TinyDocy, or import it in My documents.",
     );
