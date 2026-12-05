@@ -54,7 +54,9 @@ since the previous tag.
   and B typed `brown`, a hard break A adds at the boundary or inside
   `brown` loses a crossing keystroke of B's, and both windows adding a
   break at once can double a word (`quickbrownbrown`). A paragraph holding
-  one text keeps the keystroke.
+  one text keeps the keystroke, unless it already has a hard break: any
+  paragraph with one takes the same rewrite (on `main` too, upstream
+  y-tiptap), so deleting across the break loses a crossing keystroke.
 - Found while testing, not fixed here (`lib/sync/`, #434's area): when
   both windows set the title's ids on their first edit, one window's
   entries lose the map conflict, and the server's sync step 2 then holds
