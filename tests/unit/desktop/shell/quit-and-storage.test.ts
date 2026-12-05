@@ -285,4 +285,26 @@ describe("StorageSupervisor", () => {
     expect(await closing).toBe("clean");
     expect(budgets).toEqual([500]);
   });
+
+  test("#430: a terminated worker is logged with its op and time", async () => {
+    const logs: Array<[string, unknown]> = [];
+    let events: StorageClientEvents = {};
+    const sup = new StorageSupervisor({
+      registry: new OpenDocRegistry(),
+      log: (event, fields) => logs.push([event, fields]),
+      start: async (given) => {
+        events = given;
+        return {
+          call: (async () => null) as StorageCall,
+          shutdown: async () => "terminated" as const,
+        };
+      },
+    });
+    await sup.start();
+    events.onTerminate?.({ op: "append", ms: 2004 });
+    expect(logs).toContainEqual([
+      "storage_terminated",
+      { op: "append", ms: 2004 },
+    ]);
+  });
 });
