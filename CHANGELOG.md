@@ -67,6 +67,63 @@ since the previous tag.
   security may flag; blocking it is safe (see the desktop release runbook,
   "The exit watcher's PowerShell on every quit").
 
+### Fix: two windows typing first into one empty paragraph keep both words (#436)
+
+#### Fixed
+
+- **One window's first words could vanish:** when two windows typed their
+  first letters into the same empty paragraph at nearly the same moment,
+  one window's word was lost, or letters came out doubled or scrambled,
+  for everyone. A two-window Playwright race lost or mangled text in 11 of
+  30 runs; it now keeps both words in every run (100 of 100).
+  - Cause, in `@tiptap/y-tiptap`: each window's first keystroke adds a
+    Yjs text to the paragraph, so it holds two side by side, which
+    ProseMirror joins into one text node. On the window's next keystroke
+    the sync wrote that node back by rewriting the first Yjs text with the
+    whole text and deleting the second, the other window's, whose later
+    keystrokes then landed in a deleted text. The other window, owning the
+    second text, also merged it into the first and deleted it on the next
+    remote change, which lost keystrokes crossing it and moved its own
+    caret before its first letter.
+  - The y-tiptap patch (`patches/@tiptap%2Fy-tiptap@3.3.1.patch`) now
+    splits the ProseMirror text across the Yjs texts and edits each in
+    place (`alignTextRuns`; an insert at a boundary joins the left text),
+    and no longer merges or deletes them. Clearing such a paragraph empties
+    each text in place, as y-tiptap already did for one text, so a
+    keystroke crossing the clear is kept. Only a block holding several Yjs
+    texts side by side takes the new path; the check costs nothing
+    elsewhere, so typing is unchanged. Not filed upstream yet.
+  - Editor chunk group +119 B gz (y-tiptap's sync plugin is eager; ledger
+    line in `scripts/check-editor-chunk-size.ts`, measured with clean
+    builds on `main` at ebc2a0a: 407,727 → 407,846 B).
+- Tests: `tests/e2e/concurrent-first-typing.spec.ts` (the two-window race
+  against the dev Hocus, settling to one order in both editors, both Yjs
+  copies and on the server) and `tests/unit/lib/y-concurrent-first-typing.test.ts`
+  (crossed updates headless: every keystroke crossing, 300 random
+  schedules, marks, a replace and a clear across both words with a
+  crossing keystroke, surrogate pairs; each fails on the patch before this
+  fix). `tests/unit/ci/tiptap-patches.test.ts` also checks that both
+  builds no longer contain the text-merge calls.
+
+#### Known gaps
+
+- An inline node added in or next to one of the side-by-side texts still
+  takes y-tiptap's old rewrite (#445): in a paragraph where A typed `quick`
+  and B typed `brown`, a hard break A adds at the boundary or inside
+  `brown` loses a crossing keystroke of B's, and both windows adding a
+  break at once can double a word (`quickbrownbrown`). A paragraph holding
+  one text keeps the keystroke, unless it already has a hard break: any
+  paragraph with one takes the same rewrite (on `main` too, upstream
+  y-tiptap), so deleting across the break loses a crossing keystroke.
+- Found while testing, not fixed here (`lib/sync/`, #434's area): when
+  both windows set the title's ids on their first edit, one window's
+  entries lose the map conflict, and the server's sync step 2 then holds
+  that window's clocks as deleted content while they are still live there.
+  `squattedClock` (`lib/sync/overlap-verify.ts`) reads that as a squat and
+  the window re-issues its items under a fresh client id, so the other
+  window briefly shows its word twice before the delete arrives. The
+  final text was right in every run.
+
 ### Security: hold deletes over a reconnect's own unverified clocks (#428)
 
 #### Security
