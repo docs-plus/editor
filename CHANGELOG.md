@@ -213,6 +213,19 @@ since the previous tag.
   ragged table is filled once, on its next load: look for
   `[hocus] filled` lines and `table_fill_skipped` events.
 
+### Test: stored-table opens wait for the table again (#447)
+
+#### Fixed
+
+- **`table-span.spec.ts` failed on busy CI runners:** "an honest sheet below
+  300 hostile tables opens the same as when it was there first" timed out
+  waiting 10 s for the editor, on unrelated pull requests and in the merge
+  queue. The spec's `openStored` had waited for the table within 30 s
+  (`goto` with `waitForEditor: false`), but #437 put back the plain open,
+  with `goto`'s 10 s wait for `.tiptap`; that document takes about 9 s to
+  show on a busy runner. The 30 s wait and its note in `tests/TESTING.md`
+  are back. Test only.
+
 ### Desktop: quitting always ends the process (#430)
 
 #### Fixed
