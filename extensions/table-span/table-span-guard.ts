@@ -17,7 +17,13 @@
  * A fix of a change that came from Yjs is tagged as one too: it rides
  * the same dispatch, which y-tiptap makes inside its mutex, so it is shown
  * here without writing to Yjs and passes `WriteGate` in a read-only
- * window. A writable window writes the fixed table with its next edit.
+ * window. A writable window writes the bounded spans with its next edit,
+ * but never the fill (#423, `held-fill.ts`): at 14,000 short rows that
+ * write passed the size cap, and two windows whose first edits crossed
+ * both wrote it, doubling the cells. Only a row the user edits is written
+ * filled. Hocus fills a table that is ragged when the document loads,
+ * before any window sees it (`lib/table-fill-load.ts`), so a window only
+ * meets a table made ragged since, or one too large to fill there.
  */
 import { Extension } from "@tiptap/core";
 import { isChangeOrigin } from "@tiptap/extension-collaboration";
@@ -32,6 +38,7 @@ import {
 import { Mapping, StepMap } from "@tiptap/pm/transform";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
+import { fillTable } from "@/lib/table-fill";
 import {
   boundTableSpans,
   type CellSpans,
@@ -41,7 +48,7 @@ import {
   spend,
 } from "@/lib/table-span";
 
-import { fillTable } from "./table-fill";
+import { holdFill, keepHeldFillsOut } from "./held-fill";
 
 /**
  * Calls `visit` for every node in `cur` that isn't shared with `old`,
@@ -205,13 +212,17 @@ const sameBudget = (a: SpanBudget, b: SpanBudget) =>
   a.fill === b.fill && a.map === b.map;
 
 /**
- * One pass: the nodes that changed, the budget their tables share and
- * whether to fill them out.
+ * One pass: the nodes that changed, the budget their tables share,
+ * whether to fill them out, and whether the change came from Yjs
+ * (`remote`: its fills are then held out of Yjs), with whether one was
+ * (`held`).
  */
 type Pass = {
   changed: ReadonlySet<PMNode>;
   budget: SpanBudget;
   fill: boolean;
+  remote: boolean;
+  held: boolean;
 };
 
 /**
@@ -228,6 +239,10 @@ function filled(
 ): Fixed {
   const fill = pass.fill ? fillTable(table) : null;
   if (!fill) return { node: table, added: inner.length ? inner : UNCHANGED };
+  if (pass.remote) {
+    holdFill(fill.table, table);
+    pass.held = true;
+  }
   const { added } = fill;
   let row = 0;
   let offset = 1;
@@ -411,9 +426,14 @@ function fixChangedTables(
   if (spanned) chargeUnchanged(newState.doc, changed, budget);
   const before = newState.doc;
   const added: number[] = [];
-  const pass = { changed, budget, fill };
+  const fromYjs = transactions.some(isChangeOrigin);
+  const pass = { changed, budget, fill, remote: fromYjs, held: false };
   const doc = fixChildren(before, 0, added, (child) => fixChanged(child, pass));
   if (doc === before) return null;
+  if (pass.held) {
+    const binding = ySyncPluginKey.getState(newState)?.binding;
+    if (binding) keepHeldFillsOut(binding);
+  }
 
   let from = -1;
   let to = 0;
@@ -434,7 +454,6 @@ function fixChangedTables(
   }
   const content = Fragment.fromArray(doc.children.slice(first, last + 1));
   const result = newState.tr.replaceWith(from, to, content);
-  const fromYjs = transactions.some(isChangeOrigin);
   result.setSelection(
     (fromYjs &&
       !transactions.some(isYjsUndoRedo) &&

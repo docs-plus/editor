@@ -421,7 +421,8 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Ragged tables fill once (#415, `fix/table-fill-once-415`): +1,145 B.
  *   `TableSpanGuard` (eager: it must run before the table plugin) fills
  *   short rows the way prosemirror-tables' `fixTable` does, in its one
- *   replace step (`extensions/table-span/table-fill.ts`), caches each raw
+ *   replace step (`extensions/table-span/table-fill.ts`, now
+ *   `lib/table-fill.ts`), caches each raw
  *   table's whole fix and each raw row's fill, maps the selection through
  *   the inserted cells and keeps a remote change's caret with the deepest
  *   unchanged node around it (not after undo or redo). Clean builds, no
@@ -432,8 +433,17 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   2g2j); the editor imports DOMPurify for Mermaid SVG. Clean builds, no
  *   flags, on `main` at 3ba2a2b: +29,304 → +29,839 B (407,192 → 407,727 B
  *   gz). 15,344 + 535 = 15,879.
+ * - Ragged table fill held out of Yjs (#423, `t3/fix-ragged-table-fill-
+ *   server`): +208 B. `TableSpanGuard` holds every fill a remote change
+ *   brings (`extensions/table-span/held-fill.ts`): y-tiptap's write is
+ *   handed the document with each held table and filled row swapped back
+ *   for its raw node, so only rows the user edits reach Yjs filled.
+ *   `fillTable` moved to `lib/table-fill.ts`, shared with Hocus's
+ *   load-time fill (not in the group). Clean builds, no flags, on `main`
+ *   at ebc2a0a: +29,839 → +30,047 B (407,727 → 407,935 B gz).
+ *   15,879 + 208 = 16,087.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 15_879;
+export const EDITOR_CHUNK_LEDGER_BYTES = 16_087;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

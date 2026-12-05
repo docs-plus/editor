@@ -6,8 +6,10 @@
  * keystroke refilled it: 14 s at 14,000 rows. `TableSpanGuard` now fills a
  * changed table the way `fixTable` would (`fillTable`), as one replace step,
  * cached per raw table, so a remote keystroke gets the same filled node
- * back. It writes nothing to Yjs from a remote change, so two windows that
- * fill at once can't add the same cells twice.
+ * back. It writes nothing to Yjs from a remote change, and the window's
+ * later edits write only the rows they change (#423): the fill of 14,000
+ * rows passed the size cap, and two windows whose first edits crossed
+ * both wrote it, doubling the cells.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 
@@ -21,7 +23,8 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
-import { fillTable } from "@/extensions/table-span/table-fill";
+import { fillTable } from "@/lib/table-fill";
+import { fillRaggedTables } from "@/lib/table-fill-load";
 import { budget } from "@/tests/helpers/time-budget";
 
 const text = (value: string): JSONContent => ({ type: "text", text: value });
@@ -115,6 +118,13 @@ const yRowWidths = (ydoc: Y.Doc) => {
     .find((el) => (el as Y.XmlElement).nodeName === "table") as Y.XmlElement;
   return tableXml.toArray().map((row) => (row as Y.XmlElement).length);
 };
+
+/** Every row's cell count, as a count of each width. */
+const tally = (widths: number[]) =>
+  widths.reduce<Record<number, number>>((counts, width) => {
+    counts[width] = (counts[width] ?? 0) + 1;
+    return counts;
+  }, {});
 
 /** `json`'s first table as prosemirror-tables' `fixTables` leaves it. */
 function fixedByProsemirrorTables(json: JSONContent): PMNode {
@@ -351,7 +361,7 @@ describe("TableSpanGuard fills once (#415)", () => {
     expect(at(editor, "r!7")).toBeGreaterThan(0);
   });
 
-  it("a caret in a filled cell stays there, and typing writes that row whole", async () => {
+  it("a caret in a filled cell stays there, and typing writes that row, filled, and no other", async () => {
     const ydoc = seeded(docWith(ragged(20)));
     const { editor } = await open(ydoc);
     // Into the empty cell filled in after "r3".
@@ -364,7 +374,8 @@ describe("TableSpanGuard fills once (#415)", () => {
     expect($from.parent.textContent).toBe("");
     expect($from.node(-2).firstChild?.textContent).toBe("r3");
     editor.commands.insertContent("typed");
-    expect(yRowWidths(ydoc).every((n) => n === 2)).toBe(true);
+    expect(tally(yRowWidths(ydoc))).toEqual({ 1: 19, 2: 2 });
+    expect(yRowWidths(ydoc)[4]).toBe(2);
     expect(ydoc.getXmlFragment("default").toString()).toContain("typed");
   });
 
@@ -464,20 +475,46 @@ describe("TableSpanGuard fills once (#415)", () => {
     expect(updates).toHaveLength(0);
   });
 
-  it("the next local edit writes the fill once; Yjs then holds a whole table", async () => {
-    const ydoc = seeded(docWith(ragged(50)));
+  it("a local edit elsewhere writes the edit, not the fill (#423)", async () => {
+    // 1,000 cells of fill: about 96 KB had it been written.
+    const ydoc = seeded(docWith(ragged(1000)));
     const { editor, updates } = await open(ydoc);
     editor.commands.insertContentAt(1, "My ");
     expect(updates).toHaveLength(1);
-    expect(yRowWidths(ydoc).every((n) => n === 2)).toBe(true);
+    expect(updates[0].byteLength).toBeLessThan(200);
+    expect(tally(yRowWidths(ydoc))).toEqual({ 1: 1000, 2: 1 });
+    expect(editor.isEditable).toBe(true);
 
-    // Nothing left to fill: a remote change appends nothing.
-    const steps = appended(editor);
+    // Still filled here: a remote change hands back the same table.
+    const filled = firstTable(editor.state.doc);
     const remote = collaborator(ydoc);
     remote.title.insert(0, "a");
     remote.sync();
-    expect(steps).toEqual([[]]);
-    expect(updates).toHaveLength(1);
+    expect(firstTable(editor.state.doc)).toBe(filled);
+    expect(editor.state.doc.child(0).textContent).toBe("aMy Title");
+    editor.commands.insertContentAt(1, "x");
+    expect(updates).toHaveLength(2);
+    expect(tally(yRowWidths(ydoc))).toEqual({ 1: 1000, 2: 1 });
+  });
+
+  it("the caret after a filled table keeps its place across local and remote edits", async () => {
+    const ydoc = seeded(
+      docWith(ragged(1000), { type: "paragraph", content: [text("after")] }),
+    );
+    const { editor } = await open(ydoc);
+    const remote = collaborator(ydoc);
+    editor.commands.setTextSelection(at(editor, "after", 2));
+    for (let i = 0; i < 2; i += 1) {
+      remote.title.insert(0, "a");
+      remote.sync();
+      expect(editor.state.selection.$from.parent.textContent).toBe("after");
+      expect(editor.state.selection.$from.parentOffset).toBe(2);
+    }
+    editor.commands.insertContent("!");
+    remote.title.insert(0, "b");
+    remote.sync();
+    expect(editor.state.selection.$from.parent.textContent).toBe("af!ter");
+    expect(editor.state.selection.$from.parentOffset).toBe(3);
   });
 
   it("a short table pasted here fills in the same step and undoes with it", async () => {
@@ -546,7 +583,7 @@ describe("TableSpanGuard fills once (#415)", () => {
     expect(firstTable(editor.state.doc).textContent).toContain("ijkz");
   });
 
-  it("two writable windows that fill at once converge without duplicating cells", async () => {
+  it("two writable windows that fill at once and edit before hearing from each other add no cell twice", async () => {
     const base = seeded(docWith());
     const one = new Y.Doc();
     const two = new Y.Doc();
@@ -578,7 +615,8 @@ describe("TableSpanGuard fills once (#415)", () => {
           .every((n) => n === 1),
       ).toBe(true);
 
-    // Then both edit, each change reaching the other window.
+    // Then both edit at once, one in the title and one in a filled cell,
+    // and only then hear from each other.
     const relay = (from: Y.Doc, to: Y.Doc) =>
       Y.applyUpdate(
         to,
@@ -586,21 +624,72 @@ describe("TableSpanGuard fills once (#415)", () => {
         "remote",
       );
     a.editor.commands.insertContentAt(1, "A ");
-    relay(one, two);
     b.editor.commands.setTextSelection(at(b.editor, "r4") + 6);
     b.editor.commands.insertContent("B");
+    relay(one, two);
     relay(two, one);
 
     expect(one.getXmlFragment("default").toString()).toBe(
       two.getXmlFragment("default").toString(),
     );
-    for (const doc of [one, two])
-      expect(yRowWidths(doc).every((n) => n === 2)).toBe(true);
+    // Only the edited row was written, once.
+    for (const doc of [one, two]) {
+      expect(tally(yRowWidths(doc))).toEqual({ 1: 29, 2: 2 });
+      expect(yRowWidths(doc)[5]).toBe(2);
+    }
     expect(pastTitle(a.editor.state.doc)).toEqual(
       pastTitle(b.editor.state.doc),
     );
     expect(rowWidths(a.editor.state.doc).every((n) => n === 2)).toBe(true);
     expect(a.editor.state.doc.textContent).toContain("B");
+  });
+
+  it("a table Hocus filled on load opens as this window would fill it, with nothing left to fill", async () => {
+    const shapes = docWith(
+      ragged(30),
+      table(["a", "b"], ["c", "d"], ["e"]),
+      table([{ text: "a", rowspan: 2 }, "b", "c"], ["d"], ["e", "f", "g"]),
+      table(
+        [
+          { text: "h1", header: true },
+          { text: "h2", header: true },
+        ],
+        ["a"],
+      ),
+    );
+    const raw = seeded(shapes);
+    const loaded = seeded(shapes);
+    expect(
+      fillRaggedTables(loaded, { maxDocBytes: 64 * 1024 * 1024 }),
+    ).toMatchObject({ status: "filled", tables: 4 });
+    const shown = await open(raw);
+    const filled = await open(loaded);
+    expect(pastTitle(filled.editor.state.doc)).toEqual(
+      pastTitle(shown.editor.state.doc),
+    );
+    // Whole as stored: a remote change hands back the same tables, and a
+    // local edit writes only itself.
+    const tablesOf = (doc: PMNode) =>
+      doc.children.filter((node) => node.type.name === "table");
+    const before = tablesOf(filled.editor.state.doc);
+    for (const t of before) expect(TableMap.get(t).problems).toBeFalsy();
+    const tablesXml = () =>
+      loaded
+        .getXmlFragment("default")
+        .toArray()
+        .filter((el) => (el as Y.XmlElement).nodeName === "table")
+        .map(String);
+    const stored = tablesXml();
+    const remote = collaborator(loaded);
+    remote.title.insert(0, "a");
+    remote.sync();
+    expect(tablesOf(filled.editor.state.doc)).toEqual(before);
+    tablesOf(filled.editor.state.doc).forEach((t, i) => {
+      expect(t).toBe(before[i]);
+    });
+    filled.editor.commands.insertContentAt(1, "My ");
+    expect(filled.updates).toHaveLength(1);
+    expect(tablesXml()).toEqual(stored);
   });
 
   /**

@@ -72,6 +72,7 @@ import { isShareNamespace } from "../lib/sharing/share-name";
 import { createShareServer } from "../lib/sharing/share-server";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
+import { fillRaggedTables } from "../lib/table-fill-load";
 import { migrateLegacyMarks } from "../lib/yjs-mark-migration";
 import packageJson from "../package.json";
 
@@ -315,6 +316,21 @@ const hocuspocus: Hocuspocus = new Hocuspocus({
       console.info(
         `[hocus] migrated ${migrated} legacy mark range(s) in ${JSON.stringify(documentName)}`,
       );
+    }
+    // Ragged tables, filled once under the server's client id (#423).
+    const maxDocBytes = guardrails.maxDocumentBytes(documentName);
+    const fill = fillRaggedTables(document, { maxDocBytes });
+    if (fill.status === "filled") {
+      console.info(
+        `[hocus] filled ${fill.cells} cell(s) in ${fill.tables} ragged table(s) in ${JSON.stringify(documentName)}`,
+      );
+    } else if (fill.status === "skipped") {
+      const { status: _, ...sizes } = fill;
+      logAbuseEvent("table_fill_skipped", {
+        documentName,
+        maxDocBytes,
+        ...sizes,
+      });
     }
   },
 });

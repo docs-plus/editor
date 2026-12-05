@@ -1,11 +1,15 @@
 /**
  * A ragged table is filled out once (#415). prosemirror-tables' `fixTables`
  * filled a short row with a step of its own, and y-tiptap hands the raw
- * table back, as Yjs holds it, on every remote change until the window's
- * next local edit writes the fill, so in a writable window each
- * collaborator keystroke refilled it: 14 s at 14,000 rows. The table guard
- * now fills it in one cached step, and writes nothing from a remote
- * change, so two windows that fill at once can't add the same cells twice.
+ * table back, as Yjs holds it, on every remote change, so in a writable
+ * window each collaborator keystroke refilled it: 14 s at 14,000 rows.
+ * The table guard now fills it in one cached step.
+ *
+ * The fill never reaches Yjs from a window (#423): its next local edit
+ * wrote it, which at 14,000 rows passed the size cap (the editor went
+ * read-only), and two windows whose first edits crossed both wrote it,
+ * doubling the cells. A window writes only the rows it edits; Hocus fills
+ * a table that is ragged when the document loads, before anyone syncs.
  */
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { type Browser, expect, type Page, test } from "@playwright/test";
@@ -61,6 +65,21 @@ async function connect(name: string) {
 }
 
 type Client = Awaited<ReturnType<typeof connect>>;
+
+/** Waits until Hocus has unloaded `name` and loads it afresh, filled. */
+async function reloadedFilled(name: string) {
+  await expect
+    .poll(
+      async () => {
+        const reader = await connect(name);
+        const widths = yRowWidths(reader);
+        reader.provider.destroy();
+        return widths.length > 0 && widths.every((n) => n === widths[0]);
+      },
+      { timeout: 30_000, intervals: [500] },
+    )
+    .toBe(true);
+}
 
 /** Waits until the server has everything `client` wrote. */
 const flushed = (client: Client) =>
@@ -194,6 +213,28 @@ test("two writable windows fill 14,000 short rows once and take remote keystroke
   expect(tally(yRowWidths(writer))).toEqual({ 1: ROWS, 2: 1 });
   for (const page of pages)
     expect(tally(await rowWidths(page))).toEqual({ 2: ROWS + 1 });
+
+  // Each window's own edit is saved without the fill: its write (about
+  // 1.3 MB) went past the size cap, and the editor went read-only.
+  for (const [i, page] of pages.entries())
+    await page.evaluate(
+      (word) => window.__tiptap_editor?.commands.insertContentAt(1, word),
+      `w${i} `,
+    );
+  await expect
+    .poll(
+      () =>
+        (
+          writer.doc.getXmlFragment("default").get(0) as Y.XmlElement
+        ).toString(),
+      { timeout: 30_000 },
+    )
+    .toMatch(/w[01] w[01] /);
+  for (const page of pages)
+    expect(await page.evaluate(() => window.__tiptap_editor?.isEditable)).toBe(
+      true,
+    );
+  expect(tally(yRowWidths(writer))).toEqual({ 1: ROWS, 2: 1 });
   await close();
 });
 
@@ -205,7 +246,7 @@ test("two writable windows that fill at once converge without duplicating cells"
   const { docId, pages, close } = await twoWindowsGetRaggedTable(browser, rows);
 
   // Each window edits in turn, each edit reaching the other first. The
-  // first edit writes the fill, which the second window then holds.
+  // first edit writes no fill; the second writes the row it edits.
   await pages[0].evaluate(() =>
     window.__tiptap_editor?.chain().focus().insertContentAt(1, "A ").run(),
   );
@@ -227,13 +268,84 @@ test("two writable windows that fill at once converge without duplicating cells"
     .toBe(true);
   expect(await pastTitle(pages[0])).toContain('"text":"B"');
 
-  // Yjs holds a whole table: every row two cells, none twice.
+  // Yjs holds the edited row filled, the rest as written, none twice.
   const reader = await connect(docId);
   await expect
     .poll(() => JSON.stringify(tally(yRowWidths(reader))), { timeout: 60_000 })
-    .toBe(JSON.stringify({ 2: rows + 1 }));
+    .toBe(JSON.stringify({ 1: rows - 1, 2: 2 }));
   for (const page of pages)
     expect(tally(await rowWidths(page))).toEqual({ 2: rows + 1 });
   reader.provider.destroy();
   await close();
+});
+
+test("Hocus fills a stored ragged table once, and two windows typing in its filled cells at once add no cell twice", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const rows = 300;
+  const docId = `test-fill-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const writer = await connect(docId);
+  Y.applyUpdate(
+    writer.doc,
+    Y.encodeStateAsUpdate(jsonToYDoc(docWith(ragged(rows)))),
+  );
+  await flushed(writer);
+  writer.provider.destroy();
+  // Filled on the next load, under the server's id.
+  await reloadedFilled(docId);
+
+  const contexts = [await browser.newContext(), await browser.newContext()];
+  const pages = await Promise.all(contexts.map((context) => context.newPage()));
+  await Promise.all(
+    pages.map(async (page) => {
+      const editor = new EditorPage(page);
+      await editor.goto(docId);
+      await editor.waitForSync();
+    }),
+  );
+  for (const page of pages)
+    expect(tally(await rowWidths(page))).toEqual({ 2: rows + 1 });
+
+  // Both type into a filled cell at once, in rows next to each other.
+  // (Not the same cell: two first keystrokes into one empty paragraph at
+  // once can lose text in y-tiptap, tables or not.)
+  await Promise.all(
+    pages.map((page, i) =>
+      page.evaluate(
+        ([row, word]) => {
+          const editor = window.__tiptap_editor;
+          let at = -1;
+          editor?.state.doc.descendants((node, pos) => {
+            // Into the cell filled in after the row's own.
+            if (node.isText && node.text === row) at = pos + 2 + 4;
+          });
+          editor
+            ?.chain()
+            .focus()
+            .setTextSelection(at)
+            .insertContent(word)
+            .run();
+        },
+        [`r${7 + i}`, `w${i}`],
+      ),
+    ),
+  );
+  await expect
+    .poll(
+      async () => (await pastTitle(pages[0])) === (await pastTitle(pages[1])),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  const reader = await connect(docId);
+  await expect
+    .poll(() => reader.doc.getXmlFragment("default").toString(), {
+      timeout: 30_000,
+    })
+    .toMatch(/w0.*w1|w1.*w0/);
+  expect(tally(yRowWidths(reader))).toEqual({ 2: rows + 1 });
+  for (const page of pages)
+    expect(tally(await rowWidths(page))).toEqual({ 2: rows + 1 });
+  reader.provider.destroy();
+  for (const context of contexts) await context.close();
 });
