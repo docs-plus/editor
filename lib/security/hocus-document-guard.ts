@@ -47,6 +47,7 @@ import {
 } from "@/lib/security/editor-root-sweep";
 import {
   decodeFrameHeader,
+  HOCUS_MESSAGE_STATELESS,
   HOCUS_SYNC_MESSAGE_TYPES,
 } from "@/lib/security/hocus-frame";
 import {
@@ -81,6 +82,11 @@ import {
 import { isShareNamespace } from "@/lib/sharing/share-name";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { encodeOverlapHint } from "@/lib/sync/overlap-hint";
+import {
+  encodeSyncChecked,
+  parseSyncCheck,
+  SYNC_CHECK_MAX_PAYLOAD,
+} from "@/lib/sync/sync-check";
 import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 /** Close code for an update that would push a document past its cap. */
@@ -187,6 +193,16 @@ const OVERLAP_CUT_EVENT = "update_overlap_cut";
 /** Pending deletes over clocks nobody has sent, trimmed (#413). */
 const DELETES_TRIMMED_EVENT = "pending_deletes_trimmed";
 
+/** A sync check left unanswered: over the rate, or malformed (#428). */
+const SYNC_CHECK_REFUSED_EVENT = "ws_sync_check_refused";
+
+/**
+ * Sync checks answered per connection per minute. An honest session sends
+ * one per sync: one per (re)connect, plus at most three when its re-send
+ * goes unanswered (`overlap-verify.ts`).
+ */
+export const SYNC_CHECKS_PER_MINUTE = 20;
+
 /** Sweeps of one document since its last logged line, not logged one by one. */
 type SweepLogWindow = {
   since: number;
@@ -207,6 +223,24 @@ const EMPTY_UPDATE_BYTES = 2;
 
 /** A sync frame whose body cannot be decoded; it must never be applied. */
 const MALFORMED = Symbol("malformed-sync-frame");
+
+/**
+ * A stateless frame's sync check (`lib/sync/sync-check.ts`): its nonce,
+ * null for a malformed one, `false` for any other frame. A frame too long
+ * to be one is never decoded here.
+ */
+function readSyncCheck(frame: Uint8Array): string | null | false {
+  try {
+    const { decoder, messageType } = decodeFrameHeader(frame);
+    if (messageType !== HOCUS_MESSAGE_STATELESS) return false;
+    // The payload's length prefix takes at most 2 bytes at this size.
+    if (frame.byteLength - decoder.pos > SYNC_CHECK_MAX_PAYLOAD + 2)
+      return false;
+    return parseSyncCheck(decoding.readVarString(decoder));
+  } catch {
+    return false; // Hocuspocus handles it as it would anyway
+  }
+}
 
 /**
  * The Yjs update carried by a Sync / SyncReply step 2 or update frame.
@@ -637,6 +671,12 @@ export class DocumentGuard implements Extension {
   >();
   /** Connections whose first sync step 2 (the catch-up) has arrived. */
   private readonly caughtUp = new WeakSet<object>();
+  /** Per-connection sync checks answered in the current minute. */
+  private readonly syncChecks = new WeakMap<
+    object,
+    { since: number; count: number }
+  >();
+  private readonly syncCheckLogs: WindowedEventLog;
   private readonly foreignLogs: WindowedEventLog;
   private readonly rootLogs: WindowedEventLog;
   private readonly repairLogs: WindowedEventLog;
@@ -667,6 +707,11 @@ export class DocumentGuard implements Extension {
     );
     this.cutLogs = new WindowedEventLog(OVERLAP_CUT_EVENT, windowMs, now);
     this.trimLogs = new WindowedEventLog(DELETES_TRIMMED_EVENT, windowMs, now);
+    this.syncCheckLogs = new WindowedEventLog(
+      SYNC_CHECK_REFUSED_EVENT,
+      windowMs,
+      now,
+    );
   }
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
@@ -779,6 +824,11 @@ export class DocumentGuard implements Extension {
     document,
     connection,
   }: beforeHandleMessagePayload): Promise<void> {
+    const check = readSyncCheck(update);
+    if (check !== false) {
+      this.answerSyncCheck(check, connection, documentName, requestHeaders);
+      return;
+    }
     const frame = readSyncUpdate(update);
     if (frame === null) return;
     if (frame === MALFORMED) {
@@ -849,6 +899,47 @@ export class DocumentGuard implements Extension {
     // Pending deletes over clocks a cut or a collect just freed would
     // delete the update's own structs there as it lands (#413).
     this.trimDeletes(document, documentName, requestHeaders);
+  }
+
+  /**
+   * Echoes a sync check to the connection that sent it, and to no other
+   * (`lib/sync/sync-check.ts`, #428). Sent from here because Hocuspocus
+   * awaits this hook for each of a connection's frames in turn: every
+   * earlier frame of the connection has been applied and acknowledged, and
+   * a refused one closed the document before this frame was read. Nothing
+   * relays the marker: Hocuspocus forwards a client's stateless frame only
+   * to `onStateless`, which this server doesn't define. Malformed checks and
+   * those past {@link SYNC_CHECKS_PER_MINUTE} go unanswered (the session
+   * then syncs again, then pauses), logged once per document per window.
+   */
+  private answerSyncCheck(
+    nonce: string | null,
+    connection: beforeHandleMessagePayload["connection"] | undefined,
+    documentName: string,
+    requestHeaders: Headers,
+  ): void {
+    if (!connection) return;
+    const refuse = (why: "malformed" | "rate") =>
+      this.syncCheckLogs.record(documentName, {
+        ip: getPinnedClientIp(requestHeaders),
+        why,
+      });
+    if (nonce === null) {
+      refuse("malformed");
+      return;
+    }
+    const now = (this.options.now ?? Date.now)();
+    let window = this.syncChecks.get(connection);
+    if (!window || now - window.since >= 60_000) {
+      window = { since: now, count: 0 };
+      this.syncChecks.set(connection, window);
+    }
+    if (window.count >= SYNC_CHECKS_PER_MINUTE) {
+      refuse("rate");
+      return;
+    }
+    window.count += 1;
+    connection.sendStateless?.(encodeSyncChecked(nonce));
   }
 
   /**
@@ -1038,7 +1129,13 @@ export class DocumentGuard implements Extension {
       kind,
     });
     if (kind === "placement" || kind === "content" || kind === "gc")
-      connection?.sendStateless?.(encodeOverlapHint({ client, clock }));
+      connection?.sendStateless?.(
+        encodeOverlapHint({
+          client,
+          clock,
+          ...(kind === "gc" ? { kind } : {}),
+        }),
+      );
     throw UPDATE_OVERLAP;
   }
 
@@ -1153,6 +1250,7 @@ export class DocumentGuard implements Extension {
     this.collectLogs.flush(documentName);
     this.cutLogs.flush(documentName);
     this.trimLogs.flush(documentName);
+    this.syncCheckLogs.flush(documentName);
     this.commentTallies.get(documentName)?.stop();
     this.commentTallies.delete(documentName);
     this.sizes.delete(documentName);
@@ -1174,6 +1272,7 @@ export class DocumentGuard implements Extension {
     this.collectLogs.flushAll();
     this.cutLogs.flushAll();
     this.trimLogs.flushAll();
+    this.syncCheckLogs.flushAll();
     for (const { stop } of this.commentTallies.values()) stop();
     this.commentTallies.clear();
   }

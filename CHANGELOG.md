@@ -9,6 +9,100 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: hold deletes over a reconnect's own unverified clocks (#428)
+
+#### Security
+
+- **Deleted text planted at someone's offline clocks:** client ids aren't
+  authenticated, so while a person is away someone can write text under
+  their id at their next clocks, in a paragraph of the attacker's own that
+  stays live, and delete only that text. When the person reconnects with
+  offline edits at those clocks, their state vector already covers them, so
+  the server's sync step 2 carries no structs there, only that delete. It
+  used to delete their own live offline text on their side before the
+  `placement` refusal of their re-send arrived, and the re-issue then moved
+  text that was already deleted: lost for everyone. It needed no guessed
+  placement, and it reproduced on `main` against a real Hocus.
+  - From the server's sync step 1 until the reconnect re-send's outcome is
+    known, a session now holds every received delete over the clocks that
+    re-send covers (its own clocks past their last acknowledgement, stored
+    ids from the device copy included) and applies the rest of each frame
+    (`lib/sync/held-deletes.ts`, `verifyOnSync` in
+    `lib/sync/overlap-verify.ts`).
+  - The outcome is explicit, not read from the provider's count (which
+    restarts at 1 on every open while frames queued offline are still in
+    flight, so their acknowledgements ended the hold early): right after
+    the re-send, the session sends a sync check, a stateless
+    `tinydocy:sync_check:<nonce>` that Hocus echoes back to that connection
+    only (`lib/sync/sync-check.ts`). Hocuspocus handles a connection's
+    frames one at a time and the guard echoes from `beforeHandleMessage`,
+    so an echo means every earlier frame was applied; a refusal closes the
+    document before the check is read.
+  - Echoed: the held deletes apply. This keeps the honest case: a peer
+    deleted text whose acknowledgement the dropped socket lost, and it ends
+    up deleted.
+  - Refused, or the socket closed first: they are dropped. Yjs puts a
+    document's whole delete set in every sync step 2, so the rejoin brings
+    them again, after the re-issue, when they hit only the given-up ids.
+  - Unanswered within 10 s (`HOLD_TIMEOUT_MS`; a slow uplink or a stalled
+    server): dropped, and the session syncs again, waiting twice as long
+    each time. After three re-syncs (`HOLD_RESYNCS`, about 2.5 min) the
+    deletes stay held and the document pauses as after a refusal's last
+    try, until a reload. An unanswered re-send never counts as accepted.
+  - The hold wraps the provider's `onMessage` on that one instance; nothing
+    in HocuspocusProvider is patched. Stopping it in any order leaves the
+    provider whole.
+  - Acknowledged clocks move on echoes too, to the state each check
+    covered, then by counting the server's acknowledgements of later
+    frames: the provider's count reached 0 with frames still in flight, so
+    a frame lost with the socket could be recorded as acknowledged and a
+    squat at its clocks went uncaught.
+  - An echo after a refused frame (a read-only connection refuses without
+    closing) acknowledges nothing, and every open, not only a close,
+    forgets the checks before it, so a check sent before a detach and
+    attach is never answered on the next connection.
+  - The guard answers at most 20 checks a minute per connection and
+    ignores malformed ones, logging `ws_sync_check_refused` once per
+    document per window. It never relays them.
+- **A pre-#399 copy racing in two tabs no longer stops on
+  `schema_rejected`:** the server's overlap hint now names a `gc` conflict
+  (`kind: "gc"`; older clients ignore the field), and a session skips the
+  re-issue of a `gc` hint at an id that neither it nor its device copy ever
+  wrote under (not its own id, no acknowledged or stored clock). Such an id
+  is a forged map entry an old copy still holds, which the guard collected;
+  re-issued as the session's own, it was refused for its schema on every
+  reload. That tab keeps the forged value locally, as a reload already did.
+
+#### Still open
+
+- A plant with the person's exact placement and deleted content at their
+  offline clocks: the server can't compare deleted content, so their
+  re-send passes as a repeat and the held deletes apply, exactly as in the
+  honest lost-acknowledgement case. Only an authenticated client id (the
+  per-device secret proposal in #428, an owner decision) tells them apart.
+  Guessing the placement means guessing where they typed offline (typing on
+  at the end of their own text is predictable). #442 proposes closing it
+  for offline clocks without one.
+- A Hocus rolled back without the bundle never echoes checks, so every
+  editor pauses after a reconnect (#443).
+- A `gc` plant at an id from a copy saved before #422 (it stored no ids):
+  the session can't tell it from a forged entry, so it no longer re-issues
+  it, and the document pauses after five refusals until a reload. Such
+  copies gain stored ids on their next save.
+- With `HOCUS_REDIS` across several instances, the guard's in-process
+  writer tracking still counts a person whose connection moves instance as
+  reconnected (production runs one instance). The desktop app has no
+  acknowledged clocks or reconnect re-send, so neither change covers it.
+
+#### Deploy
+
+- Nothing to do. Hocus restarts with the deploy, before the new bundle is
+  served. Clients from before this change keep working: they send no
+  checks, and they ignore the hint's new field.
+- A new bundle against a Hocus from before this change gets no echoes: its
+  reconnect re-sends pause the document after about 2.5 min instead of
+  applying anything. Roll Hocus back only together with the bundle.
+
 ### Nightly: a joined live document keeps one title; the Firefox axe check fits its budget (#440)
 
 #### Fixed

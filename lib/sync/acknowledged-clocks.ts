@@ -28,6 +28,8 @@ type DeviceSide = {
   elsewhere: Set<number>;
   /** Without Web Locks: hinted ids no live session shows in awareness. */
   adopted: Set<number>;
+  /** Every id the copy stored, taken in or not (#428). */
+  stored: Set<number>;
   /** Asks the device copy for a save (the clocks moved). */
   changed: () => void;
 };
@@ -53,6 +55,21 @@ export function ownsClientId(
     !!side?.adopted.has(client)
   );
 }
+
+/**
+ * Whether this session or the device copy it restored ever wrote under
+ * `client`: its own id, an id it holds clocks for (written, taken in or
+ * given up), or an id the copy stored (#428). Copies saved before #422
+ * stored none.
+ */
+export const knownClientId = (
+  doc: Y.Doc,
+  clocks: AcknowledgedClocks,
+  client: number,
+): boolean =>
+  client === doc.clientID ||
+  clocks.has(client) ||
+  (sides.get(clocks)?.stored.has(client) ?? false);
 
 /** Whether this session took `client` in from the device copy (#422). */
 export const restoredClientId = (clocks: AcknowledgedClocks, client: number) =>
@@ -134,6 +151,7 @@ export function deviceClocks(
     restored: new Set(),
     elsewhere: new Set(),
     adopted: new Set(),
+    stored: new Set(),
     changed: () => {},
   };
   sides.set(clocks, side);
@@ -163,6 +181,7 @@ export function deviceClocks(
       return { own, restored };
     },
     async restore(stored: ClientClocks) {
+      for (const [client] of stored) side.stored.add(client);
       if (!locks.supported) return;
       const fresh = stored.filter(
         ([client]) => client !== doc.clientID && !clocks.has(client),
@@ -197,13 +216,24 @@ export function deviceClocks(
  * id, and of the ids it took in from the device copy (its sync step 2 and
  * re-send carried everything it holds of them). A move asks the device
  * copy for a save, so a reload doesn't re-send what the server holds.
+ *
+ * `upTo`: the document's state vector when a sync check was sent
+ * (`sync-check.ts`); its echo proves the server holds only that much, so
+ * no clock moves past it, nor back.
  */
-export function acknowledge(doc: Y.Doc, clocks: AcknowledgedClocks): void {
+export function acknowledge(
+  doc: Y.Doc,
+  clocks: AcknowledgedClocks,
+  upTo?: ReadonlyMap<number, number>,
+): void {
   const side = sides.get(clocks);
   let moved = false;
   const advance = (client: number) => {
-    const state = Y.getState(doc.store, client);
-    if (state !== (clocks.get(client) ?? 0)) moved = true;
+    const previous = clocks.get(client) ?? 0;
+    let state = Y.getState(doc.store, client);
+    if (upTo)
+      state = Math.max(previous, Math.min(state, upTo.get(client) ?? 0));
+    if (state !== previous) moved = true;
     clocks.set(client, state);
   };
   advance(doc.clientID);
