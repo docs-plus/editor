@@ -17,7 +17,9 @@ since the previous tag.
   sanitizes Mermaid SVG), but `bun audit --audit-level=high` fails every
   PR until the version moves. The floor in `package.json` is now `^3.5.0`.
 - **cross-spawn 7.1.0 → 7.1.1** (GHSA-w3gc-668g-rf8f, command injection on
-  Windows), a dev-only dependency of ESLint and shadcn; lockfile only.
+  Windows), a dev-only dependency of ESLint and shadcn, and of
+  electron-builder in the desktop packaging (`desktop/build/bun.lock`,
+  whose own audit fails the desktop packaging jobs); lockfiles only.
 - Editor chunk group +535 B gz (upstream DOMPurify code; ledger line in
   `scripts/check-editor-chunk-size.ts`, measured with clean builds on
   `main` at 3ba2a2b: 407,192 → 407,727 B).
