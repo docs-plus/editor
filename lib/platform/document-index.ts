@@ -123,8 +123,13 @@ export interface DocumentIndex {
   snapshot(): DocumentIndexSnapshot;
   /** Returns the unsubscribe function. */
   subscribe(listener: DocumentIndexListener): () => void;
-  /** Lists a new, empty document; null when refused (not ready, full). */
-  create(init?: { title?: string }): DocumentEntry | null;
+  /**
+   * Lists a new document; null when refused (not ready, full, or `id`
+   * already known or not a UUID). Without `id` it gets a new one and is empty; with one,
+   * it lists a document whose content was written first (Copy to a new
+   * document, #431), so no one opens it before its content is there.
+   */
+  create(init?: { id?: string; title?: string }): DocumentEntry | null;
   /**
    * Sets the title. On a `LibraryIndex` this edits the document's title
    * heading through a session (the open window's, or a headless one for a
@@ -341,6 +346,7 @@ export interface LibraryIndex extends DocumentIndex {
   subscribe(listener: LibraryIndexListener): () => void;
   /** Lists a new document in `folderId` (the root when absent or null). */
   create(init?: {
+    id?: string;
     title?: string;
     folderId?: string | null;
   }): DocumentEntry | null;
