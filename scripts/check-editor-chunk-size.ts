@@ -448,7 +448,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   flags, on `main` at ebc2a0a: +29,839 → +29,882 B (407,727 → 407,770 B
  *   gz). On `main` at 45748a8, after #433's 412 B: 16,291 + 43 = 16,334.
  * - Ragged tables filled by size (#423, `t3/fix-ragged-table-fill-server`):
- *   +1,851 B. `TableSpanGuard` fills a ragged table whose fill is at most
+ *   +1,906 B. `TableSpanGuard` fills a ragged table whose fill is at most
  *   64 KiB with a local edit or caret in it (`fillSize`, `fillBytes`,
  *   `lib/table-fill.ts`) and refuses local steps that change a larger,
  *   locked one's rows, cells or spans (+633 B over the guard and fill on
@@ -458,12 +458,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   aside there, turns a cell selection left over one into a caret, and
  *   draws the locked table's note (`LockedTableView`), about 1 KB; it
  *   also keeps `fixTables` off a large width-only fix, names the paste
- *   errors it falls back on and re-reads the note's words (+155 B). The
- *   load-time fill (`lib/table-fill-load.ts`) is Hocus's, not in the
- *   group. Clean builds, no flags, on `main` at 38373d4: +30,295 →
- *   +32,146 B (408,183 → 410,034 B gz). 16,334 + 1,851 = 18,185.
+ *   errors it falls back on and re-reads the note's words (+155 B), and
+ *   `lib/table-fill.ts` takes a table mapper, Hocus's linear one (+55 B).
+ *   The load-time fill (`lib/table-fill-load.ts`, `lib/table-fill-map.ts`)
+ *   is Hocus's, not in the group. Clean builds, no flags, on `main` at
+ *   38373d4: +30,295 → +32,201 B (408,183 → 410,089 B gz). 16,334 +
+ *   1,906 = 18,240.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 18_185;
+export const EDITOR_CHUNK_LEDGER_BYTES = 18_240;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
