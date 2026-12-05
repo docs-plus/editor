@@ -213,6 +213,32 @@ describe("two windows typing first into one empty paragraph", () => {
     expect(bodyText(a)).toBe(`>${replaced.replace("x", "xy")}`);
   });
 
+  it("keep a keystroke that crosses clearing both windows' words", () => {
+    const sites = twoSites();
+    typeCrossing(sites, { crossEach: false });
+    // One crossing: the paragraph holds both windows' texts, and the edit
+    // below crosses the other window's next keystroke.
+    sites.cross();
+
+    // A empties the paragraph while B types on after its word.
+    const { a, b } = sites;
+    const start = a.editor.state.doc.child(0).nodeSize + 1;
+    a.editor.commands.setTextSelection({ from: start, to: start + 10 });
+    a.editor.commands.deleteSelection();
+    press(b, "!");
+    expectConverged(sites);
+    expect(bodyText(a)).toBe("!");
+
+    // Later edits from either side still land where the caret is.
+    a.editor.commands.setTextSelection(start);
+    press(a, ">");
+    sites.cross();
+    b.editor.commands.setTextSelection(start + 2);
+    press(b, "?");
+    expectConverged(sites);
+    expect(bodyText(a)).toBe(">!?");
+  });
+
   it("split no surrogate pair between the two windows' texts", () => {
     const sites = twoSites();
     for (const [a, b] of [

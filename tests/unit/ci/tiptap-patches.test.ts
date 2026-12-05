@@ -14,7 +14,8 @@ import { join } from "node:path";
  *   `addToHistory: false` stays out of the Yjs undo history; and a block
  *   holding several Yjs texts side by side (two windows typing first into
  *   one empty paragraph, #436) has each edited in place
- *   (`alignTextRuns`), never rewritten into the first or merged away.
+ *   (`alignTextRuns`) and emptied in place when the block is cleared, never
+ *   rewritten into the first, merged away or deleted.
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -50,6 +51,7 @@ const MARKERS: Record<
     markers: [
       'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
       "const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);",
+      "if (pChildCnt === 0 && yChildren.every((yChild) => yChild instanceof Y.XmlText)) yChildren.forEach((ytext) => {",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
     // or deferred through `pendingTextMerges`), deleting one another window
@@ -97,14 +99,17 @@ describe("Tiptap patches", () => {
           "utf8",
         );
         for (const marker of markers) {
-          // The CJS build calls core through `(0, _tiptap_core.getSchema)`.
+          // The CJS build calls core through `(0, _tiptap_core.getSchema)`
+          // and names the yjs namespace `yjs`.
           expect({
             file,
             marker,
             applied:
               source.includes(marker) ||
               source.includes(
-                marker.replace("getSchema(", "(0, _tiptap_core.getSchema)("),
+                marker
+                  .replace("getSchema(", "(0, _tiptap_core.getSchema)(")
+                  .replace(" instanceof Y.", " instanceof yjs."),
               ),
           }).toEqual({ file, marker, applied: true });
         }

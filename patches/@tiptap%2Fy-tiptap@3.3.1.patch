@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99cac7b84b 100644
+index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c4449248d841 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -758,22 +758,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
@@ -34,7 +34,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1119,6 +1101,64 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1119,6 +1101,65 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -46,8 +46,9 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
 + * first Yjs text with all of it while deleting the second lost the other
 + * client's keystrokes still landing there (docs-plus/editor#436). Each Yjs
 + * text keeps its own characters and takes the edits that fall inside it; an
-+ * insert at a boundary goes to the left text. The texts are never merged:
-+ * deleting one loses the concurrent edits and the carets anchored in it.
++ * insert at a boundary goes to the left text. The texts are never merged or
++ * deleted, even when emptied: deleting one loses the concurrent edits and
++ * the carets anchored in it.
 + */
 +const splitTextRun = (ptexts, ytexts) => {
 +	const strs = ytexts.map((ytext) => ytextTrans(ytext).str);
@@ -99,7 +100,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1136,9 +1176,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1136,9 +1177,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  		}
  		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
  	}
@@ -111,7 +112,25 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  	const yChildCnt = yChildren.length;
  	const minCnt = lib0_math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1250,7 +1290,6 @@ var ProsemirrorBinding = class {
+@@ -1199,10 +1240,13 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 			left += 1;
+ 		}
+ 		const yDelLen = yChildCnt - left - right;
+-		if (yChildCnt === 1 && pChildCnt === 0 && yChildren[0] instanceof yjs.XmlText) {
+-			deleteMapping(meta.mapping, yChildren[0]);
+-			yChildren[0].delete(0, yChildren[0].length);
+-		} else if (yDelLen > 0) {
++		// An emptied block keeps its Yjs texts, emptied in place: deleting a text loses the
++		// keystrokes another client is still typing into it (docs-plus/editor#436).
++		if (pChildCnt === 0 && yChildren.every((yChild) => yChild instanceof yjs.XmlText)) yChildren.forEach((ytext) => {
++			deleteMapping(meta.mapping, ytext);
++			ytext.delete(0, ytext.length);
++		});
++		else if (yDelLen > 0) {
+ 			yDomFragment.slice(left, left + yDelLen).forEach((type) => deleteMapping(meta.mapping, type));
+ 			yDomFragment.delete(left, yDelLen);
+ 		}
+@@ -1250,7 +1294,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -119,7 +138,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1260,9 +1299,6 @@ var ProsemirrorBinding = class {
+@@ -1260,9 +1303,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -129,7 +148,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1321,7 +1357,6 @@ var ProsemirrorBinding = class {
+@@ -1321,7 +1361,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -137,7 +156,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof yjs.XmlElement)) throw lib0_error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1331,7 +1366,6 @@ var ProsemirrorBinding = class {
+@@ -1331,7 +1370,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -145,7 +164,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1430,8 +1464,7 @@ var ProsemirrorBinding = class {
+@@ -1430,8 +1468,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -155,7 +174,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1549,7 +1582,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1549,7 +1586,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
@@ -165,7 +184,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..335f34f6a0a8ffe5934dde1b86b28f99
  				pluginState.isUndoRedoOperation = change !== void 0 && !!change.isChangeOrigin && !!change.isUndoRedoOperation;
  				if (binding.prosemirrorView === null || change === void 0 || change.snapshot == null && change.prevSnapshot == null) return pluginState;
 diff --git a/dist/index.js b/dist/index.js
-index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa30553f89 100644
+index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cced470c45 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -725,22 +725,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
@@ -200,7 +219,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1086,6 +1068,64 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1086,6 +1068,65 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -212,8 +231,9 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
 + * first Yjs text with all of it while deleting the second lost the other
 + * client's keystrokes still landing there (docs-plus/editor#436). Each Yjs
 + * text keeps its own characters and takes the edits that fall inside it; an
-+ * insert at a boundary goes to the left text. The texts are never merged:
-+ * deleting one loses the concurrent edits and the carets anchored in it.
++ * insert at a boundary goes to the left text. The texts are never merged or
++ * deleted, even when emptied: deleting one loses the concurrent edits and
++ * the carets anchored in it.
 + */
 +const splitTextRun = (ptexts, ytexts) => {
 +	const strs = ytexts.map((ytext) => ytextTrans(ytext).str);
@@ -265,7 +285,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1103,9 +1143,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1103,9 +1144,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  		}
  		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
  	}
@@ -277,7 +297,25 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  	const yChildCnt = yChildren.length;
  	const minCnt = math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1217,7 +1257,6 @@ var ProsemirrorBinding = class {
+@@ -1166,10 +1207,13 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 			left += 1;
+ 		}
+ 		const yDelLen = yChildCnt - left - right;
+-		if (yChildCnt === 1 && pChildCnt === 0 && yChildren[0] instanceof Y.XmlText) {
+-			deleteMapping(meta.mapping, yChildren[0]);
+-			yChildren[0].delete(0, yChildren[0].length);
+-		} else if (yDelLen > 0) {
++		// An emptied block keeps its Yjs texts, emptied in place: deleting a text loses the
++		// keystrokes another client is still typing into it (docs-plus/editor#436).
++		if (pChildCnt === 0 && yChildren.every((yChild) => yChild instanceof Y.XmlText)) yChildren.forEach((ytext) => {
++			deleteMapping(meta.mapping, ytext);
++			ytext.delete(0, ytext.length);
++		});
++		else if (yDelLen > 0) {
+ 			yDomFragment.slice(left, left + yDelLen).forEach((type) => deleteMapping(meta.mapping, type));
+ 			yDomFragment.delete(left, yDelLen);
+ 		}
+@@ -1217,7 +1261,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -285,7 +323,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1227,9 +1266,6 @@ var ProsemirrorBinding = class {
+@@ -1227,9 +1270,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -295,7 +333,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1288,7 +1324,6 @@ var ProsemirrorBinding = class {
+@@ -1288,7 +1328,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -303,7 +341,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof Y.XmlElement)) throw error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1298,7 +1333,6 @@ var ProsemirrorBinding = class {
+@@ -1298,7 +1337,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -311,7 +349,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1397,8 +1431,7 @@ var ProsemirrorBinding = class {
+@@ -1397,8 +1435,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -321,7 +359,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..f243c3dc2cb532b8ff0fffb6d0ab8baa
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1516,7 +1549,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1516,7 +1553,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
