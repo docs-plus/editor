@@ -13,17 +13,23 @@
  * window: it shows as stored, its layout locked (`table-lock.ts`), until
  * Hocus fills it on a later load (`lib/table-fill-load.ts`).
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 
 import { Editor, type JSONContent } from "@tiptap/core";
 import { Fragment, type Node as PMNode, Slice } from "@tiptap/pm/model";
-import { EditorState, NodeSelection, TextSelection } from "@tiptap/pm/state";
+import {
+  EditorState,
+  NodeSelection,
+  Plugin,
+  TextSelection,
+} from "@tiptap/pm/state";
 import {
   CellSelection,
   columnResizingPluginKey,
   fixTables,
   fixTablesKey,
 } from "@tiptap/pm/tables";
+import type { EditorView } from "@tiptap/pm/view";
 import {
   absolutePositionToRelativePosition,
   type ProsemirrorBinding,
@@ -33,6 +39,7 @@ import {
 } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 
+import { pasteCells } from "@/extensions/table-span/table-lock";
 import { isLockedTable } from "@/extensions/table-span/table-span-guard";
 import { addMessages, setUiLocale } from "@/lib/i18n/t-core";
 import {
@@ -832,6 +839,50 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
       expect(handled).toBe(true);
       expect(editor.state.doc.textContent).toContain("r5p q");
       expect(yRowWidths(ydoc)).toEqual(stored);
+    });
+  });
+
+  describe("prosemirror-tables' paste of cells (1.8.5 throws on some spans)", () => {
+    /** A stand-in for `tableEditing` whose paste does `paste`. */
+    const plugin = (paste: (view: EditorView) => boolean) =>
+      new Plugin({ props: { handlePaste: (view) => paste(view) } });
+    const slice = Slice.empty;
+    const event = {} as ClipboardEvent;
+
+    it("falls back to the plain paste when it throws: quietly on its placement errors, with a warning on others", async () => {
+      const { editor } = await open(seeded(docWith(paragraph("tail"))));
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        for (const error of [
+          new RangeError("No cell with offset 12 found"),
+          new Error("No table found"),
+          new RangeError("Index 1 out of range for <tableRow(tableCell)>"),
+        ]) {
+          const placing = plugin(() => {
+            throw error;
+          });
+          expect(pasteCells(placing, editor.view, event, slice)).toBe(false);
+        }
+        expect(warn).not.toHaveBeenCalled();
+        const other = plugin(() => {
+          throw new TypeError("boom");
+        });
+        expect(pasteCells(other, editor.view, event, slice)).toBe(false);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0][1])).toContain("boom");
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("pastes nothing again when the paste went in before it threw", async () => {
+      const { editor } = await open(seeded(docWith(paragraph("tail"))));
+      const late = plugin((view) => {
+        view.dispatch(view.state.tr.insertText("pasted", 1));
+        throw new RangeError("No cell with offset 3 found");
+      });
+      expect(pasteCells(late, editor.view, event, slice)).toBe(true);
+      expect(editor.state.doc.textContent).toContain("pasted");
     });
   });
 

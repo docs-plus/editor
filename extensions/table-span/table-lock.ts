@@ -131,21 +131,36 @@ const isCellSlice = (slice: Slice) =>
   );
 
 /**
- * prosemirror-tables' paste of cells into a whole table, or false (the
- * plain paste) where it throws: 1.8.5 can't place some pasted spans,
- * as on main (`findCell` on its new cell selection), before it
- * dispatches anything.
+ * prosemirror-tables 1.8.5's errors when its map can't place pasted cells
+ * (`insertCells`: a cell, a row's child or the table gone from where the
+ * map has it), all thrown before its one dispatch.
  */
-function pasteCells(
+const PLACEMENT_ERRORS =
+  /^(No cell with offset|No table found|Not a table node|No cell found around|Index \d+ out of range)/;
+
+const cantPlace = (error: unknown) =>
+  error instanceof Error && PLACEMENT_ERRORS.test(error.message);
+
+/**
+ * prosemirror-tables' paste of cells into a whole table, or false (the
+ * plain paste) where it throws: 1.8.5 can't place some pasted spans, as on
+ * main (`findCell` on its new cell selection, or the table gone from
+ * where its map has it). Any other error is logged before the plain paste
+ * takes over. If the paste went in before a throw, it isn't pasted again.
+ */
+export function pasteCells(
   plugin: Plugin,
   view: EditorView,
   event: ClipboardEvent,
   slice: Slice,
 ): boolean {
+  const before = view.state.doc;
   try {
     return !!plugin.spec.props?.handlePaste?.call(plugin, view, event, slice);
-  } catch {
-    return false;
+  } catch (error) {
+    if (!cantPlace(error))
+      console.warn("[table-lock] pasting cells failed; pasting as text", error);
+    return view.state.doc !== before;
   }
 }
 
