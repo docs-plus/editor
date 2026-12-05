@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: quitting always ends the process (#430)
+
+#### Fixed
+
+- **The app could keep running after quit on Windows.** With a large
+  document whose window didn't answer the quit flush, the quit coordinator
+  waited 3 s, terminated the storage worker at 5 s and called `app.exit()`,
+  but the process was still alive 15 s later. The watchdog had already been
+  cancelled before the exit, so nothing ended it (nightly, `windows-latest`,
+  `quit-large-doc.spec.ts`; the same signature as #106).
+  - Every exit, the normal one and the watchdog's, now arms a backstop
+    first: if the process is still alive `EXIT_BACKSTOP_MS` (1 s) later, it
+    logs `exit_backstop` and calls `process.exit(0)`
+    (`desktop/main/quit-coordinator.ts`). The timer is unref'd, so it never
+    keeps a healthy process alive, and an exit that throws ends there too.
+  - An `exit_backstop` mark in a diagnostics export or in the quit timings
+    means `app.exit()` failed and the backstop ended the app.
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
