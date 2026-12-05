@@ -79,6 +79,7 @@ import {
   SpanSafeTableCell,
   SpanSafeTableHeader,
   TableSpanGuard,
+  withTableLock,
 } from "@/extensions/table-span";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
@@ -102,6 +103,12 @@ export const DEFAULT_EDITOR_CONTENT = {
   type: "doc",
   content: [{ type: "heading", attrs: { level: 1 } }, { type: "paragraph" }],
 } satisfies JSONContent;
+
+/**
+ * Tables whose structure commands and prosemirror-tables' handlers stand
+ * aside while a table is ragged, with a note on one left as stored (#423).
+ */
+const LockedTable = withTableLock(LinearTable);
 
 /**
  * Subscript on the key this build advertises (`SUBSCRIPT_SHORTCUT`): ⌘, on
@@ -421,7 +428,7 @@ export function buildDocumentEditorExtensions({
       onError:
         images?.onError ?? ((error) => console.error("Upload failed:", error)),
     }),
-    LinearTable.configure({ resizable: true }),
+    LockedTable.configure({ resizable: true }),
     TableKit.configure({ table: false, tableCell: false, tableHeader: false }),
     SpanSafeTableCell,
     SpanSafeTableHeader,
