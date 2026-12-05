@@ -457,3 +457,59 @@ export function createTableFillSkipLog(cap = TABLE_FILL_SKIP_LOG_NAMES) {
     },
   };
 }
+
+/** Where `createLoadFill` reports: Hocus's console and abuse log. */
+export type LoadFillLog = {
+  info(message: string): void;
+  event(
+    name: "table_fill_skipped" | "table_fill_failed",
+    payload: Record<string, unknown>,
+  ): void;
+};
+
+/**
+ * Hocus's load-time fill, for `afterLoadDocument`: fills `doc`'s large
+ * ragged tables (`fillRaggedTables`), logs a fill, and logs a skip once per
+ * document. It never throws. A fill that throws is logged once per
+ * document as `table_fill_failed` (the error's name only: a ProseMirror
+ * message can quote the document) and the document loads as stored, since
+ * a load that fails each time would send its clients into a reconnect loop
+ * that Throttle bans. The fill writes in one transaction after it plans, so
+ * a throw while planning writes nothing; one while writing (not expected)
+ * keeps what was written before it.
+ */
+export function createLoadFill(
+  log: LoadFillLog,
+  fill: typeof fillRaggedTables = fillRaggedTables,
+) {
+  const skips = createTableFillSkipLog();
+  const failures = createTableFillSkipLog();
+  return (doc: Y.Doc, documentName: string, maxDocBytes: number): void => {
+    let outcome: TableFillOutcome;
+    try {
+      outcome = fill(doc, { maxDocBytes });
+    } catch (error) {
+      if (failures.first(documentName))
+        log.event("table_fill_failed", {
+          documentName,
+          maxDocBytes,
+          error: error instanceof Error ? error.name : typeof error,
+        });
+      return;
+    }
+    if (outcome.status !== "done") return;
+    if (outcome.filled.tables > 0)
+      log.info(
+        `[hocus] filled ${outcome.filled.cells} cell(s) in ${outcome.filled.tables} ragged table(s) in ${JSON.stringify(documentName)}`,
+      );
+    if (outcome.skipped.tables > 0 && skips.first(documentName))
+      log.event("table_fill_skipped", {
+        documentName,
+        maxDocBytes,
+        ...outcome.skipped,
+        filledTables: outcome.filled.tables,
+        limitBytes: outcome.limitBytes,
+        docBytes: outcome.docBytes,
+      });
+  };
+}

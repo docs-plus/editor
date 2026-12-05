@@ -28,6 +28,7 @@ import {
   TABLE_FILL_PATCH_BYTES,
 } from "@/lib/table-fill";
 import {
+  createLoadFill,
   createTableFillSkipLog,
   fillRaggedTables,
   TABLE_FILL_HEADROOM_SHARE,
@@ -507,6 +508,64 @@ describe("fillRaggedTables", () => {
       // Not wildly over, either.
       if (rows > 1) expect(estimatedBytes).toBeLessThan(bytes * 1.5);
     }
+  });
+});
+
+describe("Hocus's load fill (createLoadFill)", () => {
+  /** A load fill whose logs are recorded. */
+  function recorded(fill?: typeof fillRaggedTables) {
+    const infos: string[] = [];
+    const events: [string, Record<string, unknown>][] = [];
+    const load = createLoadFill(
+      {
+        info: (message) => infos.push(message),
+        event: (name, payload) => events.push([name, payload]),
+      },
+      fill,
+    );
+    return { load, infos, events };
+  }
+
+  it("logs a fill, and a skip once per document", () => {
+    const { load, infos, events } = recorded();
+    // 1,000 short rows: past the windows' 64 KiB, so Hocus's.
+    const filled = stored(docWith(ragged(1000)));
+    load(filled, "filled", 1 << 26);
+    expect(infos).toEqual([
+      '[hocus] filled 1000 cell(s) in 1 ragged table(s) in "filled"',
+    ]);
+    for (let i = 0; i < 2; i += 1) {
+      const doc = stored(docWith(ragged(1000)));
+      load(doc, "tight", Y.encodeStateAsUpdate(doc).byteLength + 1000);
+    }
+    expect(
+      events.map(([name, payload]) => [name, payload.documentName]),
+    ).toEqual([["table_fill_skipped", "tight"]]);
+  });
+
+  it("loads the document as stored when the fill throws, logged once and without content", () => {
+    const { load, infos, events } = recorded(() => {
+      throw new RangeError("Index 1 out of range for <tableRow(secret)>");
+    });
+    const doc = stored(docWith(ragged(1000)));
+    const before = doc.getXmlFragment("default").toString();
+    // Every load of the document gets through; the first is logged.
+    expect(() => load(doc, "broken", 1 << 26)).not.toThrow();
+    expect(() => load(doc, "broken", 1 << 26)).not.toThrow();
+    load(doc, "other", 1 << 26);
+    expect(doc.getXmlFragment("default").toString()).toBe(before);
+    expect(infos).toEqual([]);
+    expect(events).toEqual([
+      [
+        "table_fill_failed",
+        { documentName: "broken", maxDocBytes: 1 << 26, error: "RangeError" },
+      ],
+      [
+        "table_fill_failed",
+        { documentName: "other", maxDocBytes: 1 << 26, error: "RangeError" },
+      ],
+    ]);
+    expect(JSON.stringify(events)).not.toContain("secret");
   });
 });
 

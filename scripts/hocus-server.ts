@@ -73,10 +73,7 @@ import { isShareNamespace } from "../lib/sharing/share-name";
 import { createShareServer } from "../lib/sharing/share-server";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
-import {
-  createTableFillSkipLog,
-  fillRaggedTables,
-} from "../lib/table-fill-load";
+import { createLoadFill } from "../lib/table-fill-load";
 import { migrateLegacyMarks } from "../lib/yjs-mark-migration";
 import packageJson from "../package.json";
 
@@ -139,7 +136,11 @@ const socketGate = createSocketGate({
   allowedOrigins: HOCUS_ALLOWED_ORIGINS,
 });
 const clientSchemaCounter = createClientSchemaCounter();
-const tableFillSkips = createTableFillSkipLog();
+// Ragged tables filled on load (#423): fills, skips and failures logged.
+const loadFill = createLoadFill({
+  info: (message) => console.info(message),
+  event: logAbuseEvent,
+});
 const db = openSqlite();
 bootstrapDocumentActivityTable(db);
 /**
@@ -325,28 +326,9 @@ const hocuspocus: Hocuspocus = new Hocuspocus({
     // Ragged tables, filled once under the server's client id (#423). It
     // assumes this process is the document's only writer while it loads:
     // off by default with Redis (HOCUS_TABLE_FILL_ON_LOAD).
+    // A throw is logged once per document and the document loads as stored.
     if (!HOCUS_TABLE_FILL_ON_LOAD) return;
-    const maxDocBytes = guardrails.maxDocumentBytes(documentName);
-    const fill = fillRaggedTables(document, { maxDocBytes });
-    if (fill.status === "done" && fill.filled.tables > 0) {
-      console.info(
-        `[hocus] filled ${fill.filled.cells} cell(s) in ${fill.filled.tables} ragged table(s) in ${JSON.stringify(documentName)}`,
-      );
-    }
-    if (
-      fill.status === "done" &&
-      fill.skipped.tables > 0 &&
-      tableFillSkips.first(documentName)
-    ) {
-      logAbuseEvent("table_fill_skipped", {
-        documentName,
-        maxDocBytes,
-        ...fill.skipped,
-        filledTables: fill.filled.tables,
-        limitBytes: fill.limitBytes,
-        docBytes: fill.docBytes,
-      });
-    }
+    loadFill(document, documentName, guardrails.maxDocumentBytes(documentName));
   },
 });
 
