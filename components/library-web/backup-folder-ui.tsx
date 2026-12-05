@@ -51,7 +51,7 @@ export const FOLDER_PICK_FAILED_TEXT =
   "Couldn't use that folder. Choose another one.";
 
 const browserLocks = async () =>
-  (await import("@/lib/platform/web/library/web-lease")).browserLocks();
+  (await import("@/lib/web-locks")).browserLocks();
 
 export function useBackupFolder(
   db: LibraryDb,

@@ -23,7 +23,7 @@ import {
   StorageEstimator,
 } from "@/lib/platform/web/library/storage-health";
 import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
-import type { LocksLike } from "@/lib/platform/web/library/web-lease";
+import type { LocksLike } from "@/lib/web-locks";
 
 // The banners and their copy load only when one shows.
 const CantSaveBanner = dynamic(

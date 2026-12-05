@@ -6,10 +6,10 @@ import {
   MAINTENANCE_LOCK,
   queueLock,
   stealLock,
-  tryLock,
   withLockIfAvailable,
   withMaintenance,
 } from "@/lib/platform/web/library/web-lease";
+import { tryLock } from "@/lib/web-locks";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 describe("web lease locks", () => {

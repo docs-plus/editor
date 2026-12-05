@@ -56,6 +56,7 @@ import type {
   TrashResult,
 } from "@/lib/platform/document-index";
 import { normalizeSearchText } from "@/lib/search/normalize";
+import { type HeldLock, type LocksLike, tryLock } from "@/lib/web-locks";
 
 import { MAX_SNIPPET_LENGTH, MAX_TITLE_LENGTH } from "./idb-doc-store";
 import type { LibraryDb } from "./library-db";
@@ -69,13 +70,7 @@ import {
   STORES,
   staleFlag,
 } from "./library-schema";
-import {
-  docLockName,
-  type HeldLock,
-  type LocksLike,
-  tryLock,
-  withMaintenance,
-} from "./web-lease";
+import { docLockName, withMaintenance } from "./web-lease";
 
 /** Every store a purged document has rows in. */
 const PURGED_STORES = [
