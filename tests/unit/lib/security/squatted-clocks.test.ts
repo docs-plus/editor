@@ -1112,7 +1112,7 @@ describe("a struct planted at someone's next clock (#414)", () => {
     let saves = 0;
     clocks.watch(() => saves++);
     // Not written under yet: nothing of its own to remember.
-    expect(clocks.saved()).toEqual({ own: [], restored: [] });
+    expect(await clocks.saved()).toEqual({ own: [], restored: [] });
     await clocks.restore([
       [BOB, 1],
       [LATE, 9],
@@ -1124,7 +1124,7 @@ describe("a struct planted at someone's next clock (#414)", () => {
       [NOBODY, GIVEN_UP],
     ]);
     paragraphText(doc).insert(0, "Hi ");
-    expect(clocks.saved()).toEqual({
+    expect(await clocks.saved()).toEqual({
       own: [[LATE, 0]],
       restored: [
         [BOB, 1],
@@ -1132,7 +1132,6 @@ describe("a struct planted at someone's next clock (#414)", () => {
       ],
     });
     // Each id it writes under is locked to it before a save names it.
-    await Promise.resolve();
     expect(device.isHeld(`tinydocy-client/${FUZZ_DOCUMENT}/${LATE}`)).toBe(
       true,
     );
@@ -1141,7 +1140,7 @@ describe("a struct planted at someone's next clock (#414)", () => {
     paragraphText(bob).insert(0, "abc");
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(bob));
     acknowledge(doc, acknowledged);
-    expect(clocks.saved()).toEqual({
+    expect(await clocks.saved()).toEqual({
       own: [[LATE, 3]],
       restored: [
         [BOB, 3],

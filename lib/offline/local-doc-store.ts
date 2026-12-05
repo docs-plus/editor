@@ -83,7 +83,7 @@ export type SessionClientClocks = {
 
 /** What a session saves and restores of its {@link ClientClocks}. */
 export type ClientClocksBinding = {
-  saved(): SessionClientClocks;
+  saved(): Promise<SessionClientClocks>;
   /**
    * Takes in the clocks stored with the copy; the provider attaches once it
    * settles.
@@ -494,8 +494,9 @@ export type LocalBinding = {
   /** Resolves once the local copy (if any) is applied; true if it had content. */
   hydrated: Promise<boolean>;
   /**
-   * Writes pending changes now; with `force`, writes the copy even when
-   * nothing is pending (another tab deleted the offline copies).
+   * Writes pending changes now, or waits for a write already under way;
+   * with `force`, writes the copy even when nothing is pending (another
+   * tab deleted the offline copies).
    */
   flush(force?: boolean): Promise<void>;
   destroy(): void;
@@ -542,23 +543,30 @@ export function bindLocalCopy(
   // save skips the merge.
   let lastWriteId: string | undefined;
   const save = async (update: Uint8Array) => {
+    const clients = await clientClocks?.saved();
     lastWriteId = await store.save(
       name,
       update,
       generation,
       lastWriteId,
-      clientClocks?.saved(),
+      clients,
     );
   };
 
-  const write = async () => {
+  // The last write begun: a flush waits for one already under way, so a
+  // session's last save lands before it lets its client id locks go.
+  let writing: Promise<void> = Promise.resolve();
+  const write = () => {
     timer = undefined;
-    if (disabled || destroyed) return;
-    try {
-      await save(Y.encodeStateAsUpdate(doc));
-    } catch {
-      disabled = true;
-    }
+    if (disabled || destroyed) return writing;
+    writing = (async () => {
+      try {
+        await save(Y.encodeStateAsUpdate(doc));
+      } catch {
+        disabled = true;
+      }
+    })();
+    return writing;
   };
   const schedule = () => {
     if (disabled || destroyed) return;
@@ -617,7 +625,7 @@ export function bindLocalCopy(
     hydrated,
     async flush(force = false) {
       await migration;
-      if (!timer && !force) return;
+      if (!timer && !force) return writing;
       clearTimeout(timer);
       await write();
     },

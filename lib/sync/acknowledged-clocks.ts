@@ -100,10 +100,12 @@ export function deviceClocks(
   };
   sides.set(clocks, side);
   return {
-    saved() {
+    async saved() {
       const own: [number, number][] = [];
       if (Y.getState(doc.store, doc.clientID) > 0) {
-        void locks.claim(doc.clientID);
+        // Held before this save names it (the save is debounced, so typing
+        // never waits for it).
+        await locks.claim(doc.clientID);
         own.push([doc.clientID, clocks.get(doc.clientID) ?? 0]);
       }
       for (const [client, clock] of clocks)

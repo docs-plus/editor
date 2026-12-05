@@ -128,6 +128,28 @@ describe("bindLocalCopy", () => {
     binding.destroy();
   });
 
+  it("flush waits for a write already under way", async () => {
+    const { backend, release, pending } = gatedBackend();
+    const store = new LocalDocStore(backend, "ws.example", () => 1_000_000);
+    const doc = new Y.Doc();
+    const binding = bindLocalCopy(doc, "open-doc", store, { debounceMs: 0 });
+    await binding.hydrated;
+    doc.getText("t").insert(0, "offline edit");
+    // The debounce fires: the write starts and waits on the backend.
+    await tick(5);
+    expect(pending()).toBe(1);
+    let flushed = false;
+    const flushing = binding.flush().then(() => {
+      flushed = true;
+    });
+    await tick(5);
+    expect(flushed).toBe(false);
+    release();
+    await flushing;
+    expect((await store.load("open-doc"))?.current).toBeTruthy();
+    binding.destroy();
+  });
+
   it("restores a saved copy before the network and saves later changes", async () => {
     const { store } = makeStore();
     const first = new Y.Doc();
@@ -942,7 +964,7 @@ describe("client clocks stored with a copy (#422)", () => {
     const restored: unknown[] = [];
     let save = () => {};
     const clientClocks = {
-      saved: () => saved,
+      saved: async () => saved,
       restore: async (clocks: ClientClocks) => {
         await tick();
         restored.push(clocks);
