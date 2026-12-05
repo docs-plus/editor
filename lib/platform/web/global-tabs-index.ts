@@ -9,6 +9,7 @@ import {
 } from "@/lib/collab-session";
 import { PLAYGROUND_ID } from "@/lib/constants";
 import { sweepLocalCopies } from "@/lib/offline";
+import { isNewDocumentId } from "@/lib/platform/document-id";
 import type {
   DocumentEntry,
   DocumentIndex,
@@ -110,10 +111,11 @@ export class GlobalTabsIndex implements DocumentIndex {
     };
   }
 
-  create(init?: { title?: string }): DocumentEntry | null {
+  create(init?: { id?: string; title?: string }): DocumentEntry | null {
     if (!this.writable()) return null;
+    if (init?.id !== undefined && !this.isNewId(init.id)) return null;
     const tab: Tab = {
-      id: generateId(),
+      id: init?.id ?? generateId(),
       title: (init?.title ?? "Untitled").slice(0, MAX_TAB_TITLE_LENGTH),
       createdAt: Date.now(),
     };
@@ -278,6 +280,11 @@ export class GlobalTabsIndex implements DocumentIndex {
     };
     const snapshot = this.current;
     for (const listener of [...this.listeners]) listener(type, snapshot);
+  }
+
+  /** A UUID not in the shared array. */
+  private isNewId(id: string): boolean {
+    return isNewDocumentId(id) && findRawTabIndex(this.tabs.toArray(), id) < 0;
   }
 
   private writable(): boolean {
