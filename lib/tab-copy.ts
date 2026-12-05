@@ -164,6 +164,7 @@ function waitFor<T>(
       unwatch();
       session.provider.off("synced", onChange);
       session.provider.off("unsyncedChanges", onChange);
+      session.provider.off("authenticationFailed", onChange);
       resolve(value);
     };
     const onChange = () => {
@@ -178,6 +179,7 @@ function waitFor<T>(
     const unwatch = connection.subscribe(onChange);
     session.provider.on("synced", onChange);
     session.provider.on("unsyncedChanges", onChange);
+    session.provider.on("authenticationFailed", onChange);
     onChange();
   });
 }
@@ -271,10 +273,22 @@ async function attempt(
   const deadline = Date.now() + deadlineMs;
   const session = sessions.acquire(copy.id);
   const refused = () => session.rejectedReason !== null;
+  // A refused rejoin (a rate or connection limit) that rejects nothing:
+  // the server won't answer this session until it reconnects, so the
+  // copy ends as offline and the next try resumes it.
+  let turnedAway = false;
+  const onTurnedAway = () => {
+    turnedAway = true;
+  };
+  session.provider.on("authenticationFailed", onTurnedAway);
   const settledBy =
     <T>(ready: () => T | undefined) =>
     () =>
-      refused() ? "failed" : !connection.online() ? "offline" : ready();
+      refused()
+        ? "failed"
+        : turnedAway || !connection.online()
+          ? "offline"
+          : ready();
   // Nothing of it reached the server: forget the device's copy too.
   const discard = (outcome: CopyOutcome): Attempt => {
     sessions.forget(copy.id);
@@ -302,6 +316,7 @@ async function attempt(
     if (saved === "offline") return { outcome: "offline", keep: true };
     return { outcome: listCopy(list, source, copy.id), keep: true };
   } finally {
+    session.provider.off("authenticationFailed", onTurnedAway);
     // Unacknowledged content keeps the session alive until the server has
     // it. Once listed and opened, the editor takes the session over within
     // the release delay, so it is not reloaded.

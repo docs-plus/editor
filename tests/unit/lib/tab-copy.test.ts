@@ -386,6 +386,32 @@ describe("copyToNewTab", () => {
     expect(ids().filter((id) => id === fake.name)).toHaveLength(1);
   });
 
+  it("ends as offline, keeping the copy, when a rejoin is turned away after the write", async () => {
+    const { list, ids } = tabList();
+    const source = { title: "Notes", doc: jsonToYDoc(CONTENT) };
+    const first = copyToNewTab(list, source);
+    await settle();
+    const fake = copySession();
+    fake.sync();
+    await settle();
+    // A rate or connection limit refuses the rejoin: nothing is rejected,
+    // the socket stays up, and the server won't acknowledge this session.
+    fake.session.provider.emit("authenticationFailed", {
+      reason: "rate_limited",
+    });
+    expect(await first).toBe("offline");
+    expect(forgotten).toEqual([]);
+    expect(ids()).not.toContain(fake.name);
+    expect(fake.session.provider.listeners()).toBe(0);
+
+    const retry = copyToNewTab(list, source);
+    await settle();
+    expect(new Set(acquired)).toEqual(new Set([fake.name]));
+    expect(blocks(fake.session.doc)).toBe(2);
+    fake.acknowledge();
+    expect(await retry).toBe("copied");
+  });
+
   it("fails offline at once, without a session or a tab", async () => {
     socket.connected = false;
     const { list, ids } = tabList();
