@@ -169,6 +169,9 @@ Search logs for these JSON event names:
   A table skipped for its size fills on a later load if the document has
   shrunk. A table past one cell per row, or with spans the editor bounds, is
   never filled here and not logged; past 64 KiB of fill it stays locked.
+- `ws_sync_check_refused`: a sync check left unanswered (`why`: `rate` or
+  `malformed`), once per document per window; see "Sync checks" under
+  `ws_update_overlap` below.
 - `ws_awareness_foreign_client`: an awareness state naming a client id another connection owns was dropped (someone trying to overwrite another person's presence, P4.7). Logged once per document per minute, with `held` counting the drops since the last line. Removals of such ids are dropped silently: ordinary clients send them when another person's computer sleeps.
 - `ws_unknown_schema_name` (an update or frame named a node or mark outside
   `lib/schema-names.ts`, put non-element content at the top of a document
@@ -278,10 +281,12 @@ Search logs for these JSON event names:
       entry live that the server holds collected. It keeps it, and a
       reload doesn't re-send it (the server's state vector holds it). A
       second tab sharing that copy whose sync step 2 raced the release
-      does re-send it, is refused with a `gc` hint, re-issues the forged
-      entry as its own and then stops on `schema_rejected` on every
-      reload (#428). Copies not saved since 2026-12-02 expire by
-      2026-12-16; a copy still being edited keeps the entry.
+      does re-send it and is refused with a `gc` hint (the hint now says
+      `kind: "gc"`) at an id neither that session nor the copy ever wrote
+      under, so it skips the re-issue and keeps the entry locally (#428).
+      It used to re-issue the entry as its own and then stop on
+      `schema_rejected` on every reload. Copies not saved since 2026-12-02
+      expire by 2026-12-16; a copy still being edited keeps the entry.
     - Which connection wrote a client's last clocks is tracked in the
       Hocus process (held weakly, never stored). With `HOCUS_REDIS` across
       several instances, a person whose connection moves to another
@@ -294,17 +299,60 @@ Search logs for these JSON event names:
     document), and plants the server refuses pause the person after five
     tries. Look for `update_overlap_cut` or connections writing under that
     person's ids.
-  - Not caught yet: a plant with deleted content (not collected) at a
-    disconnected person's next clocks, anywhere in the document (no
-    placement to guess: the attacker's own live paragraph will do), still
-    drops their keystrokes. The server's sync step 2 deletes them on the
-    person's side before the `placement` refusal arrives, so the re-issue
-    moves text that is already deleted (#428). A GC plant is caught, also
-    at an id the device copy stores from an earlier page load. A long
-    squat or collected plant under an id from an earlier page load still
-    goes uncaught when the copy was saved before #422, the id fell out of
-    the 32 kept, or the browser has no Web Locks (there, two tabs
-    restoring one copy together can also both re-issue an id).
+  - Deleted text planted at a disconnected person's next clocks, anywhere
+    in the document (the attacker's own live paragraph will do), is caught
+    (#428): their reconnect's sync step 2 carries only the delete over
+    their offline clocks, and their session holds every received delete
+    over the clocks its re-send covers until that re-send is checked. On
+    the `placement` refusal it drops them and re-issues; the rejoin's sync
+    step 2 brings them again and they hit only the given-up ids. On
+    acceptance, which the session learns from a sync check's echo (below),
+    they apply (a peer's delete whose acknowledgement the dropped socket
+    lost). A close or a new sync ends the hold. Without an answer they are
+    dropped and the session syncs again (after 10, 20, 40 and 80 s); then
+    the document pauses with the `update_overlap` notice until a reload,
+    still never applying them. Nothing is logged for the hold itself; the
+    refusal is an ordinary `placement` line.
+  - Sync checks (#428, `lib/sync/sync-check.ts`): after each sync's frames
+    (its sync step 2 and any re-send), a session sends a stateless
+    `tinydocy:sync_check:<nonce>` (16 to 64 URL-safe characters; the
+    client sends 32 hex) and the guard echoes `tinydocy:sync_checked:<nonce>`
+    to that connection only, from `beforeHandleMessage`. Hocuspocus runs
+    that hook and applies each of a connection's frames one at a time, so
+    the echo means every earlier frame was applied; a refused frame closes
+    the document and the check behind it is never read. Sessions move
+    their acknowledged clocks on echoes, not on the provider's count.
+    - Limits: at most `SYNC_CHECKS_PER_MINUTE` (20) answered per
+      connection per minute; an honest session sends one per (re)connect
+      and at most three more while a re-send goes unanswered. A frame too
+      long to hold one is passed to Hocus unread. Never relayed: this
+      server defines no `onStateless`, so Hocuspocus forwards a client's
+      stateless frames nowhere.
+    - Abuse: `ws_sync_check_refused` with `why` (`rate`: past the limit;
+      `malformed`: the prefix with a bad nonce), once per document per
+      window with `held` counting the rest. An unanswered check costs the
+      sender only its own sync (it re-syncs, then pauses). A steady stream
+      from one IP is a scripted client; Throttle and the socket gates
+      bound it like any other traffic.
+    - A Hocus older than this change never echoes, so new bundles pause
+      their reconnect re-sends there: roll Hocus back only with the
+      bundle.
+  - Not caught yet:
+    - a plant with the person's exact placement and deleted content at
+      their offline clocks: the server can't compare deleted content, so
+      the re-send passes as a repeat and the held deletes apply, as in the
+      honest lost-acknowledgement case. Only an authenticated client id
+      (#428's per-device secret proposal, an owner decision) tells them
+      apart;
+    - a long squat or collected plant under an id from an earlier page
+      load when the copy was saved before #422, the id fell out of the 32
+      kept, or the browser has no Web Locks (there, two tabs restoring one
+      copy together can also both re-issue an id). A `gc` plant at an id
+      from a copy saved before #422 is no longer re-issued at all (the
+      session can't tell it from a forged entry, above): the document
+      pauses after five refusals until a reload;
+    - with `HOCUS_REDIS` across several instances, see the writer
+      tracking above; and the desktop app, which has no reconnect re-send.
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.
