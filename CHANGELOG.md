@@ -48,7 +48,8 @@ since the previous tag.
     `afterLoadDocument` (`lib/table-fill-load.ts`), before any client
     syncs, under its own client id and with the editor's `fillTable`, so
     the next load opens them whole. It fills a table only when:
-    - its fill is past the windows' limit (the same `fillSize`, so no
+    - its fill is past the windows' limit, sized as a window sizes it (the
+      same `fillSize`, which leaves out new cells' column widths, so no
       table is filled by both);
     - the editor keeps its spans as stored;
     - its fill is at most one cell per row;
@@ -57,7 +58,12 @@ since the previous tag.
       order.
 
     It logs a fill as `[hocus] filled N cell(s) in M ragged table(s)` and
-    a skip as `table_fill_skipped` (once per document, sizes only).
+    a skip as `table_fill_skipped` (once per document, sizes only). The
+    room it counts is the full fill, widths included. It assumes it is the
+    document's only writer, so `HOCUS_TABLE_FILL_ON_LOAD` (`1` or `0`)
+    turns it on or off. It is off by default with Redis (`HOCUS_REDIS=1`,
+    which can run more than one instance), and Hocus says so once at
+    startup. Production runs one instance with Redis, so it sets `1`.
 - **Why 64 KiB:** two windows whose edits cross can each write a small
   fill. At 64 KiB that doubling costs at most 128 KiB, 6% of production's
   2 MiB cap, and one fill is a single step. It is a code constant, not an
@@ -67,19 +73,25 @@ since the previous tag.
   last short row's cells at its start in some cases (#1023). `fillTable`
   also sets new cells' column widths in the same pass, so one fill leaves
   the table whole.
-- A table whose column widths only disagree is not locked: past the
-  limit, prosemirror-tables sets the widths with the next change there,
-  as before.
-- prosemirror-tables 1.8.5 threw (`No cell with offset … found`) when
-  pasting cells with some spans into a table, as on `main`. That paste
-  now falls back to the plain paste.
+- A table whose column widths only disagree is not locked. Up to 64 KiB a
+  window sets them in one pass with its next edit there. Past it no window
+  sets them: they stay as stored, and Hocus sets them on load.
+  prosemirror-tables' `fixTables` would set them a step per cell on every
+  keystroke there: typing one character in a header width over 3,000 rows
+  took 52 s, now about 40 ms.
+- prosemirror-tables 1.8.5 can throw when it pastes cells with some spans
+  into a table (`No cell with offset … found`, `No table found`, a row's
+  index out of range), as on `main`. That paste now falls back to the
+  plain paste. Any other error from it is logged with `console.warn`
+  before the fallback, and a paste that went in before a throw is not
+  pasted again.
 - A remote keystroke over the #423 table (14,000 short rows, two writable
   windows) takes about 94 ms here (median of three), against about
   335 ms before.
-- Editor chunk group +1,696 B gz: the guard's sizing and locked-table
-  filter (+633 B) and `table-lock.ts` (about 1 KB). The ledger line is in
-  `scripts/check-editor-chunk-size.ts`, measured with clean builds on
-  `main` at 12ebc50: 408,183 → 409,879 B.
+- Editor chunk group +1,851 B gz: the guard's sizing and locked-table
+  filter (+633 B) and `table-lock.ts` (about 1.2 KB). The ledger line is
+  in `scripts/check-editor-chunk-size.ts`, measured with clean builds on
+  `main` at 38373d4: 408,183 → 410,034 B.
 
 #### Known gaps
 
@@ -102,6 +114,14 @@ since the previous tag.
   table of 700 or more rows.
 - An editor build from before this change keeps filling and writing as it
   did until it reloads.
+- A window opened read-only shows a locked table without its note: Tiptap
+  draws the table view that holds it only in a window that could resize
+  columns when it opened. Such a window changes no layout anyway.
+- The note is in the interface language the page loaded with; a change
+  of language shows on reload, as everywhere else.
+- Hocus's load fill is not idempotent. If Hocus stops after clients have
+  the fill but before its debounced store, the next load fills the table
+  again, and each filled row ends up with an extra column of empty cells.
 - Two tables past their span allowance in one document can be bounded
   differently by a window that changed one of them than by a fresh window,
   as on `main` (span guard).
@@ -119,19 +139,26 @@ since the previous tag.
   tables in two windows with overlapping relays. After each step:
   - (i) each window shows what a fresh window does;
   - (ii) relative positions round-trip within and across windows;
-  - (iii) Yjs gains no cell in a locked table and at most one fill per
-    small one;
+  - (iii) in the window that made the step, before the other window's
+    changes arrive: Yjs gains no cell in a locked table, and no more than
+    the step's own cells plus one fill (at most the limit) per table the
+    step changed or the caret entered;
   - (iv) nothing throws.
 
   It runs 60 seeds by default (about 1,300 steps in 3 s). 10,000 seeds
-  (222,389 steps, 7.6 minutes) passed once; 31 relays skipped the caret
-  check for y-tiptap's text merge. Autolink is off in its windows (see
-  Known gaps).
+  (222,358 steps, 7.7 minutes) passed on the final code; 31 relays
+  skipped the caret check for y-tiptap's text merge. Autolink is off in
+  its windows (see Known gaps).
 - `tests/unit/lib/table-fill-load.test.ts` and
   `tests/unit/scripts/hocus-table-fill.test.ts` cover the load-time fill.
-  `table-fill.test.ts` covers the editor: the 682 and 683 rows edge, the
+  `table-fill.test.ts` covers the editor: the 682 and 683 rows edge (also
+  with new cells that take column widths, read the same way by Hocus), the
   limit minus one, at and plus one byte, the disabled commands, the note
-  and TableMap safety.
+  (also with a catalog that loads after it), the paste fallback, TableMap
+  safety, and typing in a 3,000-row table whose widths alone disagree
+  (time budget). The Hocus test checks that Redis turns the load fill off
+  and `HOCUS_TABLE_FILL_ON_LOAD=1` turns it back on, with a Redis of its
+  own when `redis-server` is installed.
 - `table-fill.spec.ts` covers the #423 table (no fill written, never
   read-only, remote keystrokes within budget), a short table and a load
   filled by Hocus. `table-span.spec.ts` covers a pasted locked table.
@@ -139,7 +166,10 @@ since the previous tag.
 #### Deploy
 
 - Hocus behaviour changes, so restart it with the deploy (`scripts/deploy.sh`
-  already does). No environment or data changes. Each document with a large
+  already does). `ecosystem.config.cjs` gains `HOCUS_TABLE_FILL_ON_LOAD=1`
+  for Hocus, which the deploy's PM2 restart (`--update-env`) picks up.
+  Without it, Hocus with Redis skips the load fill and logs that at
+  startup. No data changes. Each document with a large
   ragged table is filled once, on its next load: look for
   `[hocus] filled` lines and `table_fill_skipped` events.
 

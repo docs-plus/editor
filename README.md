@@ -223,6 +223,7 @@ Production's server settings are the `env` blocks in `ecosystem.config.cjs`
 | `CLOSED_RETENTION_DAYS` | 7 | Days a closed tab stays restorable; the daily retention purge (with `PURGE_MODE=on`) then deletes and tombstones it. Production sets it in the shared `storageEnv`. |
 | `CLOSED_DOCUMENTS_LIST` | on | `0` turns off the Recently closed list (`GET /api/documents/closed`); restore keeps working. |
 | `HOCUS_LOGGER`, `HOCUS_THROTTLE`, `HOCUS_REDIS` | on, on, off | Optional Hocuspocus extensions. |
+| `HOCUS_TABLE_FILL_ON_LOAD` | on; off with `HOCUS_REDIS=1` | Fill a loaded document's large ragged tables once (#423). It assumes one Hocus per document, so set `1` with Redis only for a single instance (production does). |
 | `HOCUS_MIN_CLIENT_SCHEMA` | 0 | Raises the minimum client schema above the built-in floor of 2 (`SCHEMA_FLOOR`); lower values have no effect. Never set it above the highest schema a shipped bundle sends (currently 2). See the [schema rollout runbook](docs/operations/schema-rollout-runbook.md). |
 | `HOCUS_REWRITE_LEGACY_HIGHLIGHTS` | off | `1` rewrites stored legacy highlight colours (`var(--tt-color-highlight-X)`) to their token on load. Turn it on only once release N tabs are gone. |
 | `HOCUS_ALLOW_ISOLATED_TABS_DOCS` | off | `1` in dev and tests only. The server refuses to start with it in production. |

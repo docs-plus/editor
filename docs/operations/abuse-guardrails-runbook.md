@@ -100,6 +100,11 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
 - `HOCUS_REDIS=1` to enable Hocuspocus Redis pub/sub extension (opt-in)
 - `HOCUS_REDIS_HOST` (default: `127.0.0.1`)
 - `HOCUS_REDIS_PORT` (default: `6380`, non-default to avoid host Redis conflicts)
+- `HOCUS_TABLE_FILL_ON_LOAD` (#423): `1` fills a loaded document's large ragged
+  tables, `0` doesn't. Default: on, but off with `HOCUS_REDIS=1`, because the
+  fill assumes the loading process is the document's only writer and Redis can
+  run several. Production runs one instance with Redis and sets `1` in
+  `ecosystem.config.cjs`; set `0` there before running a second instance.
 
 Redis deployment notes:
 
@@ -169,6 +174,19 @@ Search logs for these JSON event names:
   A table skipped for its size fills on a later load if the document has
   shrunk. A table past one cell per row, or with spans the editor bounds, is
   never filled here and not logged; past 64 KiB of fill it stays locked.
+  A table whose column widths alone disagree past 64 KiB is not locked; no
+  window sets them, and the load fill sets them like any other.
+  - Cost: each load of a document holding ragged tables reads every table's
+    cells and builds a skeleton of the ones it would fill (one map look per
+    table), and, when any is planned, encodes the document once to measure
+    it. A skipped table pays that again on every load (each time a client
+    connects after the last one left), with no log after the first.
+  - One writer: the fill is not idempotent. With `HOCUS_TABLE_FILL_ON_LOAD`
+    off (the default under `HOCUS_REDIS=1`) Hocus fills nothing on load and
+    says so once at startup. If Hocus stops after clients received a fill but
+    before its debounced store, the next load fills the table again and
+    those clients send the first fill back: each filled row then has an
+    extra empty cell, shown as an empty column. Nothing logs it.
 - `ws_sync_check_refused`: a sync check left unanswered (`why`: `rate` or
   `malformed`), once per document per window; see "Sync checks" under
   `ws_update_overlap` below.
