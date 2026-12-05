@@ -19,16 +19,29 @@ since the previous tag.
   cycles took a document past `MAX_DOC_SIZE_BYTES` with almost no content
   left (40 cycles of an 8 KiB paste of one-word lines store 2 MiB, 0.1 KiB
   of it content). The server refused it and nothing said what to do.
-  - The size notice now offers **Copy to a new document** in the sandbox:
-    the content, cloned without its history, goes into a new tab after that
-    document's first sync, and the tab opens once the server has it
-    (`lib/tab-copy.ts`, a lazy chunk). The tab limit, a refusal or a
-    timeout keep the source open and say so.
+  - The size notice now offers **Copy to a new document** in the sandbox
+    (`lib/tab-copy.ts`, a lazy chunk). The content, cloned without its
+    history and without its comments (they stay with the original), is
+    written under a new document id. It is listed as a tab, right after its
+    source, only once the server acknowledged it, so no visitor opens it
+    half-made; it opens, with keyboard focus in it, if its source is still
+    the open tab, and is announced either way.
+  - One copy per document at a time: trying again, or the notice shown
+    again, resumes it rather than making a second one.
+  - Its deadline is 20 s for the new document's first sync; past that, the
+    copy fails and nothing is listed. An upload already under way is never
+    failed on time alone: past 20 s the notice says "Still saving the
+    copy…" and waits until the server acknowledges it, refuses it, or the
+    connection drops. Offline, it fails at once and says so. The tab limit
+    and a refusal also keep the source open and say so.
   - The cap still counts history: tombstones are real memory and storage,
     and a cap on content alone would let anyone grow a document without
     bound by inserting and deleting. `bun scripts/measure-paste-clear-growth.ts`
     shows the split.
-  - Editor chunk group +274 B gz (ledger line in
+  - `DocumentIndex.create` takes an optional `id`, for a document written
+    before it is listed; every implementation and both contract suites
+    cover it.
+  - Editor chunk group +405 B gz (ledger line in
     `scripts/check-editor-chunk-size.ts`).
 
 ### Security: a reload remembers the device's earlier client ids (#422)

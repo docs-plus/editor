@@ -534,7 +534,17 @@ Covers the rollout guards in `docs/operations/schema-rollout-runbook.md`: outdat
 
 ### Copy to a new document (`document-size-copy.spec.ts`)
 
-Issue #431: paste-and-clear cycles take a document past `MAX_DOC_SIZE_BYTES` with its tombstones (deleted items Yjs keeps), and the server refuses it (`document_too_large`). The spec spawns its own Hocus with `MAX_DOC_SIZE_BYTES=40000` (`spawnHocus()`), pastes 300 paragraphs and clears them until the notice shows (three cycles), then checks that the editor is read-only, that **Copy to a new document** opens a third tab, editable and without the notice, holding the same content, that a fresh connection reads that content from the server, and that an edit in the copy reaches the server. Unit tests: `tests/unit/lib/tab-copy.test.ts` (the copy is written only after the new document's first sync, under its own client id with no deletions, and opens only once the server acknowledged it; the tab limit, a refusal and a timeout leave the source open), `tests/unit/components/document-notice-copy.test.tsx` (offered only for `document_too_large` with a host copy; Copying…, failed and tab-limit states) and `tests/unit/lib/comments/copies.test.ts` (`cloneDocumentInto`). `bun scripts/measure-paste-clear-growth.ts [cycles]` prints what such cycles add to the stored state.
+Issue #431: paste-and-clear cycles take a document past `MAX_DOC_SIZE_BYTES` with its tombstones (deleted items Yjs keeps), and the server refuses it (`document_too_large`). The spec spawns its own Hocus with `MAX_DOC_SIZE_BYTES=40000` (`spawnHocus()`), pastes 300 paragraphs and clears them until the notice shows (three cycles), then:
+
+- checks that the editor is read-only, that **Copy to a new document** opens a third tab right after the source, editable and without the notice, holding the same content, with the "Opened a copy" pill, that a fresh connection reads that content from the server, and that an edit in the copy reaches the server;
+- holds the copy's upload (`page.routeWebSocket`, holding Hocuspocus sync updates for documents named by a UUID) past the 20 s deadline: the copy started from the keyboard shows "Still saving the copy…", a second visitor on the same tab list (another browser context) sees no new tab, and once the upload is let through there is exactly one copy, keyboard focus is in its editor, and the second visitor opens it with the same content (no title seeded ahead of it).
+
+Unit tests:
+
+- `tests/unit/lib/tab-copy.test.ts`: the copy is written only after the new document's first sync, under its own client id with no deletions, and listed under that id (right after its source) only once the server acknowledged it; a timeout while connected and unacknowledged reports "saving", not a failure; a second call follows the copy in progress; a lost connection ends with `offline` and the next try resumes the same document without writing it twice; offline fails at once with no session or tab; a refusal or a sync that never comes lists nothing and forgets the device copy; the tab limit at listing keeps the saved copy for the next try.
+- `tests/unit/components/document-notice-copy.test.tsx`: offered only for `document_too_large` with a host copy; the button is `aria-disabled` while copying; the Still saving, offline, failed and tab-limit messages go in the `role="status"` line, not the alert.
+- `tests/unit/lib/comments/copies.test.ts`: `cloneDocumentInto`.
+- `tests/unit/platform/document-index-contract.ts`: `create({ id })` on every `DocumentIndex` and `LibraryIndex`. `bun scripts/measure-paste-clear-growth.ts [cycles]` prints what such cycles add to the stored state.
 
 ### PWA Tests
 
