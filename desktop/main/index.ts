@@ -230,9 +230,11 @@ function start(): void {
       updates?.beforeExit();
       app.exit(code);
     },
+    hardExit: (code) => process.exit(code),
     now: () => performance.now(),
-    setTimer: (ms, run) => {
+    setTimer: (ms, run, options) => {
       const timer = setTimeout(run, ms);
+      if (options?.unref) timer.unref();
       return { cancel: () => clearTimeout(timer) };
     },
     mark: (mark, fields) => diagnostics.log(mark, fields),

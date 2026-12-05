@@ -533,6 +533,7 @@ test("#106: quit with unsynced edits and a vetoing beforeunload exits within bud
       "storage_closed",
       "exit",
       "watchdog_exit",
+      "exit_backstop",
     ].includes(String(e.event)),
   );
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { StorageCall } from "@/desktop/main/doc-handlers";
 import {
+  EXIT_BACKSTOP_MS,
   FLUSH_BUDGET_MS,
   QuitCoordinator,
   type QuitDeps,
@@ -18,11 +19,15 @@ import type { StorageClientEvents } from "@/desktop/storage/client";
 function fakeClock() {
   let now = 0;
   let timers: Array<{ at: number; run: () => void; live: boolean }> = [];
+  /** Every timer ever set, with its options (the backstop's `unref`). */
+  const armed: Array<{ ms: number; unref: boolean }> = [];
   return {
     now: () => now,
-    setTimer(ms: number, run: () => void) {
+    armed,
+    setTimer(ms: number, run: () => void, options?: { unref?: boolean }) {
       const timer = { at: now + ms, run, live: true };
       timers.push(timer);
+      armed.push({ ms, unref: options?.unref === true });
       return {
         cancel() {
           timer.live = false;
@@ -50,22 +55,45 @@ function fakeClock() {
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-function coordinator(windows: number[], shutdown = async () => "clean") {
+/**
+ * `exit` only records the call: like the #430 `app.exit` on Windows, it
+ * returns and the process lives on, so the backstop can fire.
+ */
+function coordinator(
+  windows: number[],
+  shutdown = async () => "clean",
+  exit: (code: number) => void = () => {},
+) {
   const clock = fakeClock();
   const requests: Array<[number, number, string]> = [];
   const exits: number[] = [];
+  const hardExits: number[] = [];
   const marks: string[] = [];
   const deps: QuitDeps = {
     windowIds: () => windows,
     requestFlush: (w, r, reason) => requests.push([w, r, reason]),
     shutdownStorage: shutdown,
-    exit: (code) => exits.push(code),
+    exit: (code) => {
+      exits.push(code);
+      exit(code);
+    },
+    hardExit: (code) => hardExits.push(code),
     now: clock.now,
     setTimer: clock.setTimer,
     mark: (mark) => marks.push(mark),
   };
-  return { quit: new QuitCoordinator(deps), clock, requests, exits, marks };
+  return {
+    quit: new QuitCoordinator(deps),
+    clock,
+    requests,
+    exits,
+    hardExits,
+    marks,
+  };
 }
+
+const backstops = (armed: Array<{ ms: number; unref: boolean }>) =>
+  armed.filter((t) => t.unref);
 
 describe("QuitCoordinator", () => {
   test("flushes every window, closes storage, then exits once", async () => {
@@ -135,6 +163,91 @@ describe("QuitCoordinator", () => {
     });
     await quit.quit();
     expect(exits).toEqual([0]);
+  });
+
+  test("#430: an exit that returns is backed by process exit a second later", async () => {
+    const { quit, clock, exits, hardExits, marks } = coordinator([]);
+    await quit.quit();
+    expect(exits).toEqual([0]);
+    await clock.advance(EXIT_BACKSTOP_MS - 1);
+    expect(hardExits).toEqual([]);
+    await clock.advance(1);
+    expect(hardExits).toEqual([0]);
+    expect(marks).toEqual([
+      "quit_start",
+      "flush_done",
+      "storage_closed",
+      "exit",
+      "exit_backstop",
+    ]);
+  });
+
+  test("#430: the backstop is armed only at exit, and unref'd", async () => {
+    const { quit, clock, exits, hardExits, requests } = coordinator([1]);
+    const done = quit.quit();
+    await settle();
+    // Flushing: only the flush budget and the watchdog, neither unref'd.
+    expect(backstops(clock.armed)).toEqual([]);
+    await clock.advance(FLUSH_BUDGET_MS - 1);
+    quit.confirmFlushed(1, requests[0][1]);
+    await done;
+    expect(exits).toEqual([0]);
+    expect(backstops(clock.armed)).toEqual([
+      { ms: EXIT_BACKSTOP_MS, unref: true },
+    ]);
+    expect(hardExits).toEqual([]);
+  });
+
+  test("#430: the issue's trace (flush timeout, storage terminated) still ends", async () => {
+    const { quit, clock, exits, hardExits, marks } = coordinator(
+      [1],
+      async () => "terminated",
+    );
+    const done = quit.quit();
+    await settle();
+    await clock.advance(FLUSH_BUDGET_MS);
+    await done;
+    await clock.advance(EXIT_BACKSTOP_MS);
+    expect(marks).toEqual([
+      "quit_start",
+      "flush_timeout",
+      "storage_closed",
+      "exit",
+      "exit_backstop",
+    ]);
+    expect(exits).toEqual([0]);
+    expect(hardExits).toEqual([0]);
+  });
+
+  test("#430: the watchdog's exit is backed too", async () => {
+    const { quit, clock, exits, hardExits, marks } = coordinator(
+      [],
+      () => new Promise(() => {}),
+    );
+    void quit.quit();
+    await settle();
+    await clock.advance(WATCHDOG_MS);
+    expect(exits).toEqual([0]);
+    expect(hardExits).toEqual([]);
+    await clock.advance(EXIT_BACKSTOP_MS);
+    expect(hardExits).toEqual([0]);
+    expect(marks).toEqual([
+      "quit_start",
+      "flush_done",
+      "watchdog_exit",
+      "exit_backstop",
+    ]);
+  });
+
+  test("#430: an exit that throws still ends in the backstop", async () => {
+    const { quit, clock, hardExits, marks } = coordinator([], undefined, () => {
+      throw new Error("updater");
+    });
+    await quit.quit();
+    expect(quit.phase).toBe("exiting");
+    await clock.advance(EXIT_BACKSTOP_MS);
+    expect(hardExits).toEqual([0]);
+    expect(marks.at(-1)).toBe("exit_backstop");
   });
 
   test("flushWindows on close waits for that window only", async () => {
