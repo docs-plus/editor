@@ -24,7 +24,7 @@
  * `EXIT_BACKSTOP_MS` later, then calls `exit`. On the normal path storage
  * has closed or been terminated by then. The watchdog exits whatever is
  * pending, so a checkpoint or the daily copy still running at 6 s can be
- * killed 1 s later (SQLite's WAL keeps every committed row).
+ * killed 5 s later (SQLite's WAL keeps every committed row).
  *
  * Electron-free: everything it touches is injected.
  */

@@ -311,7 +311,7 @@ persists for a week.
 Every quit on Windows starts a hidden
 `powershell.exe -NoLogo -NoProfile -NonInteractive -InputFormat None -Command …`
 (System32's Windows PowerShell, a child of `TinyDocy.exe`) that waits up
-to 1 s for the app to exit and runs `Stop-Process -Force` on it if it
+to 5 s for the app to exit and runs `Stop-Process -Force` on it if it
 hasn't (`desktop/main/exit-watcher.ts`). It is not detached, so it sits in
 libuv's kill-on-close job object, which only the app holds, and ends with
 the app; no `powershell.exe` outlives a
@@ -327,6 +327,12 @@ On macOS and Linux the watcher is `/bin/sh` with `PATH`
 `sleep` or `cat` is in none of them, it kills nothing, and the quit goes on
 unwatched. A quit the watcher ended is logged as `exit_forced_last_run` on
 the next launch.
+
+Only when a quit really hangs, the app stays alive up to 5 s after
+`app.exit()` (1 s before #449), still holding the single-instance lock. A
+launch in that time, or the relaunch Restart Now starts on Windows and
+Linux, finds the lock taken and exits without opening anything; the user
+starts the app again. A healthy quit ends well before the watcher acts.
 
 ## Key and credential compromise
 

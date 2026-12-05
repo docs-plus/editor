@@ -8,9 +8,11 @@
  *
  * On Linux run it under `xvfb-run -a`.
  */
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { EXIT_BACKSTOP_MS, EXIT_WATCHER_LOG } from "../main/exit-watcher";
 
 const [executable, ...extra] = process.argv.slice(2);
 if (!executable) {
@@ -19,9 +21,10 @@ if (!executable) {
 }
 
 const LIMIT_MS = 120_000;
+const userData = mkdtempSync(join(tmpdir(), "tinydocy-self-test-"));
 const env: Record<string, string> = {
   ...(process.env as Record<string, string>),
-  TINYDOCY_USER_DATA: mkdtempSync(join(tmpdir(), "tinydocy-self-test-")),
+  TINYDOCY_USER_DATA: userData,
   TINYDOCY_QUIT_AFTER_READY: "1",
   TINYDOCY_DIAGNOSTICS_STDOUT: "1",
 };
@@ -32,7 +35,11 @@ for (const pair of extra) {
 
 const started = performance.now();
 const child = Bun.spawn([executable], { env, stdout: "pipe", stderr: "pipe" });
-const timer = setTimeout(() => child.kill(), LIMIT_MS);
+let timedOut = false;
+const timer = setTimeout(() => {
+  timedOut = true;
+  child.kill();
+}, LIMIT_MS);
 const [stdout, stderr, code] = await Promise.all([
   new Response(child.stdout).text(),
   new Response(child.stderr).text(),
@@ -53,8 +60,16 @@ for (const event of events) console.log(JSON.stringify(event));
 const ready = events.find((e) => e.event === "self_test_ready");
 const exited = events.some((e) => e.event === "exit");
 const problems: string[] = [];
-if (child.signalCode) problems.push(`killed after ${LIMIT_MS} ms`);
+if (timedOut) problems.push(`timed out after ${LIMIT_MS} ms`);
+else if (child.signalCode) problems.push(`killed by ${child.signalCode}`);
 if (code !== 0) problems.push(`exit code ${code}`);
+// The exit watcher's trace (#430): main was still alive EXIT_BACKSTOP_MS
+// after `app.exit()`. On Windows it ends main with a code, not a signal.
+const watcherLog = join(userData, EXIT_WATCHER_LOG);
+if (existsSync(watcherLog))
+  problems.push(
+    `the exit watcher killed it, still alive ${EXIT_BACKSTOP_MS} ms after app.exit() (${readFileSync(watcherLog, "utf8").trim()})`,
+  );
 if (ready?.storage !== "ready")
   problems.push(`library not ready (${String(ready?.storage)})`);
 if (!exited) problems.push("no quit `exit` mark");
