@@ -32,10 +32,14 @@
  * - **Windows:** Windows PowerShell (`System32`, never `PATH`) waits on
  *   main's process for `delayMs`, then stops that same process object. It
  *   first checks that the PID's process started before the watcher was
- *   spawned, so a PID reused after a healthy quit is never touched. Only
- *   cmdlets and core types, so it runs under Constrained Language Mode too.
- *   Where PowerShell is blocked (AppLocker, WDAC), the watcher never
- *   starts and the quit goes on unwatched.
+ *   spawned, so a PID reused after a healthy quit is never touched. It is
+ *   not detached: Node puts a child it doesn't detach in main's job object,
+ *   which ends the child when main ends, so the watcher never outlives
+ *   main (a detached `powershell.exe`, with no console, ran nothing on the
+ *   Windows runners). The line is written before the kill for the same
+ *   reason. Only cmdlets and core types, so it runs under Constrained
+ *   Language Mode too. Where PowerShell is blocked (AppLocker, WDAC), the
+ *   watcher never starts and the quit goes on unwatched.
  *
  * Values go through the environment, never into the script text.
  */
@@ -69,8 +73,8 @@ const WINDOWS_SCRIPT = [
   "if ($p.StartTime -ge [datetime]$env:TINYDOCY_EXIT_SPAWNED_AT) { exit 0 }",
   "Wait-Process -InputObject $p -Timeout ([int]$env:TINYDOCY_EXIT_DELAY_S) -ErrorAction SilentlyContinue",
   "if ($p.HasExited) { exit 0 }",
-  "Stop-Process -InputObject $p -Force",
   `Add-Content -LiteralPath $env:TINYDOCY_EXIT_LOG -Value ('${FORCED_EXIT_LINE} ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))`,
+  "Stop-Process -InputObject $p -Force",
 ].join("; ");
 
 /**
@@ -115,7 +119,6 @@ export function exitWatcherCommand(
         : String(target.delayMs / 1000),
     TINYDOCY_EXIT_LOG: target.logPath,
   };
-  const common: SpawnOptions = { detached: true, windowsHide: true };
   if (target.platform === "win32") {
     const root = target.env.SystemRoot || "C:\\Windows";
     return {
@@ -131,7 +134,9 @@ export function exitWatcherCommand(
         WINDOWS_SCRIPT,
       ],
       options: {
-        ...common,
+        // In main's job, so it ends with main (see the module comment).
+        detached: false,
+        windowsHide: true,
         stdio: "ignore",
         env: asEnv({
           ...target.env,
@@ -145,7 +150,8 @@ export function exitWatcherCommand(
     file: "/bin/sh",
     args: ["-c", POSIX_SCRIPT],
     options: {
-      ...common,
+      detached: true,
+      windowsHide: true,
       // stdin is the pipe whose close means main is gone.
       stdio: ["pipe", "ignore", "ignore"],
       env: asEnv({ PATH: WATCHER_PATH, ...vars }),

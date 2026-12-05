@@ -64,7 +64,7 @@ test("#430: a thread teardown can't join is ended by the exit watcher", async ()
 
   expect(code).not.toBe("hung");
   // Killed, not exited: SIGKILL (no code) on macOS and Linux; on Windows
-  // TerminateProcess with -1, which Node reports as 4294967295.
+  // TerminateProcess, and the code is that of main's parent (255 on CI).
   expect(code).not.toBe(0);
   expect(wallMs).toBeLessThan(
     QUIT_BUDGET_MS + EXIT_BACKSTOP_MS + WATCHER_START_MS,

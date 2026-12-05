@@ -125,9 +125,15 @@ describe("exitWatcherCommand", () => {
     ]);
     const script = command.args.at(-1) ?? "";
     expect(script).toContain("Stop-Process -InputObject $p -Force");
+    // main's death ends the watcher (job object): the line comes first.
+    expect(script.indexOf("Add-Content")).toBeLessThan(
+      script.indexOf("Stop-Process"),
+    );
     expect(script).not.toContain("4321");
+    // Not detached: a detached powershell.exe never ran its script on the
+    // Windows runners, and a child Node doesn't detach is in main's job.
     expect(command.options).toMatchObject({
-      detached: true,
+      detached: false,
       windowsHide: true,
       stdio: "ignore",
     });
