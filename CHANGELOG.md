@@ -9,6 +9,58 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Desktop: quitting always ends the process (#430)
+
+#### Fixed
+
+- **The app could keep running after quit on Windows.** With a large
+  document whose window didn't answer the quit flush, the quit coordinator
+  waited 3 s, terminated the storage worker at 5 s and called `app.exit()`,
+  but the process was still alive 15 s later (nightly, `windows-latest`,
+  `quit-large-doc.spec.ts`; the same signature as #106).
+  - **Why:** `app.exit()` stops main's loop at once, then teardown joins
+    every worker thread. A terminated storage worker stuck in one native
+    call (a SQLite step or checkpoint) is never joined, so the process
+    hangs there. No timer in main can fire by then, and `process.exit()`
+    takes the same path, so nothing inside main can end it.
+  - **Fix:** just before `app.exit()`, main spawns an exit watcher
+    (`desktop/main/exit-watcher.ts`): `/bin/sh` on macOS and Linux,
+    System32's Windows PowerShell on Windows. If main is still alive 1 s
+    (`EXIT_BACKSTOP_MS`) later, the watcher kills it (SIGKILL; on Windows
+    `TerminateProcess`, a non-zero exit code) and appends
+    `forced_exit <UTC time>` to `exit-watcher.log` in userData. The next
+    launch logs `exit_forced_last_run` and removes the file. A healthy quit
+    ends first, and the watcher ends with it. It is armed after the
+    updater's install at quit (`beforeExit`, now run by the quit
+    coordinator), so a slow AppImage install is never cut short. On the
+    normal path storage has closed or been terminated by then; the 6 s
+    watchdog exits whatever is pending, so a checkpoint or the daily copy
+    still running then can now be killed 1 s later (SQLite's WAL keeps
+    every committed row). Spawning it takes about 1 ms (macOS). The
+    `RunAsNode` fuse stays off: the watcher is not Electron.
+  - The `exit` (and `watchdog_exit`) mark now says `watcher` (`spawned`,
+    `failed`) and `watcherMs`. `spawned` means only that the spawn
+    returned: a watcher that fails later (PowerShell blocked by AppLocker
+    or WDAC, no `sleep` or `cat` on the watcher's fixed `PATH`) kills
+    nothing, and the quit goes on unwatched, as before. A storage worker
+    that shutdown terminates logs `storage_terminated` with the op it was
+    running (op name only) and for how long, so the next hang names its
+    native call.
+  - An updater `beforeExit` that throws no longer stops `app.exit()` from
+    running; the mark then carries `beforeExit: failed`.
+  - Test hooks strand a worker thread in a SQLite query at quit
+    (`TINYDOCY_TEST_STRANDED_THREAD=1`) and block `beforeExit` for a while
+    (`TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS`); both are release-bundle markers.
+    `quit-exit-watcher.spec.ts` checks that the watcher ends the app (it
+    hung past 15 s without it) and that a 2 s `beforeExit` still quits
+    with code 0.
+
+#### Operations
+
+- Every quit on Windows starts a hidden `powershell.exe` that endpoint
+  security may flag; blocking it is safe (see the desktop release runbook,
+  "The exit watcher's PowerShell on every quit").
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
