@@ -111,6 +111,14 @@ const ROWS: Row[] = [
     ["try_now"],
   ],
   [
+    // Before a join's first sync, Cancel still gives the join up (#440).
+    "Paused (busy), joining",
+    input({ kind: "paused", reason: "busy", attempt: 1, joining: true }),
+    "Paused",
+    "Sync paused: the server is busy. We'll try again shortly.",
+    ["try_now", "cancel"],
+  ],
+  [
     "Paused: refused",
     input({ kind: "paused", reason: "refused", attempt: 1 }),
     "Paused",

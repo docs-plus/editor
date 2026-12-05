@@ -140,8 +140,10 @@
   text-align: center;
 }
 
-/* Remote images blocked (UX §5.3): text, then Load Images. */
-.dk-banner--images {
+/* Remote images blocked (UX §5.3): text, then Load Images. A join waiting
+   for its first sync (P4.5): the chip's words, then Cancel joining. */
+.dk-banner--images,
+.dk-banner--joining {
   display: flex;
   align-items: center;
   justify-content: center;

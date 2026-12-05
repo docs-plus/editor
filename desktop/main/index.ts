@@ -88,7 +88,7 @@ import { ConsentBroker, createShareHandlers } from "./share-handlers";
 import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
-import { testHooks, testSafeStorage } from "./test-hooks";
+import { joinSyncHold, testHooks, testSafeStorage } from "./test-hooks";
 import type { UpdateController } from "./updater/update-controller";
 import { createUpdates } from "./updater/updater-electron";
 import { WhatsNewWindow } from "./whats-new-window";
@@ -689,6 +689,7 @@ function start(): void {
           windows.get(holder)?.webContents.send("share.stopped", { docId });
       },
       log: (event, fields) => diagnostics.log(event, fields),
+      holdFirstJoinSync: joinSyncHold ?? undefined,
     }),
   };
 

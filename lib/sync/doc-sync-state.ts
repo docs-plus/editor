@@ -554,6 +554,17 @@ export type PersistedRemote = {
 };
 
 /**
+ * Still waiting for a join's first sync: Joining, or paused before it
+ * (P4.5). Cancel gives such a join up (`JOIN_CANCELLED`).
+ */
+export function isJoining(state: SyncState): boolean {
+  return (
+    state.kind === "joining" ||
+    (state.kind === "paused" && state.joining === true)
+  );
+}
+
+/**
  * What to store for a state, or null when the document has no remote row
  * (Local; Sharing, whose row is written only once the share commits; a
  * join not synced yet, paused or not). Busy is stored as live: a restart

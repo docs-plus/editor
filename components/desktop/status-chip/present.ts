@@ -171,8 +171,13 @@ export function present(input: ChipInput): ChipView {
           : "Anyone with the link can edit. Connecting…",
         ["copy_link", "manage_sharing", "report"],
       );
-    case "paused":
-      return presentPaused(sync, input.selfUpdate ?? true);
+    case "paused": {
+      const paused = presentPaused(sync, input.selfUpdate ?? true);
+      // Paused before a join's first sync: Cancel still gives it up.
+      return sync.joining
+        ? { ...paused, actions: [...paused.actions, "cancel"] }
+        : paused;
+    }
     case "view_only":
       return sync.forkedEdits
         ? view(
