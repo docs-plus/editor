@@ -15,6 +15,17 @@
  * skeleton of each table (its rows, cells and their spans), so the
  * editor finds nothing left to fill.
  *
+ * Not idempotent: it assumes one writer per document. Two fills of one
+ * table under two client ids are two sets of cells, so:
+ * - With Redis (`HOCUS_REDIS=1`), another instance may hold the document
+ *   open while this one loads it, so `scripts/hocus-server.ts` doesn't
+ *   call this at all.
+ * - If Hocus stops after clients have the fill but before it stores it
+ *   (its store is debounced), the next load fills the stored table again
+ *   and those clients send theirs back: each filled row then holds its new
+ *   cells twice, an extra column of empty cells. Rare, and documented in
+ *   `docs/operations/abuse-guardrails-runbook.md`.
+ *
  * Bounded four ways:
  * - Spans: only a table whose spans `boundTableSpans` keeps as stored
  *   (in document order, sharing one budget, as the editor's first pass
@@ -43,6 +54,7 @@ import * as Y from "yjs";
 import {
   fillBytes,
   fillTable,
+  isLargeFill,
   TABLE_FILL_CLIENT_MAX_BYTES,
   type TableFill,
 } from "@/lib/table-fill";
@@ -213,7 +225,10 @@ function forEachTable(
 
 /**
  * The tables in `fragment` to fill, in document order: those whose fill
- * is past `minFillBytes`.
+ * is past `minFillBytes` as a window sizes it (`isLargeFill`, the same
+ * `fillSize`, which leaves out new cells' widths), so a table is the
+ * window's or Hocus's, never both. The fill's full size (`fillBytes` of
+ * `fillTable`, widths included) is what counts against the room left.
  */
 function plan(fragment: Y.XmlFragment, minFillBytes: number): Planned[] {
   const budget = spanBudget();
@@ -228,7 +243,7 @@ function plan(fragment: Y.XmlFragment, minFillBytes: number): Planned[] {
     const count = cells.reduce((sum, row) => sum + row.length, 0);
     if (
       fill &&
-      fillBytes(fill) > minFillBytes &&
+      isLargeFill(raw, minFillBytes) &&
       fill.cells <= spanAllowance(rows.length, count).fill
     )
       planned.push({ rows, raw, fill });

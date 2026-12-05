@@ -25,6 +25,7 @@ import {
   isLargeFill,
   TABLE_FILL_CELL_BYTES,
   TABLE_FILL_CLIENT_MAX_BYTES,
+  TABLE_FILL_PATCH_BYTES,
 } from "@/lib/table-fill";
 import {
   createTableFillSkipLog,
@@ -427,6 +428,40 @@ describe("the editor's share (#423)", () => {
     });
   });
 
+  it("sizes new cells' column widths as the editor does: 682 rows left, 683 filled", () => {
+    // The review's probe: 680 rows read 65,280 B in a window (it fills)
+    // and 97,920 B here with the widths `fillTable` sets (Hocus filled too).
+    const widths = (rows: number) =>
+      table(
+        [
+          { text: "a", colwidth: [100] },
+          { text: "b", colwidth: [200] },
+        ],
+        ...Array.from({ length: rows }, () => [{ text: "c", colwidth: [100] }]),
+      );
+    for (const rows of [680, 682]) {
+      const doc = stored(docWith(widths(rows)));
+      const raw = tables(read(doc))[0];
+      expect(fillBytes(fillSize(raw) ?? { cells: 0, patched: 0 })).toBe(
+        rows * TABLE_FILL_CELL_BYTES,
+      );
+      expect(fillTable(raw)).toMatchObject({ cells: rows, patched: rows });
+      expect(fillRaggedTables(doc, { maxDocBytes: ROOMY })).toEqual({
+        status: "none",
+      });
+    }
+    const large = stored(docWith(widths(683)));
+    expect(fillRaggedTables(large, { maxDocBytes: ROOMY })).toMatchObject({
+      filled: {
+        tables: 1,
+        cells: 683,
+        // The room counts what is written: cells and their widths.
+        estimatedBytes:
+          683 * TABLE_FILL_CELL_BYTES + 683 * TABLE_FILL_PATCH_BYTES,
+      },
+    });
+  });
+
   it("fills only past its lower bound: T - 1 fills, T and T + 1 don't", () => {
     const shape = docWith(ragged(40));
     const bytes = 40 * TABLE_FILL_CELL_BYTES;
@@ -447,6 +482,15 @@ describe("the editor's share (#423)", () => {
       table(
         [{ text: "a", colwidth: [100] }, "b"],
         [{ text: "c", colwidth: [200] }, "d"],
+      ),
+      // New cells that take a column width: `fillTable` sets it, `fillSize`
+      // leaves it out, here and in the editor.
+      table(
+        [
+          { text: "a", colwidth: [100] },
+          { text: "b", colwidth: [200] },
+        ],
+        ...Array.from({ length: 5 }, () => [{ text: "c", colwidth: [100] }]),
       ),
     ]) {
       const raw = tables(read(stored(docWith(shape))))[0];

@@ -513,6 +513,46 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
         expect(whole(yRowWidths(ydoc))).toBe(fills);
       }
     });
+
+    it("sizes a fill whose new cells take column widths as Hocus does: 682 rows the editor's, 683 Hocus's", async () => {
+      // Two widths above one-cell rows of the first's width: each row's
+      // new cell takes the second width, which `fillTable` writes (one
+      // patch a row) and `fillSize` leaves out, in the window and in Hocus.
+      const widths = (rows: number) =>
+        table(
+          [
+            { text: "a", colwidth: [100] },
+            { text: "b", colwidth: [200] },
+          ],
+          ...Array.from({ length: rows }, (_, i) => [
+            { text: `r${i}`, colwidth: [100] },
+          ]),
+        );
+      for (const [rows, fills] of [
+        [682, true],
+        [683, false],
+      ] as const) {
+        const ydoc = seeded(docWith(widths(rows)));
+        const { editor } = await open(ydoc);
+        expect(fillSize(firstTable(editor.state.doc))).toEqual({
+          cells: rows,
+          patched: 0,
+          ragged: true,
+        });
+        editor.commands.setTextSelection(at(editor, "r5", 2));
+        type(editor, "x");
+        expect(whole(yRowWidths(ydoc))).toBe(fills);
+        expect(isLockedTable(editor.state, firstTable(editor.state.doc))).toBe(
+          !fills,
+        );
+        // Hocus fills exactly the table the window left.
+        const loaded = new Y.Doc();
+        Y.applyUpdate(loaded, Y.encodeStateAsUpdate(ydoc));
+        expect(
+          fillRaggedTables(loaded, { maxDocBytes: 64 * 1024 * 1024 }).status,
+        ).toBe(fills ? "none" : "done");
+      }
+    });
   });
 
   describe("a locked table (its fill past the limit)", () => {
