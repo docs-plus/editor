@@ -29,10 +29,11 @@ const QUIT_BUDGET_MS = 6000;
 /** A Windows PowerShell watcher starts in about a second on a cold runner. */
 const WATCHER_START_MS = 3000;
 /**
- * Longer than `EXIT_BACKSTOP_MS` by a margin: a watcher armed before
- * `beforeExit` would kill main during it.
+ * Longer than a watcher's start plus `EXIT_BACKSTOP_MS`, by a margin: a
+ * watcher armed before `beforeExit` would kill main during it, even one
+ * that took `WATCHER_START_MS` to start (PowerShell on a cold runner).
  */
-const SLOW_BEFORE_EXIT_MS = EXIT_BACKSTOP_MS + 1000;
+const SLOW_BEFORE_EXIT_MS = EXIT_BACKSTOP_MS + WATCHER_START_MS + 1000;
 /** Without the watcher the app is still running when this gives up. */
 const HUNG_AFTER_MS = QUIT_BUDGET_MS + EXIT_BACKSTOP_MS + 9000;
 

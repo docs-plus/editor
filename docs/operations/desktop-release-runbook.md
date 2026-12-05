@@ -328,6 +328,12 @@ On macOS and Linux the watcher is `/bin/sh` with `PATH`
 unwatched. A quit the watcher ended is logged as `exit_forced_last_run` on
 the next launch.
 
+Only when a quit really hangs, the app stays alive up to 5 s after
+`app.exit()` (1 s before #449), still holding the single-instance lock. A
+launch in that time, or the relaunch Restart Now starts on Windows and
+Linux, finds the lock taken and exits without opening anything; the user
+starts the app again. A healthy quit ends well before the watcher acts.
+
 ## Key and credential compromise
 
 Treat any suspicion as real. The order matters: stop distribution first.
