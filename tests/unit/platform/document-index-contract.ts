@@ -159,6 +159,18 @@ export function describeDocumentIndexContract(
         expect(one?.id).not.toBe(two?.id);
       });
 
+      it("create lists a given id once, and refuses a known one", () => {
+        const { index, fixed, ids } = setup();
+        const id = "00000000-0000-4000-8000-00000000c0de";
+        const entry = index.create({ id, title: "Copy" });
+        expect(entry).toMatchObject({ id, title: "Copy" });
+        expect(ids()).toEqual([...fixed, a.id, b.id, c.id, id]);
+        expect(index.create({ id })).toBeNull();
+        expect(index.create({ id: a.id })).toBeNull();
+        expect(index.create({ id: "" })).toBeNull();
+        expect(ids()).toEqual([...fixed, a.id, b.id, c.id, id]);
+      });
+
       it("rename changes the title in place", () => {
         const { index, ids, at } = setup();
         const before = ids();
@@ -450,6 +462,18 @@ export function describeLibraryIndexContract(
         if (!entry) throw new Error("create was refused");
         expect(doc(entry.id)?.folderId).toBe(home.id);
         expect(index.create({ folderId: "f-nope" })).toBeNull();
+      });
+
+      it("create lists a given id once, and refuses a live or trashed one", async () => {
+        const { index, doc } = setup();
+        const id = "00000000-0000-4000-8000-00000000c0de";
+        const entry = index.create({ id, title: "Copy", folderId: home.id });
+        expect(entry).toMatchObject({ id, title: "Copy", folderId: home.id });
+        expect(doc(id)?.title).toBe("Copy");
+        expect(index.create({ id })).toBeNull();
+        expect(index.create({ id: "" })).toBeNull();
+        await index.trash([notes.id]);
+        expect(index.create({ id: notes.id })).toBeNull();
       });
     });
 

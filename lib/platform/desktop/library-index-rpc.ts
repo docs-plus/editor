@@ -579,10 +579,12 @@ export class RpcLibraryIndex implements LibraryIndex {
   }
 
   create(init?: {
+    id?: string;
     title?: string;
     folderId?: string | null;
   }): DocumentEntry | null {
     if (!this.writable()) return null;
+    if (init?.id !== undefined && !this.isNewId(init.id)) return null;
     const folderId = init?.folderId ?? null;
     if (folderId !== null && !this.view.folders.some((f) => f.id === folderId))
       return null;
@@ -590,7 +592,7 @@ export class RpcLibraryIndex implements LibraryIndex {
     const sortKey = appendedManualKey(siblings(this.view, folderId));
     const entry = placed(
       {
-        id: crypto.randomUUID(),
+        id: init?.id ?? crypto.randomUUID(),
         title: init?.title ?? "Untitled",
         createdAt: now,
         modifiedAt: now,
@@ -1159,6 +1161,17 @@ export class RpcLibraryIndex implements LibraryIndex {
 
   private writable(): boolean {
     return this.ready && !this.destroyed;
+  }
+
+  /** A non-empty id no live, trashed or template document has. */
+  private isNewId(id: string): boolean {
+    const { docs, trashed, templates } = this.view;
+    return (
+      id !== "" &&
+      ![docs, trashed, templates].some((list) =>
+        list.some((doc) => doc.id === id),
+      )
+    );
   }
 
   /** Runs `task` after everything already queued; failures don't break the chain. */
