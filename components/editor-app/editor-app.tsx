@@ -169,6 +169,7 @@ export function EditorApp({ intro }: EditorAppProps) {
     closeTab,
     closeAllTabs,
     restoreTabs,
+    copyToNewTab,
     reorderTab,
     switchTab,
     updateTabTitle,
@@ -314,6 +315,7 @@ export function EditorApp({ intro }: EditorAppProps) {
             readOnly={readOnly}
             readOnlyReason={readOnly ? "reading" : null}
             outlineOverlay={outlineOverlay}
+            onCopyToNewDocument={copyToNewTab}
           />
         )}
       </PageFrame>
