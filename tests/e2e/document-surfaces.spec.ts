@@ -120,15 +120,20 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
-/** The figures the word count shows, by `data-count`. */
+/**
+ * The figures the word count shows, by `data-count`. A plain DOM read from
+ * the dialog: `evaluateAll` under the role locator crashes Playwright's
+ * Gecko (GECKO_ROLE_CRASH, helpers/a11y.ts).
+ */
 const figures = (dialog: ReturnType<typeof wordCount>) =>
-  dialog
-    .locator("dd[data-count]")
-    .evaluateAll((items) =>
-      Object.fromEntries(
-        items.map((dd) => [dd.getAttribute("data-count"), dd.textContent]),
-      ),
-    );
+  dialog.evaluate((element) =>
+    Object.fromEntries(
+      [...element.querySelectorAll("dd[data-count]")].map((dd) => [
+        dd.getAttribute("data-count"),
+        dd.textContent,
+      ]),
+    ),
+  );
 
 test.describe("⋯ › Block (E4)", () => {
   test("moves the caret's block down and up, and says so", async ({ page }) => {
@@ -379,13 +384,14 @@ test.describe("Markdown paste hint (E2)", () => {
           const before = editor.state.doc;
           const data = new DataTransfer();
           data.setData("text/plain", value);
-          dom.dispatchEvent(
-            new ClipboardEvent("paste", {
-              clipboardData: data,
-              bubbles: true,
-              cancelable: true,
-            }),
-          );
+          // Gecko's ClipboardEvent constructor drops `clipboardData`
+          // (helpers/clipboard-event.ts): attach it as an own property.
+          const pasteEvent = new ClipboardEvent("paste", {
+            bubbles: true,
+            cancelable: true,
+          });
+          Object.defineProperty(pasteEvent, "clipboardData", { value: data });
+          dom.dispatchEvent(pasteEvent);
           const started = performance.now();
           const check = () => {
             if (editor.state.doc !== before) resolve();

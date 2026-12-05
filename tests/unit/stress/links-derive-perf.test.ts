@@ -5,16 +5,18 @@ import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 
 import { extractLinks, LINK_ROWS_MAX } from "@/lib/links/extract-links";
 import { DEFAULT_EXTENSIONS } from "@/tests/helpers/create-test-editor";
+import { budget } from "@/tests/helpers/time-budget";
 
 /**
  * The links pass at 10,000 document links (linking re-review): it stops at
  * `LINK_ROWS_MAX` rows within 8 ms, median of five warm runs, on a
  * developer machine (about 4–5 ms on an M-series Mac). A timing probe, so
- * it runs only in `bun run test:stress`: a busy machine or a shared CI
- * runner measures about twice that. `LINKS_PERF_BUDGET_MS` overrides it.
+ * it runs only in `bun run test:stress`: a shared CI runner measures about
+ * twice that (9.9 ms on a nightly), so CI scales it like every time budget
+ * (`budget()`). `LINKS_PERF_BUDGET_MS` overrides it.
  */
 const schema = getSchema(DEFAULT_EXTENSIONS);
-const BUDGET_MS = Number(process.env.LINKS_PERF_BUDGET_MS) || 8;
+const BUDGET_MS = Number(process.env.LINKS_PERF_BUDGET_MS) || budget(8);
 
 const paragraph = (key: string): JSONContent => ({
   type: "paragraph",

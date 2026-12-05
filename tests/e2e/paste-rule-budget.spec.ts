@@ -54,13 +54,14 @@ async function plainPaste(page: Page, value: string): Promise<PasteResult> {
       const data = new DataTransfer();
       data.setData("text/plain", text);
       const start = performance.now();
-      editor.view.dom.dispatchEvent(
-        new ClipboardEvent("paste", {
-          clipboardData: data,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      // Gecko's ClipboardEvent constructor drops `clipboardData`
+      // (helpers/clipboard-event.ts): attach it as an own property.
+      const pasteEvent = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(pasteEvent, "clipboardData", { value: data });
+      editor.view.dom.dispatchEvent(pasteEvent);
       const ms = performance.now() - start;
       const marks: Record<string, number> = {};
       editor.state.doc.descendants((node) => {

@@ -109,12 +109,14 @@ test.describe("page script fallback fonts", () => {
         "Noto Sans Hebrew Variable",
       ]),
     );
+    // Quotes dropped: Gecko serializes a family name without them unless it
+    // needs them, Chromium quotes every multi-word name.
     const family = await page
       .locator(".tiptap p")
       .first()
-      .evaluate((p) => getComputedStyle(p).fontFamily);
+      .evaluate((p) => getComputedStyle(p).fontFamily.replaceAll('"', ""));
     expect(family).toBe(
-      '"Vazirmatn Variable", "Noto Sans Hebrew Variable", Arial, "Liberation Sans", Arimo, sans-serif',
+      "Vazirmatn Variable, Noto Sans Hebrew Variable, Arial, Liberation Sans, Arimo, sans-serif",
     );
   });
 

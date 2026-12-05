@@ -39,8 +39,18 @@ const UPDATING = () =>
  */
 const ANY_OS = process.env.VISUAL_BASELINES_ANY_OS === "1";
 
-/** Skips (with the reason) when not on Linux or the baseline isn't committed. */
+/**
+ * Skips (with the reason) off Chromium, when not on Linux or when the
+ * baseline isn't committed.
+ */
 function baselineOrSkip(testInfo: TestInfo, name: string) {
+  // The firefox project runs the chromium suite; its pixels are Gecko's.
+  test.skip(
+    // A project spreading `devices[...]` sets only `defaultBrowserType`.
+    (testInfo.project.use.browserName ??
+      testInfo.project.use.defaultBrowserType) !== "chromium",
+    "Linux Chromium baselines: compared in Chromium only",
+  );
   test.skip(
     process.platform !== "linux" && !ANY_OS,
     "Linux Chromium baselines: compared on Linux only",

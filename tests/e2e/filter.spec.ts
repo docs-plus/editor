@@ -3,6 +3,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { EditorPage } from "./helpers/editor-page";
 import { getPlaywrightModifierKey } from "./helpers/playwright-modifier-key";
 
+/** A key whose `key` and `code` differ needs CDP's raw key events. */
+const PERSIAN_LAYOUT_CDP = "a Persian layout's key is CDP input: Chromium";
+
 /**
  * ⌘⇧F (Ctrl+Shift+F off macOS) pressed on a Persian layout, where the F key
  * types "ب": a real key event, so `event.key` is not a Latin letter.
@@ -43,7 +46,11 @@ test.describe("heading filter", () => {
     await expect(panel).toBeVisible({ timeout: 2000 });
   });
 
-  test("CMD+SHIFT+F works on a Persian layout", async ({ page }) => {
+  test("CMD+SHIFT+F works on a Persian layout", async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", PERSIAN_LAYOUT_CDP);
     await page.click(".tiptap");
     await pressFilterKeyOnPersianLayout(page);
     await expect(page.getByLabel("Filter term")).toBeVisible();
@@ -65,7 +72,9 @@ test.describe("heading filter", () => {
 
   test("CMD+SHIFT+F works in reading mode (a read-only document)", async ({
     page,
+    browserName,
   }) => {
+    test.skip(browserName !== "chromium", PERSIAN_LAYOUT_CDP);
     // The preferences runtime (and its dev hook) loads once the page idles.
     await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
     await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(true));
