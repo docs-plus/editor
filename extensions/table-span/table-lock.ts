@@ -282,6 +282,9 @@ function lockPlugins(plugins: Plugin[]): Plugin[] {
  * Tiptap's table view, with a note on a locked table: its layout can't
  * change until Hocus fills it on a later load. Out of the content, so it
  * never reaches the document, and read with the table (`role="note"`).
+ * Tiptap draws this view only in a window that could resize columns when
+ * it opened, so a window opened read-only (which changes no layout
+ * anyway) shows the locked table without the note.
  */
 export class LockedTableView extends TableView {
   private note: HTMLElement | null = null;
@@ -304,22 +307,26 @@ export class LockedTableView extends TableView {
 
   private showNote(node: PMNode) {
     const locked = !!this.view && isLockedTable(this.view.state, node);
-    if (locked === !!this.note) return;
-    if (this.note) {
-      this.note.remove();
+    if (!locked) {
+      this.note?.remove();
       this.note = null;
       return;
     }
-    const note = document.createElement("div");
-    note.className = "table-locked-note";
-    note.setAttribute("role", "note");
-    note.contentEditable = "false";
-    note.textContent = t(
+    // Read on each update: a catalog loaded after the note was drawn shows
+    // with the next one (the locale itself changes on reload).
+    const text = t(
       "core.table.locked",
       "This table is incomplete, so its layout can't be changed here.",
     );
-    this.dom.insertBefore(note, this.table);
-    this.note = note;
+    if (!this.note) {
+      const note = document.createElement("div");
+      note.className = "table-locked-note";
+      note.setAttribute("role", "note");
+      note.contentEditable = "false";
+      this.dom.insertBefore(note, this.table);
+      this.note = note;
+    }
+    if (this.note.textContent !== text) this.note.textContent = text;
   }
 }
 

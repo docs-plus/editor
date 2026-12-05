@@ -34,6 +34,7 @@ import {
 import * as Y from "yjs";
 
 import { isLockedTable } from "@/extensions/table-span/table-span-guard";
+import { addMessages, setUiLocale } from "@/lib/i18n/t-core";
 import {
   fillBytes,
   fillSize,
@@ -796,6 +797,23 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
         maxFillBytes: LIMIT,
       });
       expect(small.view.dom.querySelector(".table-locked-note")).toBeNull();
+    });
+
+    it("shows the note in the catalog's words once it loads", async () => {
+      const { editor } = await open(lockedDoc(), { maxFillBytes: LIMIT });
+      const note = () =>
+        editor.view.dom.querySelector(".table-locked-note")?.textContent;
+      expect(note()).toContain("This table is incomplete");
+      setUiLocale("fr");
+      try {
+        addMessages({ "core.table.locked": "Tableau incomplet." });
+        // The next update in the table draws the loaded catalog's text.
+        editor.commands.setTextSelection(at(editor, "r5", 2));
+        type(editor, "x");
+        expect(note()).toBe("Tableau incomplet.");
+      } finally {
+        setUiLocale("en");
+      }
     });
 
     it("pastes cells as their text, and a table into a cell as a table of its own", async () => {
