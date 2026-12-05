@@ -16,6 +16,7 @@
  * Bundles find each other through `app.getAppPath()` (the staged app
  * folder), never `__dirname`, which Bun.build bakes in at build time.
  */
+import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -62,6 +63,13 @@ import {
 import { diagnostics } from "./diagnostics";
 import { displayPath } from "./display-path";
 import { createDocHandlers, ownerOf } from "./doc-handlers";
+import {
+  armExitWatcher,
+  EXIT_BACKSTOP_MS,
+  EXIT_WATCHER_LOG,
+  exitWatcherCommand,
+  takeForcedExits,
+} from "./exit-watcher";
 import { createFileOps, shortDate } from "./file-ops";
 import { electronFileOpsDeps } from "./file-ops-electron";
 import { createIndexFanout } from "./index-fanout";
@@ -88,7 +96,12 @@ import { ConsentBroker, createShareHandlers } from "./share-handlers";
 import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
-import { joinSyncHold, testHooks, testSafeStorage } from "./test-hooks";
+import {
+  joinSyncHold,
+  quitTestHooks,
+  testHooks,
+  testSafeStorage,
+} from "./test-hooks";
 import type { UpdateController } from "./updater/update-controller";
 import { createUpdates } from "./updater/updater-electron";
 import { WhatsNewWindow } from "./whats-new-window";
@@ -166,6 +179,11 @@ if (!isPrimary) {
 
 function start(): void {
   diagnostics.log("main_start");
+  // #430: quits the exit watcher had to end since the last launch.
+  const exitWatcherLog = join(app.getPath("userData"), EXIT_WATCHER_LOG);
+  const forcedExits = takeForcedExits(exitWatcherLog);
+  if (forcedExits > 0)
+    diagnostics.log("exit_forced_last_run", { count: forcedExits });
   registerAppScheme();
   // Before any session exists: Linux spellcheck uses the bundled
   // dictionaries and never fetches (#100).
@@ -224,12 +242,31 @@ function start(): void {
       if (!window) throw new Error("window gone");
       window.webContents.send("app.flushRequested", { requestId, reason });
     },
-    shutdownStorage: (ms) => storage.shutdown(ms),
-    exit: (code) => {
-      // `app.exit` skips electron-updater's own install-on-quit (P3.3).
-      updates?.beforeExit();
-      app.exit(code);
+    shutdownStorage: async (ms) => {
+      const outcome = await storage.shutdown(ms);
+      await quitTestHooks?.afterStorageShutdown();
+      return outcome;
     },
+    // `app.exit` skips electron-updater's own install-on-quit (P3.3). It
+    // runs before the exit watcher is armed: an AppImage install copies the
+    // new image and runs it, which can take longer than the watcher waits.
+    beforeExit: () => {
+      quitTestHooks?.beforeExit();
+      updates?.beforeExit();
+    },
+    armExitWatcher: () =>
+      armExitWatcher(
+        spawn,
+        exitWatcherCommand({
+          platform: process.platform,
+          pid: process.pid,
+          delayMs: EXIT_BACKSTOP_MS,
+          logPath: exitWatcherLog,
+          spawnedAt: new Date(),
+          env: process.env,
+        }),
+      ),
+    exit: (code) => app.exit(code),
     now: () => performance.now(),
     setTimer: (ms, run) => {
       const timer = setTimeout(run, ms);
