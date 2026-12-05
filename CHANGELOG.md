@@ -9,6 +9,80 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: ragged tables are filled on the server, and a window never writes a fill (#423)
+
+#### Fixed
+
+- **A large ragged table made the editor read-only:** a table whose rows
+  have too few cells, which only a client writing Yjs by hand makes, was
+  filled by each window and written to Yjs with its next local edit. At
+  14,000 short rows that write was over 1 MB, Hocus refused it
+  (`ws_update_too_large`, `document_too_large`) and the editor went
+  read-only.
+- **Two windows could double a ragged table's cells:** two windows whose
+  first edits crossed both wrote the fill.
+- Hocus now fills ragged tables once when a document loads, in
+  `afterLoadDocument`, before any client syncs, under its own client id
+  (`lib/table-fill-load.ts`). It uses the editor's own `fillTable`, now
+  in `lib/table-fill.ts`, on a skeleton of each table, so the editor
+  finds nothing left to fill. Hocus is one process per document, so no
+  second writer races it. It fills only:
+  - tables whose spans the editor keeps as stored (in document order,
+    with the editor's shared span budget);
+  - fills of at most one cell per row (`spanAllowance`): honest ragged
+    tables and the #423 shape, never a fill that would inflate a small
+    stored document or hand the editor's fill budget on to the next
+    table;
+  - fills whose estimated update (`fillBytes`, 96 B a cell, at least what
+    is written) fits half of the room left under the document's cap
+    (`TABLE_FILL_HEADROOM_SHARE`). Past it nothing is written, and Hocus
+    logs `table_fill_skipped` with the sizes and the document name, never
+    content.
+- The fill's bytes count towards the size guard's estimate like any
+  update, and the fill is never refused by the guard (it checks client
+  messages only).
+- A window never writes a fill that a remote change brought
+  (`extensions/table-span/held-fill.ts`). The table shows filled, and
+  y-tiptap's write gets each held table and filled row swapped back for
+  its raw node. Only a row the user edits is written, with its filled
+  cells. This closes the doubled cells for tables made ragged after a
+  document loaded too, except when two windows edit the same short row
+  before hearing from each other. Such a table stays ragged in Yjs until
+  Hocus next loads the document. A local paste still fills and writes in
+  one step, as before.
+- A caret after a held table keeps its place across local and remote
+  edits.
+- Editor chunk: +208 B gz.
+
+#### Tests
+
+- `tests/unit/lib/table-fill-load.test.ts`: every problem shape filled as
+  the editor fills it, in one transaction under the server's id, with
+  cells written as y-tiptap writes them; once only; odd shapes, narrowed
+  spans and fills past one cell per row left alone; the size bound; the
+  estimate at least the bytes written at up to 14,000 rows.
+- `tests/unit/scripts/hocus-table-fill.test.ts` (real Hocus): a stored
+  ragged table reaches two clients that connect together already filled,
+  under an id neither holds; both type in the same filled cell with no
+  cell added twice; an oversized fill is skipped, logged without content,
+  and the document stays writable.
+- `tests/unit/extensions/table-fill.test.ts`: a local edit beside 1,000
+  short rows writes under 200 B; typing in a filled cell writes that row
+  only; two windows that edit before hearing from each other add no cell
+  twice; the caret after a held table; a table Hocus filled opens with
+  nothing left to fill.
+- `table-fill.spec.ts`: at 14,000 short rows both windows' own edits are
+  saved and neither goes read-only; at 2,000 rows Yjs holds only the
+  edited row filled; a stored ragged table is filled by Hocus on its next
+  load, and two windows typing in filled cells at once keep every row at
+  two cells.
+
+#### Deploy
+
+- Hocus changes: the deploy's Hocus restart picks it up. Nothing to
+  configure. Watch for `table_fill_skipped` in the Hocus log
+  ([abuse guardrails runbook](docs/operations/abuse-guardrails-runbook.md)).
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security
