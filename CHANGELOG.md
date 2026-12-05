@@ -57,7 +57,8 @@ since the previous tag.
     (`TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS`); both are release-bundle markers.
     `quit-exit-watcher.spec.ts` checks that the watcher ends the app (it
     hung past 15 s without it) and that a 2 s `beforeExit` still quits
-    with code 0.
+    with code 0. Its cleanup ends the whole process tree on Windows
+    (`taskkill /T /F`), where Playwright's process is main's parent.
 
 #### Operations
 

@@ -36,7 +36,12 @@ test.afterEach(async () => {
   const launched = current;
   current = null;
   if (!launched || launched.hasExited()) return;
-  launched.app.process().kill("SIGKILL");
+  const proc = launched.app.process();
+  // On Windows Playwright's process is main's parent, not main: killing it
+  // alone leaves a hung main behind, holding Playwright's stdio open.
+  if (process.platform === "win32")
+    Bun.spawnSync(["taskkill", "/PID", String(proc.pid), "/T", "/F"]);
+  else proc.kill("SIGKILL");
   await launched.exited;
 });
 
