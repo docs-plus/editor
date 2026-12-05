@@ -302,3 +302,56 @@ describe("a struct planted at Bob's next clock (#414)", () => {
     TIMEOUT_MS,
   );
 });
+
+describe("a collected struct planted at Bob's next clock (#421)", () => {
+  // Shorter than his offline run, or past it.
+  for (const length of [1, 20])
+    it(
+      `while Bob is offline (${length} clocks): his session re-issues, nothing is lost`,
+      async () => {
+        const { name, session, socket, bob } = await bobSession();
+        const before = bob.clientID;
+        const next = Y.getState(bob.store, before);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        paragraphText(bob).insert(0, "Hi ");
+        // No placement to guess: only his id and next clock.
+        const attacker = await client(name);
+        sendRaw(
+          attacker,
+          encodeUpdate([
+            {
+              client: before,
+              clock: next,
+              structs: [{ kind: "gc", len: length }],
+            },
+          ]),
+        );
+        await waitFor(
+          () => Y.getState(attacker.document.store, before) === next + length,
+          "plant applied",
+        );
+        void socket.connect();
+        await waitFor(
+          () =>
+            bob.clientID !== before &&
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges,
+          "Bob recovered",
+        );
+        expect(text(bob)).toBe("Hi some text");
+        expect(await stored(name)).toBe("Hi some text");
+        await waitFor(() => text(attacker.document) === "Hi some text", "peer");
+        expect(session.rejectedReason).toBeNull();
+        expect((hocus as SpawnedHocus).logs()).toContain('"kind":"gc"');
+
+        paragraphText(bob).insert(3, "all ");
+        await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+        expect(await stored(name)).toBe("Hi all some text");
+      },
+      TIMEOUT_MS,
+    );
+});

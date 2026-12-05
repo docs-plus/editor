@@ -168,16 +168,17 @@ Search logs for these JSON event names:
   from the server or expires (14 days).
 - `ws_update_overlap` (an update rewrote clocks the server has integrated
   for its client with another placement (`kind: "placement"`), or with the
-  same placement and other live content (`kind: "content"`), or ran past a
-  collected clock (`kind: "collected"`); closed with `4423`
-  `update_overlap`). Nothing of a refused update is applied.
+  same placement and other live content (`kind: "content"`), wrote over or
+  next to clocks someone else wrote as collected (`kind: "gc"`, #421, see
+  below), or ran past a collected clock (`kind: "collected"`); closed with
+  `4423` `update_overlap`). Nothing of a refused update is applied.
   - Retries: clients rejoin with backoff at most five times in a row, then
     pause.
   - Honest clients: one sees it when its sync step 2 races a change to the
     same clocks, and recovers on the next try. It also sees it when
     someone wrote its next clocks first (#414: client ids aren't
     authenticated, and awareness shows each person's id and next clock).
-  - Recovery from a squat: a `placement` or `content` refusal first sends
+  - Recovery from a squat: a `placement`, `content` or `gc` refusal first sends
     the client a stateless hint with the client id and the first squatted
     clock. The client moves its own items from that clock to a fresh
     client id (`lib/sync/overlap-recovery.ts`), queues a delete of
@@ -196,6 +197,24 @@ Search logs for these JSON event names:
     it wrote with its own items at those clocks, before Yjs applies it,
     and on a mismatch re-issues at once and sends a delete over the
     squatted clocks. Nothing is logged on the server for it.
+  - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
+    struct carries no placement or content, so a plant needs only the
+    person's id and next clock. Honest clients send GC structs over clocks
+    the server hasn't seen too (text typed into a paragraph and deleted
+    with it, offline or in one transaction), so Hocus can't refuse one
+    when it arrives. Instead it remembers, per loaded document, the clocks
+    it took as collected that way. An update that then places an item
+    there in a type that is live on the server, or anchors an item on its
+    own client's clocks taken that way, is refused with `kind: "gc"` and a
+    hint, and the session re-issues as above. Yjs collects an item only
+    once its parent is deleted, and the deleting client's delete set
+    travels with it, so honest updates meet neither. Sync step 2 also
+    leaves those clocks out of its delete set, so a person reconnecting
+    doesn't see their own text deleted first; honest copies lose nothing,
+    since deleting the deleted item above collected content deletes it
+    too. This used to drop the person's keystrokes silently and then
+    delete them on their side. The record is in memory: after a Hocus
+    restart, a plant made before it is no longer recognised.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
     reconnecting. A squatter who plants at every fresh id is not limited:
@@ -204,10 +223,12 @@ Search logs for these JSON event names:
     document), and plants the server refuses pause the person after five
     tries. Look for `update_overlap_cut` or connections writing under that
     person's ids.
-  - Not caught yet: a deleted or GC plant at a disconnected person's next
-    clock silently drops their keystrokes (#421), and a long squat under
-    an id from an earlier page load of the device's offline copy leaves
-    the copies apart (#422).
+  - Not caught yet: a plant with the person's predicted placement and
+    deleted content at a disconnected person's next clock still drops
+    their keystrokes silently; so does a GC plant made before a Hocus
+    restart that the person meets after it (#421 covers GC plants made
+    since the document loaded). A long squat under an id from an earlier
+    page load of the device's offline copy leaves the copies apart (#422).
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

@@ -32,6 +32,10 @@ import {
 } from "@/lib/schema-names";
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
+import {
+  recordSuspectRuns,
+  unseenCollectedRuns,
+} from "@/lib/security/collected-plants";
 import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
 import {
   allowedRootsFor,
@@ -307,6 +311,11 @@ export type UpdateInspection = {
   /** Where and how it first does ({@link findConflictingOverlap}). */
   conflict: OverlapConflict | null;
   /**
+   * Per client, the clocks past the server's state its GC structs write
+   * (`collected-plants.ts`); checked only with `document`.
+   */
+  collected: ReadonlyMap<number, [from: number, to: number][]>;
+  /**
    * Pending structs the update releases as forged map entries, to take
    * out before it is applied ({@link checkMapEntries}); checked only with
    * `document`.
@@ -371,6 +380,7 @@ export function inspectUpdate(
   let ds: UpdateDeleteSet;
   let rootsFailed = false;
   let conflict: OverlapConflict | null = null;
+  let collected: ReadonlyMap<number, [number, number][]> = new Map();
   let entries = noMapEntries();
   /** The root half, apart from names and comments: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
@@ -389,6 +399,7 @@ export function inspectUpdate(
     conflict = document
       ? findConflictingOverlap(decoded.structs, document)
       : null;
+    if (document) collected = unseenCollectedRuns(decoded.structs, document);
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
@@ -464,6 +475,7 @@ export function inspectUpdate(
     roots: rootsFailed ? null : roots,
     overlap: conflict !== null,
     conflict,
+    collected,
     entries,
     comments: changes,
     ds,
@@ -833,6 +845,8 @@ export class DocumentGuard implements Extension {
         ip: getPinnedClientIp(requestHeaders),
       });
     }
+    // Collected clocks the server never saw: honest, or planted (#421).
+    recordSuspectRuns(document, found.collected);
     // Pending deletes over clocks a cut or a collect just freed would
     // delete the update's own structs there as it lands (#413).
     this.trimDeletes(document, documentName, requestHeaders);
@@ -1009,7 +1023,7 @@ export class DocumentGuard implements Extension {
 
   /**
    * Closes with `update_overlap` (retryable): see {@link UPDATE_OVERLAP}.
-   * For a `placement` or `content` conflict, first tells the sender which
+   * For a `placement`, `content` or `gc` conflict, first tells the sender which
    * of its clocks someone else wrote (`lib/sync/overlap-hint.ts`); the
    * hint goes on the same socket, so it arrives before the close.
    */
@@ -1024,7 +1038,7 @@ export class DocumentGuard implements Extension {
       documentName,
       kind,
     });
-    if (kind === "placement" || kind === "content")
+    if (kind === "placement" || kind === "content" || kind === "gc")
       connection?.sendStateless?.(encodeOverlapHint({ client, clock }));
     throw UPDATE_OVERLAP;
   }

@@ -9,6 +9,48 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: a collected struct at someone's next clock no longer drops their keystrokes (#421)
+
+#### Security
+
+- **A collected (GC) struct planted at a disconnected person's next clock
+  (#421):** a GC struct carries no placement or content, so it needed only
+  their client id and next clock, which their last awareness state shows.
+  Hocus skipped their frames over those clocks and collected the ones
+  anchored on them, and its sync step 2 then deleted that text on their
+  side too: their keystrokes were gone, and it looked like someone had
+  deleted them.
+  - Hocus can't refuse such a struct when it arrives: honest clients send
+    GC structs over clocks it hasn't seen (text deleted with its
+    paragraph, offline or in one transaction). It now remembers, per
+    loaded document, the clocks it took as collected that way
+    (`lib/security/collected-plants.ts`).
+  - An update that places an item there in a type that is live on the
+    server, or anchors an item on its own client's clocks taken that
+    way, is refused with `update_overlap` (`ws_update_overlap`,
+    `kind: "gc"`) and the hint #419 added. The session re-issues its
+    clocks under a fresh client id and rejoins with every edit. Yjs
+    collects an item only once its parent is deleted, so honest updates
+    never meet this.
+  - Sync step 2 leaves those clocks out of its delete set, so a person
+    reconnecting keeps their text until the re-issue. Honest copies lose
+    nothing: the deleted item above collected content is still in it.
+- **Tests:** the guard and a real Hocus, with plants shorter and longer
+  than the offline run, live and offline, plus honest collected runs
+  (offline, in one transaction, repeated, next to a concurrent delete).
+
+#### Known gaps
+
+- The record is in memory: a GC plant made before a Hocus restart and met
+  after it is still skipped silently.
+- A plant with the person's predicted placement and deleted content at a
+  disconnected person's next clock still drops their keystrokes (it needs
+  the placement guessed; a GC plant didn't).
+
+#### Deploy
+
+- Hocus only; the web client already handles the hint. No action.
+
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 
 #### Security
@@ -67,11 +109,10 @@ since the previous tag.
 - A plant at the person's next clock while they are disconnected (offline,
   or a disconnect that falls between their frame and the plant's
   broadcast; a connected session catches the broadcast) with deleted or
-  collected (GC) content: a GC plant needs no guessed placement, only
-  their id and next clock, which their last awareness state shows. Their
-  frames there are skipped and, on reconnect, the server's delete set
-  deletes them on their side too. The copies agree, but those keystrokes
-  are lost, and it looks like someone deleting their text (#421).
+  collected (GC) content. Their frames there are skipped and, on
+  reconnect, the server's delete set deletes them on their side too. The
+  copies agree, but those keystrokes are lost (#421, which since fixes the
+  collected case).
 - A reload with unsynced offline edits (a phone discarding the tab is
   enough) gives the session a new client id, and it forgets the ids its
   earlier loads wrote under. A squat at such an id's next clock, of any
