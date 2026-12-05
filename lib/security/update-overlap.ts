@@ -1,9 +1,9 @@
 import * as Y from "yjs";
 
 import {
-  anchoredOnSuspect,
+  anchoredOnCollected,
+  isGuardCollected,
   placement,
-  suspectRunStart,
 } from "@/lib/security/collected-plants";
 import {
   anchorAt,
@@ -80,11 +80,14 @@ export type OverlapConflict = {
    * - `pending`: against the structs Yjs holds pending. The guard cuts
    *   those first ({@link pendingOverlapCuts}), so it sees this only as a
    *   backstop.
-   * - `gc`: an update wrote the clock as collected, and this one puts it
-   *   in a type that is live on the server, or is anchored on its own
-   *   client's clocks written that way: most likely someone else wrote
-   *   them first (#421, `collected-plants.ts`). Checked before
-   *   `collected`, which an honest re-send can meet.
+   * - `gc`: the server holds the clock collected (not by the guard), and
+   *   this update puts it in a type that is live on the server, or writes
+   *   new clocks anchored on its own client's last clocks, collected:
+   *   someone else may have written them first (#421,
+   *   `collected-plants.ts`). Checked before `collected`, which an honest
+   *   re-send can meet. Typing on after a reconnect in a paragraph someone
+   *   deleted meanwhile meets it too, and converges once the sender
+   *   re-issues.
    */
   kind: "placement" | "content" | "collected" | "pending" | "gc";
 };
@@ -155,10 +158,10 @@ function integratedConflict(
     // collected lands here too; its retry (`update_overlap`) diffs against
     // the server's new state vector and no longer overlaps.
     if (!(server instanceof Y.Item)) {
-      // Written as collected, and Yjs collects an item only once its
-      // parent is deleted: planted (#421).
+      // Yjs collects an item only once its parent is deleted: placed in
+      // a live type, it was planted (#421), unless the guard collected it.
       if (
-        suspectRunStart(document, client, at) !== null &&
+        !isGuardCollected(document, client, at) &&
         placement(incoming, document) === "live"
       )
         return { client, clock: at, kind: "gc" };
@@ -257,6 +260,7 @@ function sameExactContent(a: Y.Item, b: Y.Item, from: number, to: number) {
 export function findConflictingOverlap(
   structs: readonly unknown[],
   document: Y.Doc,
+  writer: object | null = null,
 ): OverlapConflict | null {
   const pending = pendingByClient(document);
   for (const struct of structs) {
@@ -268,7 +272,7 @@ export function findConflictingOverlap(
       if (conflict) return conflict;
     }
     if (struct instanceof Y.Item) {
-      const planted = anchoredOnSuspect(struct, document);
+      const planted = anchoredOnCollected(struct, document, writer);
       if (planted !== null) return { client, clock: planted, kind: "gc" };
     }
     const held = pending?.get(client);
@@ -287,8 +291,9 @@ export function findConflictingOverlap(
 export function hasConflictingOverlap(
   structs: readonly unknown[],
   document: Y.Doc,
+  writer: object | null = null,
 ): boolean {
-  return findConflictingOverlap(structs, document) !== null;
+  return findConflictingOverlap(structs, document, writer) !== null;
 }
 
 /**

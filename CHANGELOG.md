@@ -15,51 +15,69 @@ since the previous tag.
 
 - **A collected (GC) struct planted at a disconnected person's next clock
   (#421):** it needs no placement, only their client id and next clock,
-  which their last awareness state shows. It comes as a GC struct, or as
-  items under their id inside a paragraph the same update deletes, which
-  Hocus collects itself. Hocus skipped their frames over those clocks,
-  collected the ones anchored on them, and its sync step 2 then deleted
-  that text on their side too: their keystrokes were gone, and it looked
-  like someone had deleted them.
-  - Hocus can't refuse such a write when it arrives: honest clients write
-    unseen clocks as collected too (text deleted with its paragraph,
-    offline or in one transaction). It now records, per document, the
-    clocks an update wrote as collected past its state
-    (`lib/security/collected-plants.ts`), and stores the record beside the
-    state (`collected_runs`), so unloads and restarts keep it.
-  - An update that places an item there in a type that is live on the
-    server, or anchors an item on its own client's recorded clocks, is
-    refused with `update_overlap` (`ws_update_overlap`, `kind: "gc"`) and
-    the hint #419 added. The session re-issues its clocks under a fresh
-    client id and rejoins with every edit.
-  - Sync step 2 leaves those clocks out of its delete set, so a person
-    reconnecting keeps their text until the re-issue. Honest copies lose
-    nothing: the deleted item above collected content is still in it.
-  - Lookups are binary searches, and per client past 64 runs merge into
-    one: 60,000 runs and a frame anchored on them take about 100 ms and
-    30 ms (a linear scan took 2.5 s and 10 s in review).
-  - One honest race gets a `gc` refusal: two tabs sharing the offline copy,
-    one deleting a paragraph with the other's unsynced text while it types
-    on at the end of the line. It re-issues, and the paragraph stays
-    deleted.
-- **Tests:** the guard and a real Hocus, with plants sent collected or
-  collected by the server, shorter and longer than the offline run, live
-  and offline, and across a Hocus restart; the stored record; a timing
-  test; honest collected runs (offline, in one transaction, repeated, next
-  to a concurrent delete, the two-tab race).
+  which their last awareness state shows. Hocus ends up holding those
+  clocks collected through a GC struct, through items under their id that
+  Yjs integrates collected (anchored on a collected struct, or inside a
+  paragraph already deleted), or through items under their id in a
+  paragraph the attacker deletes in the same update or a later one. Hocus
+  skipped the person's frames over those clocks, collected the ones
+  anchored on them, and its sync step 2 then deleted that text on their
+  side too: their keystrokes were gone, and it looked like someone had
+  deleted them.
+  - Neither the write nor the collected struct can be told from honest
+    ones: honest clients write unseen clocks as collected (text deleted
+    with its paragraph), and every delete of a paragraph collects what
+    others typed in it. So every collected struct now counts as a possible
+    plant (`lib/security/collected-plants.ts`), except clocks the guard
+    collected itself (forged map entries, #399), which it records and
+    stores beside the state (`guard_collected_runs`, at most 1,024 runs
+    per document).
+  - An update that places an item over a collected struct in a type that
+    is live on the server, or writes new clocks anchored on its own
+    client's last clocks, collected, is refused with `update_overlap`
+    (`ws_update_overlap`, `kind: "gc"`) and the hint #419 added, from the
+    first of those collected clocks. The session re-issues its clocks
+    under a fresh client id and rejoins with every edit. A connection
+    typing on next to clocks it wrote itself passes: someone deleted the
+    paragraph it is typing in.
+  - Sync step 2 leaves collected structs out of its delete set, except the
+    guard's, so a person reconnecting keeps their text until the re-issue.
+    Honest copies lose nothing: Yjs collects only under a deleted item
+    that stays in it.
+  - The checks are binary searches: 60,000 collected runs and a frame of
+    60,000 items anchored on them take about 90 ms and 45 ms (a linear
+    scan took 2.5 s and 10 s in review).
+  - Honest traffic that meets it: typing on, right after a reconnect or
+    from another tab sharing the offline copy, after one's last text when
+    someone else deleted its paragraph meanwhile. It logs a `gc` line,
+    re-issues that text and what follows it, and converges with the
+    paragraph deleted.
+- **Tests:** the guard and a real Hocus, with plants sent collected,
+  collected by the server in the same update or a later one, anchored on a
+  collected struct, written into a deleted paragraph and as attributes,
+  shorter and longer than the offline run, live and offline, and across a
+  Hocus restart; a pending plant its owner's write cuts; the guard's
+  stored runs and their cap; a timing test; honest traffic (offline, in
+  one transaction, repeated, typing on in a deleted paragraph on the same
+  connection, also against a real Hocus, and after a reconnect). The
+  comments agreement test now gives each client one connection.
 
 #### Known gaps
 
 - A plant with the person's predicted placement and deleted content at a
   disconnected person's next clock still drops their keystrokes (it needs
   the placement guessed; a GC plant didn't).
-- With `HOCUS_REDIS` across several instances the record is per process
-  (production runs one).
+- Forged map entries the guard collected before this release, or in a
+  share restored from its preserved copy, aren't in its record: a device
+  copy re-sending one under its own id gets a `gc` hint instead of being
+  skipped.
+- With `HOCUS_REDIS` across several instances the guard's record is per
+  process (production runs one).
 
 #### Deploy
 
-- Hocus only: it creates the `collected_runs` table and its trigger on
-  start. The web client already handles the hint.
+- Hocus only: it creates the `guard_collected_runs` table and its trigger
+  on start. The web client already handles the hint.
 
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 
@@ -121,8 +139,8 @@ since the previous tag.
   broadcast; a connected session catches the broadcast) with deleted or
   collected (GC) content. Their frames there are skipped and, on
   reconnect, the server's delete set deletes them on their side too. The
-  copies agree, but those keystrokes are lost (#421, which since fixes the
-  collected case).
+  copies agree, but those keystrokes are lost (#421 covers the collected
+  case; the deleted-content case stays open).
 - A reload with unsynced offline edits (a phone discarding the tab is
   enough) gives the session a new client id, and it forgets the ids its
   earlier loads wrote under. A squat at such an id's next clock, of any

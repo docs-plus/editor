@@ -2,7 +2,10 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
-import { hasSuspects, keepingSuspects } from "@/lib/security/collected-plants";
+import {
+  holdsCollected,
+  leavingCollectedOut,
+} from "@/lib/security/collected-plants";
 import { HOCUS_SYNC_MESSAGE_TYPES } from "@/lib/security/hocus-frame";
 
 /**
@@ -30,9 +33,9 @@ import { HOCUS_SYNC_MESSAGE_TYPES } from "@/lib/security/hocus-frame";
  * that client only. Deletes the server applies are in the transaction it
  * broadcasts, so a client never needs them earlier either.
  *
- * Collected runs that may be planted at someone's next clocks (#421) are
- * left out of its delete set: it would delete that person's own text
- * there (`collected-plants.ts`).
+ * Collected structs, which may be planted at someone's next clocks (#421),
+ * are left out of its delete set but for the ones the guard collected: it
+ * would delete that person's own text there (`collected-plants.ts`).
  */
 
 /**
@@ -57,14 +60,14 @@ const SYNC_STEP_2 = 1;
 
 /**
  * `encodeStateAsUpdate(document, stateVector)` without the pending structs
- * and deletes, nor deletes over suspect collected runs. Synchronous, so
- * nothing sees the store without them.
+ * and deletes, nor deletes over collected structs the guard didn't
+ * collect. Synchronous, so nothing sees the store without them.
  */
 export function encodeStateWithoutPending(
   document: Y.Doc,
   stateVector?: Uint8Array,
 ): Uint8Array {
-  return keepingSuspects(document, () =>
+  return leavingCollectedOut(document, () =>
     encodeWithoutPending(document, stateVector),
   );
 }
@@ -107,7 +110,7 @@ function answeredStateVector(document: Y.Doc, update: Uint8Array): Uint8Array {
 /**
  * `frame` (one the server sends) unchanged, or, for a sync step 2 of a
  * document holding pending structs or deletes (or whose pending structs or
- * deletes the guard rewrote) or suspect collected runs, the same answer
+ * deletes the guard rewrote) or collected structs, the same answer
  * encoded now, without them.
  * `documentOf` finds the open document by name. Every other frame costs a
  * few varint reads.
@@ -137,7 +140,7 @@ export function withoutPendingStructs(
       !pendingStructs &&
       !pendingDs &&
       !rewritten.has(document) &&
-      !hasSuspects(document)
+      !holdsCollected(document)
     )
       return frame;
     decoder.pos = keyEnd;

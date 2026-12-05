@@ -7,9 +7,9 @@ import * as Y from "yjs";
 
 import { createSqlitePersistence, stateLoads } from "@/lib/hocus-persistence";
 import {
-  encodeSuspects,
-  hasSuspects,
-  recordSuspectRuns,
+  encodeGuardCollected,
+  isGuardCollected,
+  markGuardCollected,
 } from "@/lib/security/collected-plants";
 import type { GuardrailDecision } from "@/lib/security/ws-guardrails";
 
@@ -100,33 +100,32 @@ describe("createSqlitePersistence", () => {
     expect(await readText(createServer(), "legacy")).toBe("from v3");
   });
 
-  it("keeps the clocks written as collected with the document, and drops them with it (#421)", async () => {
+  it("keeps the clocks the guard collected with the document, and drops them with it (#421)", async () => {
     db = new Database(":memory:");
     const writer = createServer();
     const connection = await writer.openDirectConnection("plants");
     await connection.transact((doc) => {
-      recordSuspectRuns(
-        doc,
-        new Map([
-          [3001, [[0, 20] as [number, number]]],
-          [3002, [[5, 6] as [number, number], [9, 12] as [number, number]]],
-        ]),
-      );
+      markGuardCollected(doc, 3001, 0, 20);
+      markGuardCollected(doc, 3002, 5, 6);
+      markGuardCollected(doc, 3002, 9, 12);
       doc.getText("body").insert(0, "changed");
     });
-    const written = encodeSuspects(connection.document as Y.Doc);
+    const written = encodeGuardCollected(connection.document as Y.Doc);
     await connection.disconnect({ unloadImmediately: false });
     await waitForUnload(writer);
 
     // Unloaded, then loaded again (as after a restart): the record is back.
     const reader = await createServer().openDirectConnection("plants");
     const loaded = reader.document as Y.Doc;
-    expect(hasSuspects(loaded)).toBe(true);
-    expect(encodeSuspects(loaded)).toEqual(written);
+    expect(isGuardCollected(loaded, 3002, 10)).toBe(true);
+    expect(isGuardCollected(loaded, 3002, 7)).toBe(false);
+    expect(encodeGuardCollected(loaded)).toEqual(written);
     await reader.disconnect();
 
     db.prepare('DELETE FROM "documents" WHERE name = ?').run("plants");
-    expect(db.prepare('SELECT name FROM "collected_runs"').all()).toEqual([]);
+    expect(db.prepare('SELECT name FROM "guard_collected_runs"').all()).toEqual(
+      [],
+    );
   });
 
   it("skips denied stores and still unloads the document", async () => {

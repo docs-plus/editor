@@ -1,6 +1,7 @@
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import { markGuardCollected } from "@/lib/security/collected-plants";
 import { markPendingRewritten } from "@/lib/security/sync-step2-pending";
 import { pendingByClient } from "@/lib/security/update-overlap";
 import {
@@ -395,6 +396,8 @@ export function collectPendingEntries(
   }
   if (runs.length === 0) return 0;
   markPendingRewritten(document);
+  for (const [client, clock, length] of runs)
+    markGuardCollected(document, client, clock, clock + length);
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, runs.length);
   for (const [client, clock, length] of runs) {
@@ -454,6 +457,7 @@ export function rewritePendingStructs(
     let next: PendingStruct = struct;
     if (struct instanceof Y.Item && replace.overlaps(client, clock, end)) {
       next = new Y.GC(struct.id, struct.length);
+      markGuardCollected(document, client, clock, end);
       result.collected += struct.length;
     }
     const list = kept.get(client) ?? [];

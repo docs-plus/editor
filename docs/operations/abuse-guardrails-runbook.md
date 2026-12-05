@@ -169,7 +169,7 @@ Search logs for these JSON event names:
 - `ws_update_overlap` (an update rewrote clocks the server has integrated
   for its client with another placement (`kind: "placement"`), or with the
   same placement and other live content (`kind: "content"`), wrote over or
-  next to clocks someone else wrote as collected (`kind: "gc"`, #421, see
+  next to clocks the server holds collected (`kind: "gc"`, #421, see
   below), or ran past a collected clock (`kind: "collected"`); closed with
   `4423` `update_overlap`). Nothing of a refused update is applied.
   - Retries: clients rejoin with backoff at most five times in a row, then
@@ -199,36 +199,45 @@ Search logs for these JSON event names:
     squatted clocks. Nothing is logged on the server for it.
   - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
     struct carries no placement or content, so a plant needs only the
-    person's id and next clock. It comes as a GC struct, or as items
-    under their id inside a paragraph the same update deletes, which Hocus
-    collects itself. Honest clients write unseen clocks as collected too
-    (text typed into a paragraph and deleted with it, offline or in one
-    transaction), so Hocus can't refuse one when it arrives. Instead it
-    records, per document, the clocks an update wrote as collected past
-    its state (clocks it collects for other reasons, such as forged map
-    entries, never count). An update that then places an item there in a
-    type that is live on the server, or anchors an item on its own
-    client's recorded clocks (unless it sits in a deleted type), is
-    refused with `kind: "gc"` and a hint, and the session re-issues as
-    above. Sync step 2 also leaves those clocks out of its delete set, so a
-    person reconnecting doesn't see their own text deleted first; honest
-    copies lose nothing, since deleting the deleted item above collected
-    content deletes it too. This used to drop the person's keystrokes
-    silently and then delete them on their side.
-    - Storage: the record is kept beside the state in `collected_runs`
-      (one row per document, deleted with its `documents` row by a
-      trigger), so it survives unloads and restarts. Per client, past 64
-      separate runs they merge into one, which only widens what counts.
-    - Honest `gc` lines: two tabs of one device share the offline copy;
-      when one deletes a paragraph holding the other's unsynced text and
-      the other types on at the end of that line before it hears, the
-      server can't tell it from typing past a plant. That tab re-issues,
-      rejoins and the paragraph stays deleted. A lone line like that is
-      not abuse; repeated lines for one person's ids are.
-    - One Hocus instance: the record lives in the process that took the
-      update. With `HOCUS_REDIS` across several instances, one that gets
-      a plant through Redis records it only if Yjs collected it there,
-      and the last instance to store a document writes its own record.
+    person's id and next clock. Hocus ends up holding their clocks
+    collected through a GC struct, through items under their id that
+    integrate collected (anchored on a collected struct, or written into a
+    deleted paragraph), or through items under their id in a paragraph the
+    attacker deletes then or later. None of these can be told from honest
+    traffic (text deleted with its paragraph goes out collected; deleting a
+    paragraph collects what others typed in it), so every collected struct
+    counts as a possible plant, except clocks the guard collected itself
+    (forged map entries). An update that places an item over a collected
+    struct in a type that is live on the server, or writes new clocks
+    anchored on its own client's last clocks, collected (unless it sits in
+    a deleted type, or the same connection wrote those clocks), is refused
+    with `kind: "gc"` and a hint from the first of those collected clocks,
+    and the session re-issues as above.
+    Sync step 2 also leaves collected structs out of its delete set
+    (except the guard's), so a person reconnecting doesn't see their own
+    text deleted first; honest copies lose nothing, since Yjs collects
+    only under a deleted item the delete set still names. This used to
+    drop the person's keystrokes silently and then delete them on their
+    side.
+    - Honest `gc` lines: someone types on after their last text right
+      after a reconnect (or from another tab sharing the offline copy),
+      when another person deleted its paragraph meanwhile. The server
+      can't tell it from typing past a plant. That session re-issues that
+      text and what follows it, rejoins, and the paragraph stays deleted.
+      A lone line like that is not abuse; repeated lines for one person's
+      ids are. Typing on while connected, as the delete arrives, passes.
+    - Storage: only the guard's own collections are recorded, beside the
+      state in `guard_collected_runs` (one row per document, deleted with
+      its `documents` row by a trigger, at most 1,024 runs per document;
+      past that, further ones count as possible plants). A row means the
+      guard collected a forged map entry there, not that a plant was
+      found. A share restored from its preserved copy comes back without
+      its row, and forged entries collected before this release have
+      none: a device copy re-sending one under its own id then gets a
+      `gc` hint and re-issues instead of being skipped.
+    - One Hocus instance: the guard's record lives in the process that
+      collected the entry. With `HOCUS_REDIS` across several instances,
+      the last instance to store a document writes its own record.
       Production runs one instance.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps

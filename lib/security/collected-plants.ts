@@ -7,64 +7,67 @@ import * as Y from "yjs";
  * (#421).
  *
  * A GC struct says only "these clocks were collected": no placement, no
- * content. So a plant needs nothing guessed, only a person's client id and
- * next clock (their last awareness state shows both). An attacker sends
- * one as is, or writes items there inside a paragraph of their own and
- * deletes that paragraph in the same update, which the server collects
- * itself. While the person is away, the server takes it like any other
- * write, and then:
- * - their frames over those clocks are skipped as repeats, and their next
- *   ones (anchored on their own items there) are collected as Yjs
- *   integrates them, since their left neighbour is collected;
- * - the server's sync step 2 deletes the clocks on their side too: Yjs
- *   counts every GC struct as deleted in a document's delete set.
+ * content. Anyone who knows a person's client id and next clock (their
+ * last awareness state shows both) can make the server hold those clocks
+ * collected while the person is away, with nothing to guess:
+ * - by sending a GC struct there;
+ * - by writing items there that integrate collected: anchored on a
+ *   collected struct, or inside a type that is already deleted;
+ * - by writing items there inside a type of their own, and deleting that
+ *   type then or later: Yjs collects what a deleted type holds.
  *
- * It can't be refused when it arrives: honest clients write clocks the
- * server has never seen as collected too. Yjs collects the content of
- * whatever a deleted type held, so text typed into a paragraph and deleted
- * with it offline, or in one transaction, goes out collected.
+ * Then the person's frames over those clocks are skipped as repeats, their
+ * next ones (anchored on their own items there) are collected as Yjs
+ * integrates them, and the server's sync step 2 deletes the clocks on
+ * their side too: Yjs counts every GC struct as deleted in a document's
+ * delete set.
  *
- * So the server remembers, per document, the clocks an update wrote as
- * collected past the server's state: GC structs it sent, and items it
- * wrote that the server collected in the same transaction (suspect runs).
- * Clocks the server collects for any other reason never count: the guard
- * collects forged map entries itself, under live parents
- * (`map-entry-shape.ts`), and honest device copies re-send them; and an
- * item that lands next to collected text a concurrent delete took is
- * collected as it integrates.
+ * None of it can be refused when it arrives, and the server can't tell
+ * afterwards who made a collected struct: honest clients write unseen
+ * clocks as collected too (text typed into a paragraph and deleted with
+ * it, offline or in one transaction), and any delete of a paragraph
+ * collects what other people typed in it. So every collected struct counts
+ * as a possible plant, but one: clocks the guard collected itself
+ * ({@link markGuardCollected}: forged map entries, `map-entry-shape.ts`),
+ * which honest device copies may re-send under a live map.
  *
- * Over a suspect run:
+ * Over a collected struct:
  * - an update placing an item in a type that is live on the server
- *   ({@link placement}) is writing over a plant: Yjs collects an item into
- *   a GC struct only once its parent is deleted, and the deleting
- *   client's delete set travels with it (`update-overlap.ts` refuses it
- *   with a hint, `kind: "gc"`);
- * - an update anchoring an item on its own client's suspect clocks
- *   ({@link anchoredOnSuspect}) is continuing past one, unless its other
- *   neighbour shows it sits in a deleted type: refused the same way, from
- *   the run's start. With no other neighbour (typing at the end of a
- *   line) the server can't tell it from an honest race: a tab typing on
- *   in a paragraph another tab of the same device deleted with its
- *   unsynced text. That one is refused too; it re-issues and converges,
- *   the paragraph stays deleted.
+ *   ({@link placement}) is writing over a plant: Yjs collects an item only
+ *   once its parent is deleted, so an honest re-send lands in a deleted
+ *   type (`update-overlap.ts` refuses it with a hint, `kind: "gc"`);
+ * - an update writing new clocks anchored on its own client's last
+ *   clocks, collected ({@link anchoredOnCollected}), is continuing past
+ *   one (a reconnect sends what follows a plant, anchored on it): refused
+ *   the same way, from the start of those collected clocks. Not when its
+ *   other neighbour shows it sits in a deleted type, nor when the same
+ *   connection wrote those clocks ({@link watchWriters}): someone else
+ *   deleted the paragraph it is typing in. Otherwise the server can't tell
+ *   it from that race after a reconnect or from another tab (sharing the
+ *   offline copy); the session re-issues its clocks from there under a
+ *   fresh client id and converges, the paragraph stays deleted.
  *
- * The server's sync step 2 also leaves suspect runs out of its delete set
- * ({@link keepingSuspects}). Honest copies lose nothing: whatever Yjs
- * collected sits under a deleted item the delete set still names, and
- * deleting that deletes everything under it.
+ * The server's sync step 2 leaves collected clocks out of its delete set
+ * ({@link leavingCollectedOut}), except the guard's own. Honest copies
+ * lose nothing: Yjs collects only what sits under a deleted item that
+ * stays in the delete set, and deleting that deletes everything under it.
  *
- * Suspect runs are stored with the document (`hocus-persistence.ts`), so
- * they survive an unload and a restart. Per client, at most
- * {@link MAX_RUNS_PER_CLIENT} runs are kept apart; past that they merge
- * into one run from the first to the last, which only ever widens what
- * counts as suspect (it fails closed). Lookups are binary searches.
+ * The guard's runs are stored with the document (`hocus-persistence.ts`),
+ * so they survive an unload and a restart. A document keeps at most
+ * {@link MAX_GUARD_RUNS} of them; past that, further ones aren't kept and
+ * count as possible plants (it fails closed).
  */
 
-/** Runs kept apart per client before they merge into one. */
-export const MAX_RUNS_PER_CLIENT = 64;
+/** Runs of clocks the guard collected that one document keeps. */
+export const MAX_GUARD_RUNS = 1024;
 
 /** `[from0, to0, from1, to1, …]`: sorted, apart (touching runs merge). */
 type Runs = number[];
+
+/** Per document: run count, and per client, the guard's runs. */
+type GuardRuns = { count: number; byClient: Map<number, Runs> };
+
+const guardRuns = new WeakMap<Y.Doc, GuardRuns>();
 
 /** Index (in runs) of the first run that ends after `clock`. */
 function firstEndingAfter(runs: Runs, clock: number): number {
@@ -78,131 +81,156 @@ function firstEndingAfter(runs: Runs, clock: number): number {
   return low;
 }
 
-/** Adds `[from, to)` to `runs`, merging what it touches. */
-function addRun(runs: Runs, from: number, to: number): void {
-  // Runs that end at or after `from` and start at or before `to` merge.
-  let first = firstEndingAfter(runs, from - 1);
+/**
+ * Records that the guard collected `client`'s clocks `[from, to)` itself.
+ * Ignored once the document holds {@link MAX_GUARD_RUNS} runs.
+ */
+export function markGuardCollected(
+  document: Y.Doc,
+  client: number,
+  from: number,
+  to: number,
+): void {
+  if (to <= from) return;
+  let record = guardRuns.get(document);
+  if (!record) {
+    record = { count: 0, byClient: new Map() };
+    guardRuns.set(document, record);
+  }
+  const runs = record.byClient.get(client) ?? [];
+  // Runs that touch `[from, to)` merge into one.
+  const first = firstEndingAfter(runs, from - 1);
+  let last = first;
   let start = from;
   let end = to;
-  let last = first;
   while (last * 2 < runs.length && runs[last * 2] <= end) {
     start = Math.min(start, runs[last * 2]);
     end = Math.max(end, runs[last * 2 + 1]);
     last++;
   }
+  const added = 1 - (last - first);
+  if (added > 0 && record.count >= MAX_GUARD_RUNS) return;
   runs.splice(first * 2, (last - first) * 2, start, end);
-  if (runs.length > MAX_RUNS_PER_CLIENT * 2) {
-    first = runs[0];
-    end = runs[runs.length - 1];
-    runs.splice(0, runs.length, first, end);
-  }
+  record.count += added;
+  record.byClient.set(client, runs);
 }
 
-/** Per document, per client: suspect runs. */
-const suspects = new WeakMap<Y.Doc, Map<number, Runs>>();
+/** The first of `runs` ending after `clock`, and whether it holds it. */
+function guardRunAt(
+  runs: Runs | undefined,
+  clock: number,
+): { index: number; held: boolean } {
+  if (!runs) return { index: 0, held: false };
+  const index = firstEndingAfter(runs, clock);
+  return { index, held: index * 2 < runs.length && runs[index * 2] <= clock };
+}
 
-function record(document: Y.Doc, client: number, from: number, to: number) {
-  if (to <= from) return;
-  let byClient = suspects.get(document);
-  if (!byClient) {
-    byClient = new Map();
-    suspects.set(document, byClient);
-  }
-  const runs = byClient.get(client) ?? [];
-  addRun(runs, from, to);
-  byClient.set(client, runs);
+/** Whether the guard collected `client`'s `clock` itself. */
+export function isGuardCollected(
+  document: Y.Doc,
+  client: number,
+  clock: number,
+): boolean {
+  return guardRunAt(guardRuns.get(document)?.byClient.get(client), clock).held;
+}
+
+/** Collected structs passed over when looking for a run's start. */
+const MAX_WALK = 64;
+
+/**
+ * Who wrote a client's last clocks, while the document is loaded: the
+ * writer (a connection, held weakly) and the first of the clocks it wrote
+ * in a row up to the client's state.
+ */
+type LastWriter = { writer: WeakRef<object>; from: number };
+
+const lastWriters = new WeakMap<Y.Doc, Map<number, LastWriter>>();
+
+/**
+ * The writer behind a transaction origin: Hocus's `{ source:
+ * "connection", connection }`, or the origin itself when it is an object.
+ */
+export function writerOf(origin: unknown): object | null {
+  if (typeof origin !== "object" || origin === null) return null;
+  const { source, connection } = origin as {
+    source?: unknown;
+    connection?: unknown;
+  };
+  return source === "connection" &&
+    typeof connection === "object" &&
+    connection !== null
+    ? connection
+    : origin;
 }
 
 /**
- * Per client, the clocks past the server's state that a decoded update's
- * GC structs write (pending ones too: they integrate once the gap fills).
+ * Records, after each transaction, which writer wrote each client's new
+ * clocks ({@link writerOf} its origin). Returns the stop.
  */
-export function unseenCollectedRuns(
-  structs: readonly unknown[],
-  document: Y.Doc,
-): Map<number, [from: number, to: number][]> {
-  const runs = new Map<number, [number, number][]>();
-  for (const struct of structs) {
-    if (!(struct instanceof Y.GC)) continue;
-    const { client, clock } = struct.id;
-    const from = Math.max(clock, Y.getState(document.store, client));
-    const to = clock + struct.length;
-    if (to <= from) continue;
-    const list = runs.get(client) ?? [];
-    list.push([from, to]);
-    runs.set(client, list);
-  }
-  return runs;
-}
-
-/** Records what {@link unseenCollectedRuns} found, once the update is taken. */
-export function recordSuspectRuns(
-  document: Y.Doc,
-  runs: ReadonlyMap<number, readonly (readonly [number, number])[]>,
-): void {
-  for (const [client, list] of runs)
-    for (const [from, to] of list) record(document, client, from, to);
-}
-
-/**
- * Records, after each transaction, the clocks it wrote past the earlier
- * state that it also deleted and Yjs collected: items an update wrote
- * inside a type it deleted. Returns the stop.
- */
-export function watchCollectedWrites(document: Y.Doc): () => void {
-  const onCleanup = (transaction: Y.Transaction) => {
-    for (const [client, deletes] of transaction.deleteSet.clients) {
+export function watchWriters(document: Y.Doc): () => void {
+  const onTransaction = (transaction: Y.Transaction) => {
+    const writer = writerOf(transaction.origin);
+    let byClient = lastWriters.get(document);
+    for (const [client, after] of transaction.afterState) {
       const before = transaction.beforeState.get(client) ?? 0;
-      const after = transaction.afterState.get(client) ?? 0;
       if (after <= before) continue;
-      const structs = document.store.clients.get(client);
-      if (!structs) continue;
-      for (const { clock, len } of deletes) {
-        const from = Math.max(clock, before);
-        const to = Math.min(clock + len, after);
-        for (
-          let index = from < to ? Y.findIndexSS(structs, from) : structs.length;
-          index < structs.length && structs[index].id.clock < to;
-          index++
-        ) {
-          const struct = structs[index];
-          if (struct instanceof Y.Item) continue;
-          record(
-            document,
-            client,
-            Math.max(from, struct.id.clock),
-            Math.min(to, struct.id.clock + struct.length),
-          );
-        }
+      if (!byClient) {
+        byClient = new Map();
+        lastWriters.set(document, byClient);
       }
+      const last = byClient.get(client);
+      if (!writer) byClient.delete(client);
+      else if (last?.writer.deref() !== writer)
+        byClient.set(client, { writer: new WeakRef(writer), from: before });
     }
   };
-  document.on("afterTransactionCleanup", onCleanup);
-  return () => document.off("afterTransactionCleanup", onCleanup);
+  document.on("afterTransaction", onTransaction);
+  return () => document.off("afterTransaction", onTransaction);
 }
 
-/** Whether `document` has any suspect run. */
-export function hasSuspects(document: Y.Doc): boolean {
-  return (suspects.get(document)?.size ?? 0) > 0;
+/** Whether `writer` wrote `client`'s clocks from `clock` to its state. */
+function wroteSince(
+  document: Y.Doc,
+  client: number,
+  clock: number,
+  writer: object | null,
+): boolean {
+  const last = lastWriters.get(document)?.get(client);
+  return (
+    writer !== null && last?.writer.deref() === writer && last.from <= clock
+  );
 }
 
 /**
- * The first clock of the suspect run holding `client`'s `clock`, when the
- * server holds that clock collected; else null.
+ * When the server holds `client`'s `clock` collected, and not by the
+ * guard: the first clock of the collected structs around it (stopping at
+ * an item, a clock the guard collected, or {@link MAX_WALK} structs back);
+ * else null.
  */
-export function suspectRunStart(
+export function collectedRunStart(
   document: Y.Doc,
   client: number,
   clock: number,
 ): number | null {
-  const runs = suspects.get(document)?.get(client);
-  if (!runs || clock >= Y.getState(document.store, client)) return null;
-  const index = firstEndingAfter(runs, clock);
-  if (index * 2 >= runs.length || runs[index * 2] > clock) return null;
+  if (clock >= Y.getState(document.store, client)) return null;
   const structs = document.store.clients.get(client);
-  if (!structs || structs[Y.findIndexSS(structs, clock)] instanceof Y.Item)
-    return null;
-  return runs[index * 2];
+  if (!structs) return null;
+  let index = Y.findIndexSS(structs, clock);
+  if (structs[index] instanceof Y.Item) return null;
+  const runs = guardRuns.get(document)?.byClient.get(client);
+  const guard = guardRunAt(runs, clock);
+  if (guard.held) return null;
+  for (
+    let walked = 0;
+    walked < MAX_WALK && index > 0 && !(structs[index - 1] instanceof Y.Item);
+    walked++
+  )
+    index--;
+  let start = structs[index].id.clock;
+  // The guard's run just before `clock` ends the collected clocks there.
+  if (runs && guard.index > 0)
+    start = Math.max(start, runs[(guard.index - 1) * 2 + 1]);
+  return start;
 }
 
 /** Where an item goes, as far as the server can tell. */
@@ -249,73 +277,104 @@ export function placement(item: Y.Item, document: Y.Doc): Placement {
 }
 
 /**
- * The first clock of a suspect run `item` is anchored on under its own
- * client (its left or right neighbour), or null; never for an item whose
- * other neighbour sits in a deleted type.
+ * Whether the server holds `client`'s clocks collected from `clock` to its
+ * state: no item after them (checked over {@link MAX_WALK} structs; past
+ * that, taken as yes).
  */
-export function anchoredOnSuspect(
+function collectedToState(
+  document: Y.Doc,
+  client: number,
+  clock: number,
+): boolean {
+  const structs = document.store.clients.get(client);
+  if (!structs) return false;
+  let index = Y.findIndexSS(structs, clock);
+  for (let walked = 0; index < structs.length; index++, walked++) {
+    if (structs[index] instanceof Y.Item) return false;
+    if (walked >= MAX_WALK) return true;
+  }
+  return true;
+}
+
+/**
+ * For an item writing clocks the server doesn't hold, anchored (its left
+ * or right neighbour) on its own client's last clocks, collected: the
+ * start of those collected clocks ({@link collectedRunStart}), or null.
+ * Never for an item whose other neighbour sits in a deleted type, nor for
+ * one `writer` sends after writing those clocks itself
+ * ({@link watchWriters}): someone else's delete collected them while it
+ * typed on.
+ *
+ * Only the last clocks: a plant at someone's next clocks is always past
+ * everything the server took from them, and their reconnect sends what
+ * follows it, anchored on it. Text of theirs collected earlier by someone
+ * else's delete, which offline edits often sit next to, is not.
+ */
+export function anchoredOnCollected(
   item: Y.Item,
   document: Y.Doc,
+  writer: object | null = null,
 ): number | null {
-  const runs = suspects.get(document)?.get(item.id.client);
-  if (!runs) return null;
+  const { client, clock } = item.id;
+  if (clock + item.length <= Y.getState(document.store, client)) return null;
   for (const id of [item.origin, item.rightOrigin]) {
-    if (!id || id.client !== item.id.client) continue;
-    const start = suspectRunStart(document, id.client, id.clock);
-    if (start === null) continue;
+    if (!id || id.client !== client) continue;
+    const start = collectedRunStart(document, client, id.clock);
+    if (
+      start === null ||
+      !collectedToState(document, client, id.clock) ||
+      wroteSince(document, client, start, writer)
+    )
+      continue;
     return placement(item, document) === "deleted" ? null : start;
   }
   return null;
 }
 
-/** A GC struct the delete set leaves out. */
-class KeptGC extends Y.GC {
-  override get deleted() {
-    return false;
-  }
+/** Whether `document` holds any collected struct; stops at the first. */
+export function holdsCollected(document: Y.Doc): boolean {
+  for (const structs of document.store.clients.values())
+    for (const struct of structs) if (!(struct instanceof Y.Item)) return true;
+  return false;
 }
+
+const gcDeleted = Object.getOwnPropertyDescriptor(Y.GC.prototype, "deleted");
 
 /**
- * `encode()` (synchronous) with the GC structs over suspect runs left out
- * of every delete set it writes; the store is restored before it returns.
+ * `encode()` (synchronous) with every GC struct but the guard's left out
+ * of the delete sets it writes. Yjs builds a delete set from each struct's
+ * `deleted`, which a GC struct always answers true; it answers here
+ * whether the guard collected all of its clocks.
  */
-export function keepingSuspects<T>(document: Y.Doc, encode: () => T): T {
-  const byClient = suspects.get(document);
-  if (!byClient) return encode();
-  const swapped: [structs: (Y.Item | Y.GC)[], index: number, gc: Y.GC][] = [];
+export function leavingCollectedOut<T>(document: Y.Doc, encode: () => T): T {
+  if (!gcDeleted) return encode();
+  const byClient = guardRuns.get(document)?.byClient;
+  Object.defineProperty(Y.GC.prototype, "deleted", {
+    configurable: true,
+    get(this: Y.GC) {
+      const runs = byClient?.get(this.id.client);
+      const guard = guardRunAt(runs, this.id.clock);
+      return (
+        runs !== undefined &&
+        guard.held &&
+        runs[guard.index * 2 + 1] >= this.id.clock + this.length
+      );
+    },
+  });
   try {
-    for (const [client, runs] of byClient) {
-      const structs = document.store.clients.get(client);
-      if (!structs) continue;
-      const state = Y.getState(document.store, client);
-      for (let run = 0; run < runs.length; run += 2) {
-        const [from, to] = [runs[run], runs[run + 1]];
-        if (from >= state) break;
-        for (
-          let index = Y.findIndexSS(structs, from);
-          index < structs.length && structs[index].id.clock < to;
-          index++
-        ) {
-          const struct = structs[index];
-          if (struct instanceof Y.Item || struct instanceof KeptGC) continue;
-          structs[index] = new KeptGC(struct.id, struct.length);
-          swapped.push([structs, index, struct]);
-        }
-      }
-    }
     return encode();
   } finally {
-    for (const [structs, index, gc] of swapped) structs[index] = gc;
+    Object.defineProperty(Y.GC.prototype, "deleted", gcDeleted);
   }
 }
 
-/** `document`'s suspect runs, encoded to store with it, or null without any. */
-export function encodeSuspects(document: Y.Doc): Uint8Array | null {
-  const byClient = suspects.get(document);
-  if (!byClient || byClient.size === 0) return null;
+/** The guard's runs for `document`, encoded to store, or null without any. */
+export function encodeGuardCollected(document: Y.Doc): Uint8Array | null {
+  const record = guardRuns.get(document);
+  if (!record || record.count === 0) return null;
   const encoder = encoding.createEncoder();
-  encoding.writeVarUint(encoder, byClient.size);
-  for (const [client, runs] of byClient) {
+  encoding.writeVarUint(encoder, record.byClient.size);
+  for (const [client, runs] of record.byClient) {
     encoding.writeVarUint(encoder, client);
     encoding.writeVarUint(encoder, runs.length / 2);
     let last = 0;
@@ -329,10 +388,13 @@ export function encodeSuspects(document: Y.Doc): Uint8Array | null {
 }
 
 /**
- * Adds stored suspect runs ({@link encodeSuspects}) to `document`. Bytes
- * that don't decode are ignored: the record only ever narrows what passes.
+ * Adds stored runs ({@link encodeGuardCollected}) to `document`. Bytes that
+ * don't decode are ignored: those clocks then count as possible plants.
  */
-export function restoreSuspects(document: Y.Doc, bytes: Uint8Array): void {
+export function restoreGuardCollected(
+  document: Y.Doc,
+  bytes: Uint8Array,
+): void {
   const restored: [number, number, number][] = [];
   try {
     const decoder = decoding.createDecoder(bytes);
@@ -348,5 +410,6 @@ export function restoreSuspects(document: Y.Doc, bytes: Uint8Array): void {
   } catch {
     return;
   }
-  for (const [client, from, to] of restored) record(document, client, from, to);
+  for (const [client, from, to] of restored)
+    markGuardCollected(document, client, from, to);
 }

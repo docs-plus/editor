@@ -19,6 +19,7 @@ import { describe, expect, it } from "bun:test";
 import * as Y from "yjs";
 
 import { stateLoads } from "@/lib/hocus-persistence";
+import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
   captured,
   clientOf,
@@ -89,7 +90,7 @@ describe("an item re-sent over a collected struct (#378)", () => {
     const restore = quiet();
     try {
       const base = fuzzBase();
-      const { server, send } = await guardedServer(base);
+      const { server, send, hints } = await guardedServer(base);
       const alice = clientOf(44, base);
       const bob = clientOf(33, base);
       // Bob's first keystroke reaches the server, then his connection drops.
@@ -109,7 +110,14 @@ describe("an item re-sent over a collected struct (#378)", () => {
       expect(await send(Y.encodeStateAsUpdate(bob, vector))).toBe(
         "update_overlap",
       );
-      // The retry diffs against the server's new vector, and passes.
+      // The retry diffs against the server's new vector: his "R" is still
+      // anchored on his collected "Q", which the server can't tell from a
+      // plant (#421). It hints there; Bob re-issues "QR" and converges.
+      expect(
+        await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
+      ).toBe("update_overlap");
+      expect(hints).toEqual([{ client: 33, clock: 0 }]);
+      reissueClocks(bob, hints[0]);
       expect(
         await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
       ).toBe("ok");

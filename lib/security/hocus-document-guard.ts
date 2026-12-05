@@ -32,11 +32,7 @@ import {
 } from "@/lib/schema-names";
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
-import {
-  recordSuspectRuns,
-  unseenCollectedRuns,
-  watchCollectedWrites,
-} from "@/lib/security/collected-plants";
+import { watchWriters } from "@/lib/security/collected-plants";
 import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
 import {
   allowedRootsFor,
@@ -312,11 +308,6 @@ export type UpdateInspection = {
   /** Where and how it first does ({@link findConflictingOverlap}). */
   conflict: OverlapConflict | null;
   /**
-   * Per client, the clocks past the server's state its GC structs write
-   * (`collected-plants.ts`); checked only with `document`.
-   */
-  collected: ReadonlyMap<number, [from: number, to: number][]>;
-  /**
    * Pending structs the update releases as forged map entries, to take
    * out before it is applied ({@link checkMapEntries}); checked only with
    * `document`.
@@ -335,6 +326,8 @@ export type InspectOptions = {
   limit?: number;
   /** Collect the `comments` changes for the validator (§7.3). */
   comments?: boolean;
+  /** The sending connection, for the overlap check (`collected-plants.ts`). */
+  writer?: object | null;
 };
 
 /**
@@ -363,7 +356,14 @@ export type InspectOptions = {
  */
 export function inspectUpdate(
   update: Uint8Array,
-  { document, floor, allowedRoots, limit = 3, comments }: InspectOptions = {},
+  {
+    document,
+    floor,
+    allowedRoots,
+    limit = 3,
+    comments,
+    writer = null,
+  }: InspectOptions = {},
 ): UpdateInspection | null {
   const names: string[] = [];
   const roots: string[] = [];
@@ -381,7 +381,6 @@ export function inspectUpdate(
   let ds: UpdateDeleteSet;
   let rootsFailed = false;
   let conflict: OverlapConflict | null = null;
-  let collected: ReadonlyMap<number, [number, number][]> = new Map();
   let entries = noMapEntries();
   /** The root half, apart from names and comments: a throw only marks it failed. */
   const checkRoots = (check: () => void) => {
@@ -398,9 +397,8 @@ export function inspectUpdate(
     if (hasRepeatedClientBlock(update, decoded.structs)) return null;
     ds = decoded.ds;
     conflict = document
-      ? findConflictingOverlap(decoded.structs, document)
+      ? findConflictingOverlap(decoded.structs, document, writer)
       : null;
-    if (document) collected = unseenCollectedRuns(decoded.structs, document);
     const items = decoded.structs.filter(
       (struct): struct is Y.Item => struct instanceof Y.Item,
     );
@@ -476,7 +474,6 @@ export function inspectUpdate(
     roots: rootsFailed ? null : roots,
     overlap: conflict !== null,
     conflict,
-    collected,
     entries,
     comments: changes,
     ds,
@@ -681,13 +678,12 @@ export class DocumentGuard implements Extension {
     document,
     documentName,
   }: afterLoadDocumentPayload): Promise<void> {
+    // Who wrote each client's last clocks, for the overlap check (#421).
+    watchWriters(document);
     // Every kind: a map entry anywhere can be split (#378 fuzz).
     watchMapEntrySplits(document, (removed, origin) =>
       this.splitLogs.record(documentName, { removed, ...senderIp(origin) }),
     );
-    // Items an update writes and collects at once, at someone's next
-    // clocks (#421).
-    watchCollectedWrites(document);
     // Every kind, from the stored state on: a pending delete over clocks
     // nobody has sent would delete them as they're written (#413).
     const trimmed = trimPendingDeletes(document);
@@ -812,6 +808,7 @@ export class DocumentGuard implements Extension {
       floor,
       allowedRoots: mode === "off" ? undefined : roots,
       comments: roots.has(COMMENTS_ROOT),
+      writer: connection ?? null,
     });
     if (found === null || found.names.length > 0) {
       this.refuseSchema(requestHeaders, documentName, found?.names ?? null);
@@ -849,8 +846,6 @@ export class DocumentGuard implements Extension {
         ip: getPinnedClientIp(requestHeaders),
       });
     }
-    // Collected clocks the server never saw: honest, or planted (#421).
-    recordSuspectRuns(document, found.collected);
     // Pending deletes over clocks a cut or a collect just freed would
     // delete the update's own structs there as it lands (#413).
     this.trimDeletes(document, documentName, requestHeaders);

@@ -62,9 +62,11 @@ function connect(
   const doc = new Y.Doc();
   Y.applyUpdate(doc, Y.encodeStateAsUpdate(server), REMOTE);
   const refusals: string[] = [];
+  // One connection per client, as each would hold one.
+  const connection = {};
   doc.on("update", (update: Uint8Array, origin: unknown) => {
     if (origin === REMOTE) return;
-    const reason = checkCommentUpdate(update, server, NOW);
+    const reason = checkCommentUpdate(update, server, NOW, connection);
     if (reason) refusals.push(reason);
   });
   const client = createHarnessClient({
