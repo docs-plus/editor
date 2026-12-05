@@ -24,10 +24,15 @@ since the previous tag.
     and bottom edge, and the table draws its top and left
     (`table-node.scss`). This is linear in both engines. The same table
     now lays out in 0.05 s in Firefox and is unchanged in Chromium.
-  - Lines, cell sizes, header shading, the selection tint and the
-    column-resize handle look the same. The one difference: where two
-    lines cross, collapsed translucent borders painted the pixel twice,
-    and now paint it once.
+  - In Chromium and Firefox, lines, cell sizes, header shading and the
+    selection tint look the same. Where two lines cross, collapsed
+    translucent borders painted the pixel twice, and now paint it once.
+    The hovered column-resize handle now covers 1 px of the table's
+    bottom edge in Firefox and Safari.
+  - Safari draws inner grid lines as light as the outer edges (it painted
+    shared collapsed borders twice, so they were darker). At 125% and 150%
+    zoom it now draws the grid at all (collapsed 1 px borders vanished
+    there), and each row is about 0.8 px taller.
 - `table-span.spec.ts` times that table's layout in each engine. It
   fails on collapsed borders in Firefox (1.7 s against 0.4 s). Stored
   tables open within `goto`'s 10 s again, as in Chromium.

@@ -28,7 +28,7 @@
   // One grid line between cells, drawn with separated borders: every cell
   // draws its right and bottom edge, the table its top and left. Gecko
   // computes collapsed borders in time quadratic in a rowspan's length
-  // (14,000 rows under one cell: 2 s before the table shows, #431); this
+  // (14,000 rows under one cell: 1.7 s before the table shows, #431); this
   // model is linear in every engine and draws the same lines, except where
   // two lines cross: collapsed translucent borders paint that pixel twice.
   table {
@@ -46,7 +46,7 @@
       border: 0 solid var(--tt-table-border);
       border-right-width: 1px;
       border-bottom-width: 1px;
-      // A collapsed border never sits over the cell's own background.
+      // As under `collapse`, a border never sits over the cell's background.
       background-clip: padding-box;
       padding: 0.5em 0.75em;
       vertical-align: top;
