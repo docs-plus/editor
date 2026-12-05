@@ -10,7 +10,7 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
-import { markGuardCollected } from "@/lib/security/collected-plants";
+import { leavingCollectedOut } from "@/lib/security/collected-plants";
 import {
   ClockRuns,
   collectPendingEntries,
@@ -172,7 +172,9 @@ describe("withoutPendingStructs", () => {
       // server's document: an unstripped frame's planted item would land.
       const synced = clientOf(48, update);
       Y.applyUpdate(synced, encodeStateWithoutPending(server));
-      expect(Y.encodeStateAsUpdate(synced)).toEqual(
+      // Both encoded alike: sync step 2 leaves collected structs out of its
+      // delete set (#421).
+      expect(leavingCollectedOut(() => Y.encodeStateAsUpdate(synced))).toEqual(
         encodeStateWithoutPending(server),
       );
       const planted = Y.decodeUpdate(update).structs.filter(
@@ -186,18 +188,15 @@ describe("withoutPendingStructs", () => {
       expect(clientOf(49, update).store.pendingStructs).toBeNull();
     });
 
-  it("leaves collected structs but the guard's out of its delete set (#421)", () => {
+  it("leaves collected structs out of its delete set (#421)", () => {
     const server = clientOf(99, fuzzBase());
     // Bob typed offline; someone wrote his next clock as collected.
     const bob = clientOf(45, fuzzBase());
     paragraphText(bob).insert(0, "Hi ");
     const plant = encodeUpdate([
       { client: 45, clock: 0, structs: [{ kind: "gc", len: 1 }] },
-      { client: 46, clock: 0, structs: [{ kind: "gc", len: 2 }] },
     ]);
     Y.applyUpdate(server, plant);
-    // The guard collected client 46's clocks itself (a forged map entry).
-    markGuardCollected(server, 46, 0, 2);
     const sv = Y.encodeStateVector(bob);
     const sent = syncStep2Frame("doc", Y.encodeStateAsUpdate(server, sv));
     // Yjs's own answer deletes his "H".
@@ -208,9 +207,6 @@ describe("withoutPendingStructs", () => {
       withoutPendingStructs(sent, documents(server)),
     );
     expect(Y.decodeUpdate(update).ds.clients.has(45)).toBe(false);
-    expect(Y.decodeUpdate(update).ds.clients.get(46)).toEqual([
-      expect.objectContaining({ clock: 0, len: 2 }),
-    ]);
     Y.applyUpdate(bob, update);
     expect(paragraphText(bob).toString()).toBe("Hi some text");
     // The store is as it was: the plant still counts as deleted.

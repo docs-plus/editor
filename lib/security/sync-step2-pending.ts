@@ -34,8 +34,8 @@ import { HOCUS_SYNC_MESSAGE_TYPES } from "@/lib/security/hocus-frame";
  * broadcasts, so a client never needs them earlier either.
  *
  * Collected structs, which may be planted at someone's next clocks (#421),
- * are left out of its delete set but for the ones the guard collected: it
- * would delete that person's own text there (`collected-plants.ts`).
+ * are left out of its delete set: it would delete that person's own text
+ * there (`collected-plants.ts`).
  */
 
 /**
@@ -60,16 +60,14 @@ const SYNC_STEP_2 = 1;
 
 /**
  * `encodeStateAsUpdate(document, stateVector)` without the pending structs
- * and deletes, nor deletes over collected structs the guard didn't
- * collect. Synchronous, so nothing sees the store without them.
+ * and deletes, nor deletes over collected structs. Synchronous, so
+ * nothing sees the store without them.
  */
 export function encodeStateWithoutPending(
   document: Y.Doc,
   stateVector?: Uint8Array,
 ): Uint8Array {
-  return leavingCollectedOut(document, () =>
-    encodeWithoutPending(document, stateVector),
-  );
+  return leavingCollectedOut(() => encodeWithoutPending(document, stateVector));
 }
 
 function encodeWithoutPending(

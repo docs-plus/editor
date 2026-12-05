@@ -6,11 +6,6 @@ import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import { createSqlitePersistence, stateLoads } from "@/lib/hocus-persistence";
-import {
-  encodeGuardCollected,
-  isGuardCollected,
-  markGuardCollected,
-} from "@/lib/security/collected-plants";
 import type { GuardrailDecision } from "@/lib/security/ws-guardrails";
 
 const ALLOW: GuardrailDecision = { allowed: true };
@@ -100,32 +95,21 @@ describe("createSqlitePersistence", () => {
     expect(await readText(createServer(), "legacy")).toBe("from v3");
   });
 
-  it("keeps the clocks the guard collected with the document, and drops them with it (#421)", async () => {
+  it("drops the tables unreleased builds of #421 created", () => {
     db = new Database(":memory:");
-    const writer = createServer();
-    const connection = await writer.openDirectConnection("plants");
-    await connection.transact((doc) => {
-      markGuardCollected(doc, 3001, 0, 20);
-      markGuardCollected(doc, 3002, 5, 6);
-      markGuardCollected(doc, 3002, 9, 12);
-      doc.getText("body").insert(0, "changed");
-    });
-    const written = encodeGuardCollected(connection.document as Y.Doc);
-    await connection.disconnect({ unloadImmediately: false });
-    await waitForUnload(writer);
-
-    // Unloaded, then loaded again (as after a restart): the record is back.
-    const reader = await createServer().openDirectConnection("plants");
-    const loaded = reader.document as Y.Doc;
-    expect(isGuardCollected(loaded, 3002, 10)).toBe(true);
-    expect(isGuardCollected(loaded, 3002, 7)).toBe(false);
-    expect(encodeGuardCollected(loaded)).toEqual(written);
-    await reader.disconnect();
-
-    db.prepare('DELETE FROM "documents" WHERE name = ?').run("plants");
-    expect(db.prepare('SELECT name FROM "guard_collected_runs"').all()).toEqual(
-      [],
-    );
+    db.exec(`CREATE TABLE "documents" ("name" varchar(255) NOT NULL, "data" blob NOT NULL, UNIQUE(name));
+      CREATE TABLE "collected_runs" ("name" varchar(255) PRIMARY KEY, "data" blob);
+      CREATE TRIGGER "collected_runs_follow_documents" AFTER DELETE ON "documents"
+      BEGIN DELETE FROM "collected_runs" WHERE name = old.name; END;
+      CREATE TABLE "guard_collected_runs" ("name" varchar(255) PRIMARY KEY, "data" blob);
+      CREATE TRIGGER "guard_collected_runs_follow_documents" AFTER DELETE ON "documents"
+      BEGIN DELETE FROM "guard_collected_runs" WHERE name = old.name; END;`);
+    createServer();
+    expect(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE name LIKE '%collected%'")
+        .all(),
+    ).toEqual([]);
   });
 
   it("skips denied stores and still unloads the document", async () => {

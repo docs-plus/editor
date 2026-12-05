@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Security: a collected struct at someone's next clock no longer drops their keystrokes (#421)
+### Security: collected structs planted at someone's next clock are refused (#421)
 
 #### Security
 
@@ -28,10 +28,9 @@ since the previous tag.
     ones: honest clients write unseen clocks as collected (text deleted
     with its paragraph), and every delete of a paragraph collects what
     others typed in it. So every collected struct now counts as a possible
-    plant (`lib/security/collected-plants.ts`), except clocks the guard
-    collected itself (forged map entries, #399), which it records and
-    stores beside the state (`guard_collected_runs`, at most 1,024 runs
-    per document).
+    plant (`lib/security/collected-plants.ts`), the ones the guard collects
+    itself too (forged map entries, #399): an attacker can steer the guard
+    into collecting someone's next clocks.
   - An update that places an item over a collected struct in a type that
     is live on the server, or writes new clocks anchored on its own
     client's last clocks, collected, is refused with `update_overlap`
@@ -40,10 +39,9 @@ since the previous tag.
     under a fresh client id and rejoins with every edit. A connection
     typing on next to clocks it wrote itself passes: someone deleted the
     paragraph it is typing in.
-  - Sync step 2 leaves collected structs out of its delete set, except the
-    guard's, so a person reconnecting keeps their text until the re-issue.
-    Honest copies lose nothing: Yjs collects only under a deleted item
-    that stays in it.
+  - Sync step 2 leaves collected structs out of its delete set, so a
+    person reconnecting keeps their text until the re-issue. Honest copies
+    lose nothing: Yjs collects only under a deleted item that stays in it.
   - The checks are binary searches: 60,000 collected runs and a frame of
     60,000 items anchored on them take about 90 ms and 45 ms (a linear
     scan took 2.5 s and 10 s in review).
@@ -56,8 +54,9 @@ since the previous tag.
   collected by the server in the same update or a later one, anchored on a
   collected struct, written into a deleted paragraph and as attributes,
   shorter and longer than the offline run, live and offline, and across a
-  Hocus restart; a pending plant its owner's write cuts; the guard's
-  stored runs and their cap; a timing test; honest traffic (offline, in
+  Hocus restart; a pending plant its owner's write cuts; a forged map
+  entry at someone's next clocks that the guard collects; a timing test;
+  honest traffic (offline, in
   one transaction, repeated, typing on in a deleted paragraph on the same
   connection, also against a real Hocus, and after a reconnect). The
   comments agreement test now gives each client one connection.
@@ -67,17 +66,23 @@ since the previous tag.
 - A plant with the person's predicted placement and deleted content at a
   disconnected person's next clock still drops their keystrokes (it needs
   the placement guessed; a GC plant didn't).
-- Forged map entries the guard collected before this release, or in a
-  share restored from its preserved copy, aren't in its record: a device
-  copy re-sending one under its own id gets a `gc` hint instead of being
-  skipped.
-- With `HOCUS_REDIS` across several instances the guard's record is per
-  process (production runs one).
+- A page reload with unsynced offline edits starts a new client id and
+  forgets the old one (#422), so a plant at least as long as those edits
+  is never re-sent over and still drops them. Caught once the device copy
+  stores the ids it wrote under (#425); copies saved before that stay
+  exposed until they sync or expire (14 days).
+- A device copy synced before #399 left pending structs out of sync step 2
+  (2026-12-02) may hold a forged map entry live that the server holds
+  collected; it keeps it (copies expire by 2026-12-16).
+- With `HOCUS_REDIS` across several instances, which connection wrote a
+  client's last clocks is tracked per process: a connection moving to
+  another instance counts as reconnected (production runs one).
 
 #### Deploy
 
-- Hocus only: it creates the `guard_collected_runs` table and its trigger
-  on start. The web client already handles the hint.
+- Hocus only. It drops the `collected_runs` and `guard_collected_runs`
+  tables and their triggers, if an unreleased build of this change created
+  them. The web client already handles the hint.
 
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 

@@ -20,14 +20,6 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import {
-  collectedRunStart,
-  encodeGuardCollected,
-  isGuardCollected,
-  MAX_GUARD_RUNS,
-  markGuardCollected,
-  restoreGuardCollected,
-} from "@/lib/security/collected-plants";
-import {
   DocumentGuard,
   inspectUpdate,
 } from "@/lib/security/hocus-document-guard";
@@ -1538,44 +1530,77 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
     }
   });
 
-  it("forged map entries the guard collected stay out of it, after a reload too", async () => {
-    const { server, send, hints, logged, done } = await hub();
+  it("a forged map entry at their next clocks that the guard collects is no exemption", async () => {
+    const { server, viewer, send, reconnect, hints, logged, done } =
+      await hub();
     try {
-      const plant = gcPlant(BOB, 0, 3);
-      expect(await send(plant)).toBe("ok");
-      // Collected by the guard itself (`map-entry-shape.ts`), so honest
-      // device copies may re-send what was there under a live parent.
-      markGuardCollected(server, BOB, 0, 3);
-      const stored = encodeGuardCollected(server);
-      expect(stored).not.toBeNull();
-      const reloaded = new Y.Doc();
-      Y.applyUpdate(reloaded, Y.encodeStateAsUpdate(server));
-      restoreGuardCollected(reloaded, stored as Uint8Array);
-      for (const doc of [server, reloaded]) {
-        expect(isGuardCollected(doc, BOB, 2)).toBe(true);
-        expect(collectedRunStart(doc, BOB, 2)).toBeNull();
-        // The server's sync step 2 still deletes them on every copy.
-        const answer = Y.decodeUpdate(encodeStateWithoutPending(doc));
-        expect(answer.ds.clients.get(BOB)).toEqual([
-          expect.objectContaining({ clock: 0, len: 3 }),
-        ]);
-      }
-      expect(hints).toEqual([]);
-      expect(logged("ws_update_overlap")).toEqual([]);
+      const bob = clientOf(BOB, fuzzBase());
+      const acknowledged: AcknowledgedClocks = new Map();
+      acknowledge(bob, acknowledged);
+      paragraphText(bob).insert(0, "Hi ");
+      // A map entry Yjs never writes (it has a right origin), under his id
+      // at his next clocks, held pending on the attacker's next clock.
+      const attacker = 4444;
+      expect(
+        await send(
+          encodeUpdate([
+            {
+              client: BOB,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  rightOrigin: { client: attacker, clock: 1 },
+                  content: { k: "string", s: "z".repeat(20) },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+      expect(server.store.pendingStructs).not.toBeNull();
+      // Two ordinary `level` values release it: the guard collects it.
+      const level = { client: 11, clock: 7 };
+      expect(
+        await send(
+          encodeUpdate([
+            {
+              client: attacker,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  origin: level,
+                  content: { k: "any", vals: [5] },
+                },
+                {
+                  kind: "item",
+                  origin: { client: attacker, clock: 0 },
+                  content: { k: "any", vals: [6] },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+      expect(server.store.clients.get(BOB)?.[0]).toBeInstanceOf(Y.GC);
+      Y.applyUpdate(
+        bob,
+        encodeStateWithoutPending(server, Y.encodeStateVector(bob)),
+      );
+      expect(text(bob)).toBe("Hi some text");
+
+      expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
+      expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+      expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+      reissueClocks(bob, hints[0], { acknowledged });
+      expect(await reconnect(bob, acknowledged)).toBe("ok");
+      for (const doc of [server, viewer, bob])
+        expect(text(doc)).toBe("Hi some text");
+      expect(compareFreshClient(server)).toBe("same");
     } finally {
       done();
     }
-  });
-
-  it("the guard's record stops growing at its cap, failing closed", () => {
-    const doc = new Y.Doc();
-    for (let run = 0; run <= MAX_GUARD_RUNS; run++)
-      markGuardCollected(doc, BOB, run * 2, run * 2 + 1);
-    expect(isGuardCollected(doc, BOB, (MAX_GUARD_RUNS - 1) * 2)).toBe(true);
-    expect(isGuardCollected(doc, BOB, MAX_GUARD_RUNS * 2)).toBe(false);
-    // Touching runs still merge.
-    markGuardCollected(doc, BOB, 1, 2);
-    expect(isGuardCollected(doc, BOB, 1)).toBe(true);
   });
 });
 

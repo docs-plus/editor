@@ -206,15 +206,15 @@ Search logs for these JSON event names:
     attacker deletes then or later. None of these can be told from honest
     traffic (text deleted with its paragraph goes out collected; deleting a
     paragraph collects what others typed in it), so every collected struct
-    counts as a possible plant, except clocks the guard collected itself
-    (forged map entries). An update that places an item over a collected
+    counts as a possible plant, the ones the guard collects itself too
+    (forged map entries: an attacker can steer it into collecting someone's
+    next clocks). An update that places an item over a collected
     struct in a type that is live on the server, or writes new clocks
     anchored on its own client's last clocks, collected (unless it sits in
     a deleted type, or the same connection wrote those clocks), is refused
     with `kind: "gc"` and a hint from the first of those collected clocks,
     and the session re-issues as above.
-    Sync step 2 also leaves collected structs out of its delete set
-    (except the guard's), so a person reconnecting doesn't see their own
+    Sync step 2 also leaves collected structs out of its delete set, so a person reconnecting doesn't see their own
     text deleted first; honest copies lose nothing, since Yjs collects
     only under a deleted item the delete set still names. This used to
     drop the person's keystrokes silently and then delete them on their
@@ -226,19 +226,17 @@ Search logs for these JSON event names:
       text and what follows it, rejoins, and the paragraph stays deleted.
       A lone line like that is not abuse; repeated lines for one person's
       ids are. Typing on while connected, as the delete arrives, passes.
-    - Storage: only the guard's own collections are recorded, beside the
-      state in `guard_collected_runs` (one row per document, deleted with
-      its `documents` row by a trigger, at most 1,024 runs per document;
-      past that, further ones count as possible plants). A row means the
-      guard collected a forged map entry there, not that a plant was
-      found. A share restored from its preserved copy comes back without
-      its row, and forged entries collected before this release have
-      none: a device copy re-sending one under its own id then gets a
-      `gc` hint and re-issues instead of being skipped.
-    - One Hocus instance: the guard's record lives in the process that
-      collected the entry. With `HOCUS_REDIS` across several instances,
-      the last instance to store a document writes its own record.
-      Production runs one instance.
+    - Nothing is stored: the checks read the document. Builds of this
+      change before release created `collected_runs` or
+      `guard_collected_runs`; Hocus drops both on start.
+    - A device copy synced before #399 (2026-12-02) may hold a forged map
+      entry live that the server holds collected. It keeps it, and never
+      re-sends it (the server's state vector holds it). Copies expire by
+      2026-12-16.
+    - Which connection wrote a client's last clocks is tracked in the
+      Hocus process (held weakly, never stored). With `HOCUS_REDIS` across
+      several instances, a person whose connection moves to another
+      instance counts as reconnected. Production runs one instance.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
     reconnecting. A squatter who plants at every fresh id is not limited:
@@ -251,7 +249,9 @@ Search logs for these JSON event names:
     deleted content at a disconnected person's next clock still drops
     their keystrokes silently (it needs the placement guessed; a GC plant
     didn't). A long squat under an id from an earlier page load of the
-    device's offline copy leaves the copies apart (#422).
+    device's offline copy leaves the copies apart (#422), and a collected
+    plant there at least as long as the offline edits drops them; both are
+    caught once the copy stores the ids it wrote under (#425).
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

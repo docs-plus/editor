@@ -5,10 +5,6 @@ import { Database } from "@hocuspocus/extension-database";
 import * as Y from "yjs";
 
 import { logAbuseEvent } from "@/lib/security/abuse-log";
-import {
-  encodeGuardCollected,
-  restoreGuardCollected,
-} from "@/lib/security/collected-plants";
 import { markPendingRewritten } from "@/lib/security/sync-step2-pending";
 import type { GuardrailDecision } from "@/lib/security/ws-guardrails";
 
@@ -25,23 +21,14 @@ export const DOCUMENTS_SCHEMA = `
 `;
 
 /**
- * Clocks the guard collected itself, per document (#421,
- * `collected-plants.ts`), kept beside the state so they outlive an unload
- * and a restart. A row goes with its document: every path that deletes a
- * `documents` row (closes, the retention purge, shares) deletes it too. A
- * path that writes a `documents` row without it (a share restore) loses
- * those clocks: they then count as possible plants (fails closed).
+ * Tables and triggers that unreleased builds of #421 created beside
+ * `documents`; nothing reads them, so a database that has them drops them.
  */
-export const GUARD_COLLECTED_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS "guard_collected_runs" (
-    "name" varchar(255) NOT NULL PRIMARY KEY,
-    "data" blob NOT NULL
-  );
-  CREATE TRIGGER IF NOT EXISTS "guard_collected_runs_follow_documents"
-  AFTER DELETE ON "documents"
-  BEGIN
-    DELETE FROM "guard_collected_runs" WHERE name = old.name;
-  END;
+export const DROPPED_SCHEMA = `
+  DROP TRIGGER IF EXISTS "collected_runs_follow_documents";
+  DROP TABLE IF EXISTS "collected_runs";
+  DROP TRIGGER IF EXISTS "guard_collected_runs_follow_documents";
+  DROP TABLE IF EXISTS "guard_collected_runs";
 `;
 
 type SqlitePersistenceOptions = {
@@ -113,7 +100,7 @@ export function createSqlitePersistence(
   { canStore, onStored }: SqlitePersistenceOptions,
 ): Database {
   db.exec(DOCUMENTS_SCHEMA);
-  db.exec(GUARD_COLLECTED_SCHEMA);
+  db.exec(DROPPED_SCHEMA);
   const selectState = db.prepare<{ data: Uint8Array }, [string]>(
     'SELECT data FROM "documents" WHERE name = ?',
   );
@@ -121,20 +108,6 @@ export function createSqlitePersistence(
     INSERT INTO "documents" ("name", "data") VALUES (?, ?)
     ON CONFLICT(name) DO UPDATE SET data = excluded.data
   `);
-  const selectRuns = db.prepare<{ data: Uint8Array }, [string]>(
-    'SELECT data FROM "guard_collected_runs" WHERE name = ?',
-  );
-  const upsertRuns = db.prepare(`
-    INSERT INTO "guard_collected_runs" ("name", "data") VALUES (?, ?)
-    ON CONFLICT(name) DO UPDATE SET data = excluded.data
-  `);
-  /** The state and the guard's runs, written together. */
-  const write = db.transaction(
-    (documentName: string, state: Uint8Array, runs: Uint8Array | null) => {
-      upsertState.run(documentName, state);
-      if (runs) upsertRuns.run(documentName, runs);
-    },
-  );
 
   const logged = new Map<string, number>();
   const logOncePerHour = (
@@ -154,9 +127,7 @@ export function createSqlitePersistence(
   };
 
   return new Database({
-    async fetch({ documentName, document }) {
-      const runs = selectRuns.get(documentName)?.data;
-      if (runs) restoreGuardCollected(document, runs);
+    async fetch({ documentName }) {
       return selectState.get(documentName)?.data ?? null;
     },
     async store({ documentName, state, document }) {
@@ -187,7 +158,7 @@ export function createSqlitePersistence(
         );
         stored = cleaned;
       }
-      write(documentName, stored, encodeGuardCollected(document));
+      upsertState.run(documentName, stored);
       onStored(documentName, stored.byteLength);
     },
   });

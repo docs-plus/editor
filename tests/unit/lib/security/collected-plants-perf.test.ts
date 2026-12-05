@@ -3,17 +3,12 @@
  * however many runs an attacker writes. An earlier record of them, scanned
  * per run and per anchored item, made a 540 KB frame take ten seconds on
  * one Hocus process, stalling every document. Every check is now a binary
- * search; so are the guard's own runs, which the sync step 2 looks up per
- * collected struct.
+ * search, and the sync step 2 after them a plain encode.
  */
 import { describe, expect, it, spyOn } from "bun:test";
 
 import * as Y from "yjs";
 
-import {
-  MAX_GUARD_RUNS,
-  markGuardCollected,
-} from "@/lib/security/collected-plants";
 import { DocumentGuard } from "@/lib/security/hocus-document-guard";
 import { encodeStateWithoutPending } from "@/lib/security/sync-step2-pending";
 import {
@@ -88,9 +83,6 @@ describe("collected runs stay cheap (#421 review)", () => {
       const attack = anchoredOnRuns();
       const timed = async (frame: Uint8Array) => {
         const { server, send } = await guarded();
-        // The guard's record at its cap, under the writer's id.
-        for (let run = 0; run < MAX_GUARD_RUNS; run++)
-          markGuardCollected(server, WRITER, 4 * run + 1, 4 * run + 2);
         let started = performance.now();
         await send(setup);
         const recorded = performance.now() - started;

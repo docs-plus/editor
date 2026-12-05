@@ -1,5 +1,3 @@
-import * as decoding from "lib0/decoding";
-import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 /**
@@ -27,9 +25,9 @@ import * as Y from "yjs";
  * clocks as collected too (text typed into a paragraph and deleted with
  * it, offline or in one transaction), and any delete of a paragraph
  * collects what other people typed in it. So every collected struct counts
- * as a possible plant, but one: clocks the guard collected itself
- * ({@link markGuardCollected}: forged map entries, `map-entry-shape.ts`),
- * which honest device copies may re-send under a live map.
+ * as a possible plant, the ones the guard collects itself too (forged map
+ * entries, `map-entry-shape.ts`): an attacker can steer the guard into
+ * collecting someone's next clocks, so its own collections prove nothing.
  *
  * Over a collected struct:
  * - an update placing an item in a type that is live on the server
@@ -47,92 +45,14 @@ import * as Y from "yjs";
  *   offline copy); the session re-issues its clocks from there under a
  *   fresh client id and converges, the paragraph stays deleted.
  *
- * The server's sync step 2 leaves collected clocks out of its delete set
- * ({@link leavingCollectedOut}), except the guard's own. Honest copies
- * lose nothing: Yjs collects only what sits under a deleted item that
- * stays in the delete set, and deleting that deletes everything under it.
- *
- * The guard's runs are stored with the document (`hocus-persistence.ts`),
- * so they survive an unload and a restart. A document keeps at most
- * {@link MAX_GUARD_RUNS} of them; past that, further ones aren't kept and
- * count as possible plants (it fails closed).
+ * The server's sync step 2 leaves collected structs out of its delete
+ * set ({@link leavingCollectedOut}). Honest copies lose nothing: Yjs
+ * collects only what sits under a deleted item that stays in the delete
+ * set, and deleting that deletes everything under it. The one exception
+ * is a forged map entry the guard collected, held live by a device copy
+ * synced before #399 left pending structs out of sync step 2 (expired by
+ * 2026-12-16): that copy keeps it.
  */
-
-/** Runs of clocks the guard collected that one document keeps. */
-export const MAX_GUARD_RUNS = 1024;
-
-/** `[from0, to0, from1, to1, …]`: sorted, apart (touching runs merge). */
-type Runs = number[];
-
-/** Per document: run count, and per client, the guard's runs. */
-type GuardRuns = { count: number; byClient: Map<number, Runs> };
-
-const guardRuns = new WeakMap<Y.Doc, GuardRuns>();
-
-/** Index (in runs) of the first run that ends after `clock`. */
-function firstEndingAfter(runs: Runs, clock: number): number {
-  let low = 0;
-  let high = runs.length / 2;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (runs[middle * 2 + 1] <= clock) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-/**
- * Records that the guard collected `client`'s clocks `[from, to)` itself.
- * Ignored once the document holds {@link MAX_GUARD_RUNS} runs.
- */
-export function markGuardCollected(
-  document: Y.Doc,
-  client: number,
-  from: number,
-  to: number,
-): void {
-  if (to <= from) return;
-  let record = guardRuns.get(document);
-  if (!record) {
-    record = { count: 0, byClient: new Map() };
-    guardRuns.set(document, record);
-  }
-  const runs = record.byClient.get(client) ?? [];
-  // Runs that touch `[from, to)` merge into one.
-  const first = firstEndingAfter(runs, from - 1);
-  let last = first;
-  let start = from;
-  let end = to;
-  while (last * 2 < runs.length && runs[last * 2] <= end) {
-    start = Math.min(start, runs[last * 2]);
-    end = Math.max(end, runs[last * 2 + 1]);
-    last++;
-  }
-  const added = 1 - (last - first);
-  if (added > 0 && record.count >= MAX_GUARD_RUNS) return;
-  runs.splice(first * 2, (last - first) * 2, start, end);
-  record.count += added;
-  record.byClient.set(client, runs);
-}
-
-/** The first of `runs` ending after `clock`, and whether it holds it. */
-function guardRunAt(
-  runs: Runs | undefined,
-  clock: number,
-): { index: number; held: boolean } {
-  if (!runs) return { index: 0, held: false };
-  const index = firstEndingAfter(runs, clock);
-  return { index, held: index * 2 < runs.length && runs[index * 2] <= clock };
-}
-
-/** Whether the guard collected `client`'s `clock` itself. */
-export function isGuardCollected(
-  document: Y.Doc,
-  client: number,
-  clock: number,
-): boolean {
-  return guardRunAt(guardRuns.get(document)?.byClient.get(client), clock).held;
-}
 
 /** Collected structs passed over when looking for a run's start. */
 const MAX_WALK = 64;
@@ -202,10 +122,9 @@ function wroteSince(
 }
 
 /**
- * When the server holds `client`'s `clock` collected, and not by the
- * guard: the first clock of the collected structs around it (stopping at
- * an item, a clock the guard collected, or {@link MAX_WALK} structs back);
- * else null.
+ * When the server holds `client`'s `clock` collected: the first clock of
+ * the collected structs around it (stopping at an item, or {@link MAX_WALK}
+ * structs back); else null.
  */
 export function collectedRunStart(
   document: Y.Doc,
@@ -217,20 +136,13 @@ export function collectedRunStart(
   if (!structs) return null;
   let index = Y.findIndexSS(structs, clock);
   if (structs[index] instanceof Y.Item) return null;
-  const runs = guardRuns.get(document)?.byClient.get(client);
-  const guard = guardRunAt(runs, clock);
-  if (guard.held) return null;
   for (
     let walked = 0;
     walked < MAX_WALK && index > 0 && !(structs[index - 1] instanceof Y.Item);
     walked++
   )
     index--;
-  let start = structs[index].id.clock;
-  // The guard's run just before `clock` ends the collected clocks there.
-  if (runs && guard.index > 0)
-    start = Math.max(start, runs[(guard.index - 1) * 2 + 1]);
-  return start;
+  return structs[index].id.clock;
 }
 
 /** Where an item goes, as far as the server can tell. */
@@ -341,75 +253,19 @@ export function holdsCollected(document: Y.Doc): boolean {
 const gcDeleted = Object.getOwnPropertyDescriptor(Y.GC.prototype, "deleted");
 
 /**
- * `encode()` (synchronous) with every GC struct but the guard's left out
- * of the delete sets it writes. Yjs builds a delete set from each struct's
- * `deleted`, which a GC struct always answers true; it answers here
- * whether the guard collected all of its clocks.
+ * `encode()` (synchronous) with every GC struct left out of the delete
+ * sets it writes. Yjs builds a delete set from each struct's `deleted`,
+ * which a GC struct always answers true; it answers false here.
  */
-export function leavingCollectedOut<T>(document: Y.Doc, encode: () => T): T {
+export function leavingCollectedOut<T>(encode: () => T): T {
   if (!gcDeleted) return encode();
-  const byClient = guardRuns.get(document)?.byClient;
   Object.defineProperty(Y.GC.prototype, "deleted", {
     configurable: true,
-    get(this: Y.GC) {
-      const runs = byClient?.get(this.id.client);
-      const guard = guardRunAt(runs, this.id.clock);
-      return (
-        runs !== undefined &&
-        guard.held &&
-        runs[guard.index * 2 + 1] >= this.id.clock + this.length
-      );
-    },
+    get: () => false,
   });
   try {
     return encode();
   } finally {
     Object.defineProperty(Y.GC.prototype, "deleted", gcDeleted);
   }
-}
-
-/** The guard's runs for `document`, encoded to store, or null without any. */
-export function encodeGuardCollected(document: Y.Doc): Uint8Array | null {
-  const record = guardRuns.get(document);
-  if (!record || record.count === 0) return null;
-  const encoder = encoding.createEncoder();
-  encoding.writeVarUint(encoder, record.byClient.size);
-  for (const [client, runs] of record.byClient) {
-    encoding.writeVarUint(encoder, client);
-    encoding.writeVarUint(encoder, runs.length / 2);
-    let last = 0;
-    for (let run = 0; run < runs.length; run += 2) {
-      encoding.writeVarUint(encoder, runs[run] - last);
-      encoding.writeVarUint(encoder, runs[run + 1] - runs[run]);
-      last = runs[run + 1];
-    }
-  }
-  return encoding.toUint8Array(encoder);
-}
-
-/**
- * Adds stored runs ({@link encodeGuardCollected}) to `document`. Bytes that
- * don't decode are ignored: those clocks then count as possible plants.
- */
-export function restoreGuardCollected(
-  document: Y.Doc,
-  bytes: Uint8Array,
-): void {
-  const restored: [number, number, number][] = [];
-  try {
-    const decoder = decoding.createDecoder(bytes);
-    for (let clients = decoding.readVarUint(decoder); clients > 0; clients--) {
-      const client = decoding.readVarUint(decoder);
-      let last = 0;
-      for (let runs = decoding.readVarUint(decoder); runs > 0; runs--) {
-        const from = last + decoding.readVarUint(decoder);
-        last = from + decoding.readVarUint(decoder);
-        restored.push([client, from, last]);
-      }
-    }
-  } catch {
-    return;
-  }
-  for (const [client, from, to] of restored)
-    markGuardCollected(document, client, from, to);
 }
