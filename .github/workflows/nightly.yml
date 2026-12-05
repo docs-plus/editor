@@ -379,6 +379,11 @@ jobs:
           for path in / /library; do
             curl -sf -o /dev/null --max-time 120 "http://localhost:3000$path"
           done
+          # The off page answers 200 too: fail here, not in 23 test timeouts.
+          if curl -s --max-time 60 http://localhost:3000/library | grep -q "is turned off"; then
+            echo "::error::My documents is off: NEXT_PUBLIC_LIBRARY did not reach the dev server"
+            exit 1
+          fi
 
       - name: Run the mobile-webkit project
         run: >-

@@ -196,5 +196,7 @@ test("the Aa sheet's first frame after a tap, its chunk already fetched", async 
     Math.round(result),
     "ms",
   );
+  // budget() triples this on CI runners (about 190 ms there, 50–64 ms on an
+  // M-series Mac), so it catches a slowdown of about 2.5× or more, not drift.
   expect(result).toBeLessThanOrEqual(budget(BUDGET.aaSheetFirstFrame * SLACK));
 });

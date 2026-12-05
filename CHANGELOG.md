@@ -24,7 +24,7 @@ since the previous tag.
 - **Mobile perf:** the Aa sheet's first frame after a tap is CPU-bound
   (no request during the throttled taps); GitHub's runners measure about
   190 ms at 4× CPU against a 150 ms budget set on an M-series Mac, which
-  measures 55–90 ms. That budget is now scaled for CI with `budget()`
+  measures 50–64 ms. That budget is now scaled for CI with `budget()`
   (`tests/helpers/time-budget.ts`); the cold load's network-bound budgets
   are unchanged.
 
