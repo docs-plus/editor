@@ -25,6 +25,7 @@ import { yDocToProseMirror } from "@/lib/headless/headless-schema";
 import { stateLoads } from "@/lib/hocus-persistence";
 import { DocumentGuard } from "@/lib/security/hocus-document-guard";
 import { encodeStateWithoutPending } from "@/lib/security/sync-step2-pending";
+import { type OverlapHint, parseOverlapHint } from "@/lib/sync/overlap-hint";
 import {
   type Content,
   contentLength,
@@ -429,6 +430,14 @@ export async function guardedServer(
     document: server,
     documentName: FUZZ_DOCUMENT,
   } as never);
+  /** Overlap hints the guard sent, in order. */
+  const hints: OverlapHint[] = [];
+  const connection = {
+    sendStateless: (payload: string) => {
+      const hint = parseOverlapHint(payload);
+      if (hint) hints.push(hint);
+    },
+  };
   /** Sends `update` as one connection would: "ok" or the close reason. */
   const send = async (update: Uint8Array, origin?: unknown) => {
     try {
@@ -437,7 +446,7 @@ export async function guardedServer(
         update: syncFrame(FUZZ_DOCUMENT, update),
         requestHeaders: new Headers(),
         document: server,
-        connection: {},
+        connection,
       } as never);
     } catch (error) {
       return (error as { reason?: string }).reason ?? String(error);
@@ -445,7 +454,7 @@ export async function guardedServer(
     Y.applyUpdate(server, update, origin);
     return "ok";
   };
-  return { server, send };
+  return { server, send, hints };
 }
 
 /** Silences the guard's logs; returns the restore. */
