@@ -18,8 +18,9 @@
  * Not idempotent: it assumes one writer per document. Two fills of one
  * table under two client ids are two sets of cells, so:
  * - With Redis (`HOCUS_REDIS=1`), another instance may hold the document
- *   open while this one loads it, so `scripts/hocus-server.ts` doesn't
- *   call this at all.
+ *   open while this one loads it, so `scripts/hocus-server.ts` calls this
+ *   only when `HOCUS_TABLE_FILL_ON_LOAD=1` says there is one instance
+ *   (production; off by default with Redis).
  * - If Hocus stops after clients have the fill but before it stores it
  *   (its store is debounced), the next load fills the stored table again
  *   and those clients send theirs back: each filled row then holds its new

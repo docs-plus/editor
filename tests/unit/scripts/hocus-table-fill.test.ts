@@ -3,7 +3,8 @@
  * (`TABLE_FILL_CLIENT_MAX_BYTES`) once, when the document loads, under its
  * own client id, before any client syncs (#423), leaves a smaller one to
  * the editor, and skips a fill past its share of the room under the size
- * cap, with a log line.
+ * cap, with a log line. With Redis on (more than one Hocus may write a
+ * document) it fills nothing.
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
@@ -43,14 +44,17 @@ const servers: SpawnedHocus[] = [];
 const sockets: HocuspocusProviderWebsocket[] = [];
 const providers: HocuspocusProvider[] = [];
 
-afterEach(async () => {
+/** Closes this test's clients and stops its servers. */
+async function stopAll() {
   for (const provider of providers.splice(0)) provider.destroy();
   for (const socket of sockets.splice(0)) socket.destroy();
   for (const server of servers.splice(0)) {
     await server.stop();
     rmSync(path.dirname(server.dbPath), { recursive: true, force: true });
   }
-});
+}
+
+afterEach(stopAll);
 
 async function waitFor(condition: () => boolean, what: string) {
   const deadline = Date.now() + WAIT_MS;
@@ -238,6 +242,92 @@ describe("hocus-server table fill on load (#423)", () => {
       await server.stop();
       expect(server.logs()).not.toContain("[hocus] filled");
       expect(server.stderr()).not.toContain("table_fill_skipped");
+    },
+    TIMEOUT_MS,
+  );
+
+  /** A Redis of this test's own, on a free port, or null without one. */
+  async function startRedis(): Promise<{ port: number; stop(): void } | null> {
+    const bin = Bun.which("redis-server");
+    if (!bin) return null;
+    const probe = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { data() {} },
+    });
+    const { port } = probe;
+    probe.stop(true);
+    const proc = Bun.spawn(
+      [bin, "--port", String(port), "--save", "", "--appendonly", "no"],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    const deadline = Date.now() + WAIT_MS;
+    for (;;) {
+      try {
+        const socket = await Bun.connect({
+          hostname: "127.0.0.1",
+          port,
+          socket: { data() {} },
+        });
+        socket.end();
+        break;
+      } catch {
+        if (Date.now() > deadline) {
+          proc.kill();
+          throw new Error("timed out: redis up");
+        }
+        await Bun.sleep(20);
+      }
+    }
+    return { port, stop: () => proc.kill() };
+  }
+
+  it.skipIf(!Bun.which("redis-server"))(
+    "fills nothing on load with Redis on (more than one writer may hold a document) unless told to, and says so",
+    async () => {
+      const redis = await startRedis();
+      if (!redis) return;
+      try {
+        const name = crypto.randomUUID();
+        const dbPath = seed([[name, raggedDoc(700)]]);
+        const server = await spawnHocus({
+          DB_PATH: dbPath,
+          MAX_DOC_SIZE_BYTES: String(MAX_DOC_SIZE_BYTES),
+          HOCUS_REDIS: "1",
+          HOCUS_REDIS_HOST: "127.0.0.1",
+          HOCUS_REDIS_PORT: String(redis.port),
+        });
+        servers.push(server);
+        expect(server.logs()).toContain(
+          "[hocus] ragged table fill on load is off",
+        );
+        const client = await connect(server, name);
+        expect(rowWidths(client.document).slice(1)).toEqual(
+          Array.from({ length: 700 }, () => 1),
+        );
+        await server.stop();
+        expect(server.logs()).not.toContain("[hocus] filled");
+
+        // Production runs Redis with one instance and turns it on.
+        const single = crypto.randomUUID();
+        const onDb = seed([[single, raggedDoc(700)]]);
+        const on = await spawnHocus({
+          DB_PATH: onDb,
+          MAX_DOC_SIZE_BYTES: String(MAX_DOC_SIZE_BYTES),
+          HOCUS_REDIS: "1",
+          HOCUS_REDIS_HOST: "127.0.0.1",
+          HOCUS_REDIS_PORT: String(redis.port),
+          HOCUS_TABLE_FILL_ON_LOAD: "1",
+        });
+        servers.push(on);
+        expect(on.logs()).not.toContain("table fill on load is off");
+        const filled = await connect(on, single);
+        expect(rowWidths(filled.document).every((n) => n === 2)).toBe(true);
+      } finally {
+        // Hocus first: one whose Redis is gone hangs on its way out.
+        await stopAll();
+        redis.stop();
+      }
     },
     TIMEOUT_MS,
   );
