@@ -19,6 +19,7 @@ import {
   type BacklinkSource,
   MAX_BACKLINKS,
 } from "@/lib/platform/backlinks";
+import { isNewDocumentId } from "@/lib/platform/document-id";
 import type {
   DocumentEntry,
   FolderEntry,
@@ -169,10 +170,19 @@ export class MemoryDocumentIndex implements LibraryIndex, BacklinkSource {
   }
 
   create(init?: {
+    id?: string;
     title?: string;
     folderId?: string | null;
   }): DocumentEntry | null {
     if (!this.writable()) return null;
+    const id = init?.id;
+    if (
+      id !== undefined &&
+      (!isNewDocumentId(id) ||
+        this.items.some((item) => item.id === id) ||
+        this.trashBin.has(id))
+    )
+      return null;
     const folderId = init?.folderId ?? null;
     if (folderId !== null && !this.folders.some((f) => f.id === folderId)) {
       return null;
@@ -180,7 +190,7 @@ export class MemoryDocumentIndex implements LibraryIndex, BacklinkSource {
     const now = Date.now();
     const entry = inFolder(
       {
-        id: crypto.randomUUID(),
+        id: id ?? crypto.randomUUID(),
         title: init?.title ?? "Untitled",
         createdAt: now,
         modifiedAt: now,

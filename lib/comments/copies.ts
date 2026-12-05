@@ -53,22 +53,39 @@ export function countThreadsInState(state: Uint8Array): number {
   }
 }
 
+/**
+ * Appends a clone of `source`'s document fragment to `target`'s, in one
+ * transaction with `origin`: the content as it reads now, without its
+ * history (deleted items), its comments or any other shared type. The
+ * clones are written under `target`'s own client id.
+ */
+export function cloneDocumentInto(
+  source: Y.Doc,
+  target: Y.Doc,
+  origin: unknown = null,
+): void {
+  if (!source.share.has(DOCUMENT_FRAGMENT)) return;
+  const children = source
+    .getXmlFragment(DOCUMENT_FRAGMENT)
+    .toArray()
+    // The editor writes elements and text only, never hooks.
+    .flatMap((child) =>
+      child instanceof Y.XmlElement || child instanceof Y.XmlText
+        ? [child.clone()]
+        : [],
+    );
+  if (children.length === 0) return;
+  target.transact(() => {
+    const fragment = target.getXmlFragment(DOCUMENT_FRAGMENT);
+    fragment.insert(fragment.length, children);
+  }, origin);
+}
+
 /** `doc`'s document fragment, alone, in a new Y.Doc's state. */
 export function documentOnlyState(doc: Y.Doc): Uint8Array {
   const copy = new Y.Doc();
   try {
-    if (doc.share.has(DOCUMENT_FRAGMENT)) {
-      const children = doc
-        .getXmlFragment(DOCUMENT_FRAGMENT)
-        .toArray()
-        // The editor writes elements and text only, never hooks.
-        .flatMap((child) =>
-          child instanceof Y.XmlElement || child instanceof Y.XmlText
-            ? [child.clone()]
-            : [],
-        );
-      copy.getXmlFragment(DOCUMENT_FRAGMENT).insert(0, children);
-    }
+    cloneDocumentInto(doc, copy);
     return Y.encodeStateAsUpdate(copy);
   } finally {
     copy.destroy();
