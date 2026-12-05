@@ -14,6 +14,7 @@ import {
 } from "@/tests/helpers/share-secrets";
 import {
   createTempDbPath,
+  openOperatorDb,
   type SpawnedHocus,
   spawnHocus,
 } from "@/tests/helpers/spawn-hocus";
@@ -488,7 +489,7 @@ describe("hocus-server abuse handling (P4.2e)", () => {
       expect(report.status).toBe(202);
 
       // The operator's tool runs in its own process against the same file.
-      const db = new Database(server.dbPath);
+      const db = openOperatorDb(server.dbPath);
       const lines: string[] = [];
       const io = {
         out: (l: string) => lines.push(l),
@@ -521,7 +522,7 @@ describe("hocus-server abuse handling (P4.2e)", () => {
         "removed",
       );
 
-      const again = new Database(server.dbPath);
+      const again = openOperatorDb(server.dbPath);
       try {
         expect(runShareAdmin(again, ["restore", shareId], baseDir, io)).toBe(0);
       } finally {

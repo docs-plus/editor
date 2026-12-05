@@ -223,6 +223,12 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+    # The dark surfaces the chromium suite tests, built as CI's e2e shards
+    # build them (ci.yml `e2e-env`): the /s/ share view here, My documents
+    # (`NEXT_PUBLIC_LIBRARY=1`) on `make dev` below. Without them every
+    # library and share spec failed on a page that isn't there.
+    env:
+      NEXT_PUBLIC_SHARES: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -242,7 +248,7 @@ jobs:
 
       - name: Start dev servers
         run: |
-          make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          NEXT_PUBLIC_LIBRARY=1 make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
           for _ in $(seq 1 120); do
             if curl -s -o /dev/null http://127.0.0.1:1234 &&
               curl -sf -o /dev/null http://localhost:3000/; then
@@ -250,9 +256,14 @@ jobs:
             fi
             sleep 1
           done
-          for path in / /about /privacy /offline; do
+          for path in / /about /privacy /offline /library; do
             curl -sf -o /dev/null --max-time 120 "http://localhost:3000$path"
           done
+          # Fail fast rather than time out every library spec.
+          if curl -s --max-time 60 http://localhost:3000/library | grep -q "is turned off"; then
+            echo "::error::My documents is off: start make dev with NEXT_PUBLIC_LIBRARY=1"
+            exit 1
+          fi
 
       # Two workers: on a loaded machine, more Firefox workers timed out
       # focus and menu specs that pass on their own.

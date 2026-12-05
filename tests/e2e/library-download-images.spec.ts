@@ -36,13 +36,14 @@ async function pasteImage(page: Page): Promise<void> {
     const data = new DataTransfer();
     if (blob)
       data.items.add(new File([blob], "blue.png", { type: "image/png" }));
-    target.dispatchEvent(
-      new ClipboardEvent("paste", {
-        clipboardData: data,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    // Gecko's ClipboardEvent constructor drops `clipboardData`
+    // (helpers/clipboard-event.ts): attach it as an own property.
+    const pasteEvent = new ClipboardEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(pasteEvent, "clipboardData", { value: data });
+    target.dispatchEvent(pasteEvent);
   });
 }
 
