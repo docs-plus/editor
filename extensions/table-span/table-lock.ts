@@ -15,6 +15,8 @@
  * - prosemirror-tables' own key, mouse, paste and fix-up handlers, and
  *   column resizing, stand aside, so the browser and ProseMirror move the
  *   caret as in any text;
+ * - its `fixTables` also leaves a table whose column widths alone need
+ *   fixing past the guard's limit (not ragged, not locked) as stored;
  * - a locked table shows a short note (`LockedTableView`).
  *
  * Typing in a ragged table's cells works as anywhere else.
@@ -37,9 +39,14 @@ import {
 import type { EditorView } from "@tiptap/pm/view";
 
 import { t } from "@/lib/i18n/t-core";
-import { isRagged } from "@/lib/table-fill";
+import { isLargeFill, isRagged } from "@/lib/table-fill";
 
-import { changedDescendants, fromYjs, isLockedTable } from "./table-span-guard";
+import {
+  changedDescendants,
+  fromYjs,
+  isLockedTable,
+  tableSpanGuardKey,
+} from "./table-span-guard";
 
 const isTable = (node: PMNode) => node.type.spec.tableRole === "table";
 
@@ -183,13 +190,11 @@ function lockTableEditing(plugin: Plugin): Plugin {
     appendTransaction(transactions, oldState, state) {
       if (raggedAtSelection(state)) return leaveCells(state);
       const remote = transactions.some(fromYjs);
+      const skip =
+        remote || leavesAsStored(oldState.doc, state.doc, maxFill(state));
       return (
-        append?.call(
-          plugin,
-          transactions,
-          remote || changesRagged(oldState.doc, state.doc) ? state : oldState,
-          state,
-        ) ?? null
+        append?.call(plugin, transactions, skip ? state : oldState, state) ??
+        null
       );
     },
   });
@@ -207,16 +212,22 @@ function leaveCells(state: EditorState): Transaction | null {
   return state.tr.setSelection(TextSelection.near(inside));
 }
 
+/** The guard's fill limit in `state` (`TableSpanGuard`'s `maxFillBytes`). */
+const maxFill = (state: EditorState): number | undefined =>
+  tableSpanGuardKey.get(state)?.spec.maxFillBytes;
+
 /**
- * Whether a table that changed from `old` to `cur` is still ragged: one
- * `TableSpanGuard` left as stored. prosemirror-tables would fill it, one
- * step per short row.
+ * Whether a table that changed from `old` to `cur` is one `TableSpanGuard`
+ * left as stored: still ragged, or with column widths to set past `max`.
+ * prosemirror-tables would fix it a step per short row or per cell (52 s
+ * for 3,000 widths), and write that past the editor's share; Hocus sets
+ * them on load (`lib/table-fill-load.ts`).
  */
-function changesRagged(old: PMNode, cur: PMNode): boolean {
+function leavesAsStored(old: PMNode, cur: PMNode, max?: number): boolean {
   let found = false;
   changedDescendants(old, cur, 0, (node) => {
     if (found || node.isTextblock || node.isLeaf) return false;
-    found = ragged(node);
+    found = isTable(node) && (isRagged(node) || isLargeFill(node, max));
     return !found;
   });
   return found;

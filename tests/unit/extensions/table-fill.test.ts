@@ -41,6 +41,7 @@ import {
   isRagged,
   TABLE_FILL_CELL_BYTES,
   TABLE_FILL_CLIENT_MAX_BYTES,
+  TABLE_FILL_PATCH_BYTES,
 } from "@/lib/table-fill";
 import { fillRaggedTables } from "@/lib/table-fill-load";
 import {
@@ -715,10 +716,47 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
       expect(editor.view.dom.querySelector(".table-locked-note")).toBeNull();
       editor.commands.setTextSelection(at(editor, "c5", 1));
       expect(editor.can().addRowAfter()).toBe(true);
-      // prosemirror-tables sets the widths with the next change, as on main.
+      // No window sets widths past the limit (prosemirror-tables would, a
+      // step per cell): they stay as stored, for Hocus to set on load.
       type(editor, "y");
-      expect(fillSize(firstTable(editor.state.doc))).toBeNull();
+      expect(
+        fillBytes(
+          fillSize(firstTable(editor.state.doc)) ?? { cells: 0, patched: 0 },
+        ),
+      ).toBe(30 * TABLE_FILL_PATCH_BYTES);
       expect(editor.state.doc.textContent).toContain("cy5");
+    });
+
+    it("types at once in a table whose column widths alone disagree, past the limit (3,000 rows)", async () => {
+      // A header's width over 3,000 one-cell rows without one: 3,000
+      // width fixes, 144 KB, past the editor's 64 KiB. prosemirror-tables'
+      // `fixTables` set them a step per cell on each keystroke there: 52 s.
+      const rows: (CellSpec | string)[][] = [
+        [{ text: "h", header: true, colwidth: [100] }],
+      ];
+      for (let i = 0; i < 3000; i += 1) rows.push([`r${i}`]);
+      const ydoc = seeded(docWith(table(...rows), paragraph("tail")));
+      const { editor, updates } = await open(ydoc);
+      const size = fillSize(firstTable(editor.state.doc));
+      expect(size).toEqual({ cells: 0, patched: 3000, ragged: false });
+      const times: number[] = [];
+      editor.commands.setTextSelection(at(editor, "r2999", 1));
+      for (const key of ["x", "y", "z"]) {
+        const start = performance.now();
+        type(editor, key);
+        times.push(performance.now() - start);
+      }
+      console.log(
+        `3,000 rows, widths only: keystrokes ${times.map((t) => t.toFixed(1)).join(", ")} ms`,
+      );
+      expect(Math.min(...times)).toBeLessThan(budget(250));
+      expect(editor.state.doc.textContent).toContain("rxyz2999");
+      // The widths stay as stored: no window writes them past the limit.
+      expect(fillSize(firstTable(editor.state.doc))).toEqual(size);
+      expect(Math.max(...updates.map((u) => u.byteLength))).toBeLessThan(500);
+      expect(isLockedTable(editor.state, firstTable(editor.state.doc))).toBe(
+        false,
+      );
     });
 
     it("shows a note, which goes once Hocus fills the table", async () => {

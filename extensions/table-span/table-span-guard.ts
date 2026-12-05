@@ -551,8 +551,9 @@ export const tableSpanGuardKey = new PluginKey("tableSpanGuard");
 /**
  * Whether `table`, in an editor with the guard (`state`), is locked: its
  * shape needs a fill (`isRagged`) past the guard's `maxFillBytes`, so it
- * stays as stored. A large fill of column widths only locks nothing:
- * prosemirror-tables sets them with the window's next change there.
+ * stays as stored. A large fill of column widths only locks nothing: the
+ * widths stay as stored (`table-lock.ts` keeps prosemirror-tables from
+ * setting them) until Hocus sets them on load.
  */
 export function isLockedTable(state: EditorState, table: PMNode): boolean {
   const max = tableSpanGuardKey.get(state)?.spec.maxFillBytes;
