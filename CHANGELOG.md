@@ -9,6 +9,16 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Dependencies: DOMPurify 3.5 and cross-spawn 7.1.1 for two high advisories
+
+- **DOMPurify 3.4.17 → 3.5.0** (GHSA-hrxw-jjj6-2g2j): a nested `<form>`
+  could make a template expression reassemble when `SAFE_FOR_TEMPLATES`
+  output is parsed again. TinyDocy doesn't use `SAFE_FOR_TEMPLATES` (it
+  sanitizes Mermaid SVG), but `bun audit --audit-level=high` fails every
+  PR until the version moves. The floor in `package.json` is now `^3.5.0`.
+- **cross-spawn 7.1.0 → 7.1.1** (GHSA-w3gc-668g-rf8f, command injection on
+  Windows), a dev-only dependency of ESLint and shadcn; lockfile only.
+
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 
 #### Security
