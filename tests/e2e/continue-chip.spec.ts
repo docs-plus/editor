@@ -468,12 +468,12 @@ test.describe("continue where you left off", () => {
     expect(errors).toEqual([]);
   });
 
-  test("axe: no serious issue in light and dark; forced colours keep a border", async ({
-    browser,
-  }) => {
-    for (const theme of ["light", "dark"] as const) {
-      const context = await browser.newContext();
-      const page = await context.newPage();
+  // One test per theme: each is a full open, leave and reopen (about 15 s
+  // in Gecko), so both in one test ran past the 30 s budget in Firefox.
+  for (const theme of ["light", "dark"] as const) {
+    test(`axe: no serious issue (${theme})${theme === "light" ? "; forced colours keep a border" : ""}`, async ({
+      page,
+    }) => {
       await setTheme(page, theme);
       const docId = newDocId();
       await open(page, docId, sectionsDoc(30));
@@ -488,9 +488,8 @@ test.describe("continue where you left off", () => {
           .evaluate((el) => getComputedStyle(el).borderTopStyle);
         expect(border).toBe("solid");
       }
-      await context.close();
-    }
-  });
+    });
+  }
 });
 
 test.describe("continue where you left off: phone", () => {

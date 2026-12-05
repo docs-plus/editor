@@ -110,6 +110,20 @@ export const testSafeStorage =
       }
     : null;
 
+/**
+ * Test builds only: a join that never synced dials once
+ * `globalThis.__tinydocyJoinHold` (a promise a spec sets through
+ * `app.evaluate`) settles, so the spec sees the first-sync skeleton on
+ * every run, not only when the runner is slow (`share-join.spec.ts`).
+ * Folds to `null` in the release flavor, like {@link testHooks}.
+ */
+export const joinSyncHold =
+  typeof __TINYDOCY_TEST_HOOKS__ === "undefined" || __TINYDOCY_TEST_HOOKS__
+    ? (): Promise<void> | undefined =>
+        (globalThis as { __tinydocyJoinHold?: Promise<void> })
+          .__tinydocyJoinHold
+    : null;
+
 /** Test builds only: lets Playwright read main's diagnostics ring. */
 export function exposeDiagnostics(ring: unknown): void {
   if (typeof __TINYDOCY_TEST_HOOKS__ === "undefined" || __TINYDOCY_TEST_HOOKS__)

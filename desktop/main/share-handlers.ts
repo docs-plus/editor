@@ -36,6 +36,7 @@ import type {
   ShareStateValue,
 } from "../shared/ipc-contract";
 import { precheckRefusal } from "../shared/share-precheck";
+import type { RemoteRow } from "../storage/engine/remotes";
 import type { SafeFields } from "./diagnostics";
 import { errorCodeOf, type StorageCall } from "./doc-handlers";
 import { parseIdentityJson, validIdentity } from "./identity-handlers";
@@ -95,6 +96,12 @@ export type ShareHandlerDeps = {
   notifyStopped?: (docId: string) => void;
   log?: (event: string, fields?: SafeFields) => void;
   now?: () => number;
+  /**
+   * Test builds only (`test-hooks.ts` `joinSyncHold`): what a join that
+   * never synced waits for before it may dial, so a spec holds the window
+   * on its first-sync skeleton for as long as it needs.
+   */
+  holdFirstJoinSync?: () => Promise<void> | undefined;
 };
 
 /**
@@ -139,6 +146,20 @@ export class ConsentBroker {
     if (!request) return fail("forbidden");
     return request.answer(value);
   }
+}
+
+/**
+ * A joined share that never stored anything from the server (P4.5): it
+ * syncs before it may be seeded or renamed. Main knows it from the row
+ * itself (`received`, the document's first `remote` append), never from
+ * the document's size: the schema stamp is stored before any sync.
+ */
+export function awaitsFirstSync(row: RemoteRow): boolean {
+  return (
+    !row.owner &&
+    (row.status === "live" || row.status === "view_only") &&
+    !row.received
+  );
 }
 
 const fromShare = <T, U>(
@@ -512,16 +533,11 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     state: byDoc(async (docId): Promise<IpcResult<ShareStateValue>> => {
       const row = await deps.call("getRemote", { docId });
       if (!row) return ok(null);
-      // Joined but never received content: it syncs before it may seed.
-      const joining =
-        !row.owner &&
-        (row.status === "live" || row.status === "view_only") &&
-        (await deps.call("shareSize", { docId })).docBytes === 0;
       return ok({
         shareId: row.shareId,
         role: row.role,
         owner: row.owner,
-        status: joining ? "joining" : row.status,
+        status: awaitsFirstSync(row) ? "joining" : row.status,
         statusReason: row.statusReason,
       });
     }),
@@ -529,9 +545,13 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
     links: byDoc(async (docId) =>
       fromShare(await deps.service.links(docId), (links) => links),
     ),
-    connection: byDoc(async (docId) =>
-      fromShare(await deps.service.connection(docId), (value) => value),
-    ),
+    connection: byDoc(async (docId) => {
+      if (deps.holdFirstJoinSync) {
+        const row = await deps.call("getRemote", { docId });
+        if (row && awaitsFirstSync(row)) await deps.holdFirstJoinSync();
+      }
+      return fromShare(await deps.service.connection(docId), (value) => value);
+    }),
     // The new share is pending: the window uploads and commits it (P4.4b).
     reset: byDoc(async (docId) =>
       fromShare(await deps.service.resetLink(docId), (value) => value),

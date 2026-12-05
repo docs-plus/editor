@@ -51,6 +51,11 @@ export const ERROR_CODES = {
   live_share: { retryable: false },
   /** The person chose Cancel in a prompt: nothing to report. */
   cancelled: { retryable: false },
+  /**
+   * A joined document that hasn't received anything from the server yet
+   * (P4.5): it can't be renamed, since its title is still coming.
+   */
+  awaiting_first_sync: { retryable: false },
 } as const satisfies Record<string, { retryable: boolean }>;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

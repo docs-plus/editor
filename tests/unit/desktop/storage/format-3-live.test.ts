@@ -128,6 +128,7 @@ describe("remotes", () => {
       statusReason: null,
       createdAt: clock.now,
       modifiedAt: clock.now,
+      received: false,
     });
     expect(JSON.stringify(library.getRemote(id))).not.toContain("secret");
     expect(library.findRemote(SERVER, SHARE)).toEqual({
@@ -149,6 +150,33 @@ describe("remotes", () => {
       owner: sealed(2),
     });
     expect(library.listRemotes().map((r) => r.docId)).toEqual([id]);
+  });
+
+  test("received: only an update from the server counts (P4.5, #440 review)", () => {
+    const { id } = library.createDoc();
+    library.putRemote(
+      sharedInput(id, {
+        secrets: { edit: sealed(1), view: null, owner: null },
+      }),
+    );
+    library.load(id, "w");
+    // A join's window stores the schema stamp (a migration) and maybe a
+    // local edit before its first sync: neither is the server's content.
+    library.append(id, "w", {
+      origin: "migration",
+      update: Y.encodeStateAsUpdate(new Y.Doc()),
+      schemaTo: 1,
+    });
+    type(id, new Y.Doc(), "mine");
+    expect(library.getRemote(id)?.received).toBe(false);
+    const server = new Y.Doc();
+    server.getText("t").insert(0, "Q4 plan");
+    library.append(id, "w", {
+      origin: "remote",
+      update: Y.encodeStateAsUpdate(server),
+    });
+    expect(library.getRemote(id)?.received).toBe(true);
+    expect(library.listRemotes()[0]?.received).toBe(true);
   });
 
   test("a reset replaces the row but keeps when it was first shared", () => {

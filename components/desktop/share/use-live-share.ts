@@ -11,7 +11,11 @@
  *   or sets state for the next one.
  * - `online` / `offline` events reach the driver (NAV_ONLINE / NAV_OFFLINE).
  * - Cancel aborts the upload; if the commit already went through, it says
- *   so honestly instead of claiming nothing was published.
+ *   so honestly instead of claiming nothing was published. During a join
+ *   (before its first sync) Cancel gives the join up (`JOIN_CANCELLED`):
+ *   this device leaves the share, and a copy that never received anything
+ *   goes to `onJoinCancelled` (the shell moves it to Trash); one that holds
+ *   text stays here as a Local document.
  * - The Hocus provider is `import()`ed only when a document goes live.
  * - Images (P4.4d): a share uploads them first, with progress on the chip
  *   (`share.assetProgress`); while live, every sync and every local edit
@@ -25,9 +29,10 @@ import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import type { LiveAssets } from "@/lib/assets/live-assets";
 import type { LiveShareDeps } from "@/lib/platform/desktop/live-share";
 import type { DocSession } from "@/lib/platform/doc-session";
-import { LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";
+import { isJoining, LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";
 import type { SyncDriver } from "@/lib/sync/sync-driver";
 import { getUserIdentity } from "@/lib/user-identity";
+import { EDITOR_FRAGMENT_NAME } from "@/lib/yjs-mark-migration";
 
 export type ManageAction = "reset" | "viewOnly" | "stop";
 
@@ -101,6 +106,11 @@ export function useLiveShare(
   onOpen?: (id: string) => void,
   /** The window's live image fetcher (P4.4d). */
   liveAssets?: LiveAssets,
+  /**
+   * A join was cancelled before anything arrived: this device left the
+   * share and the copy is empty. The shell leaves it (Trash, the library).
+   */
+  onJoinCancelled?: (docId: string) => void,
 ): LiveShare {
   const [enabled, setEnabled] = useState(false);
   const [serverOff, setServerOff] = useState(false);
@@ -117,6 +127,11 @@ export function useLiveShare(
   const upload = useRef<AbortController | null>(null);
   /** Moves on with every document change: late answers check it. */
   const generation = useRef(0);
+  /**
+   * A Cancel of a join is running: leaving Joining doesn't mark the
+   * document synced, because an empty copy is left, never seeded.
+   */
+  const cancellingJoin = useRef(false);
 
   const stopDriver = useCallback(() => {
     driver.current?.stop();
@@ -264,7 +279,8 @@ export function useLiveShare(
           if (value.kind === "live" && value.connection === "online")
             edits.clear();
           // A join's first sync is over: the document may be seeded now.
-          if (flow.leftJoining(previous, value)) session.markSynced?.(docId);
+          if (flow.leftJoining(previous, value) && !cancellingJoin.current)
+            session.markSynced?.(docId);
           previous = value;
           // View-only refuses edits in the editor too (#323 review).
           session.setReadOnly?.(
@@ -281,6 +297,10 @@ export function useLiveShare(
             // what this computer lacks, in document order (spec §5.2, §5.3).
             onSynced: (role) => {
               if (generation.current !== mine) return;
+              // Any sync confirms the document, not only one that leaves
+              // Joining. Main reports Joining until the server's first
+              // update arrives, so this only repeats that confirmation.
+              session.markSynced?.(docId);
               if (role === "edit") void reconcile(true);
               liveAssets?.reconnected(docId);
               liveAssets?.prefetch(docId, flow.collectAssetRefs(live.doc));
@@ -330,6 +350,7 @@ export function useLiveShare(
 
   useEffect(() => {
     const mine = ++generation.current;
+    cancellingJoin.current = false;
     setEnabled(false);
     setResolved(false);
     retries.current = 0;
@@ -521,6 +542,46 @@ export function useLiveShare(
     setState(LOCAL);
   }, [bridge, docId, goLive, quiesce, session]);
 
+  /**
+   * Cancel during a join (the chip, or the first-sync skeleton): the
+   * reducer's own way out (`JOIN_CANCELLED`, which closes the socket),
+   * then this device leaves the share. If main can't forget it, the join
+   * goes on as it was.
+   */
+  const cancelJoin = useCallback(async () => {
+    const running = driver.current;
+    if (!bridge || !docId || !running || !isJoining(running.getState())) return;
+    const mine = generation.current;
+    cancellingJoin.current = true;
+    try {
+      running.dispatch({ type: "JOIN_CANCELLED" });
+      await quiesce();
+      if (generation.current !== mine) return;
+      const left = await bridge.invoke("share.stopSyncing", { docId });
+      if (generation.current !== mine) return;
+      if (!left.ok) {
+        setNotice("Couldn't cancel joining. Try again.");
+        cancellingJoin.current = false;
+        await goLive(mine);
+        return;
+      }
+      setState(LOCAL);
+      const handle = session.open(docId);
+      const empty =
+        handle.doc.getXmlFragment(EDITOR_FRAGMENT_NAME).length === 0;
+      handle.release();
+      if (empty && onJoinCancelled) {
+        onJoinCancelled(docId);
+        return;
+      }
+      // Text from before this build's skeleton: kept here, as Local.
+      session.markSynced?.(docId);
+      setNotice("Stopped joining. Your copy is kept here as a Local document.");
+    } finally {
+      if (generation.current === mine) cancellingJoin.current = false;
+    }
+  }, [bridge, docId, goLive, onJoinCancelled, quiesce, session]);
+
   return {
     enabled,
     serverOff,
@@ -535,7 +596,10 @@ export function useLiveShare(
       if (forkId) onOpen?.(forkId);
     },
     share: () => void share(),
-    cancel: () => upload.current?.abort(),
+    cancel: () => {
+      if (upload.current) upload.current.abort();
+      else void cancelJoin();
+    },
     copyLink: () => void copyLink(),
     manage: (action) => void manage(action),
     retry: () => driver.current?.dispatch({ type: "RETRY_NOW" }),

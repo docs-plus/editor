@@ -156,7 +156,9 @@ export function retryWhileReleasing(
  * rename edits it through the session, on the window's open copy or on
  * one opened just for this (released at once; the session saves and
  * closes it a second later). A document another window holds is renamed
- * by that window ({@link renameAcrossWindows}).
+ * by that window ({@link renameAcrossWindows}). A join that hasn't synced
+ * is refused (`awaiting_first_sync`): a title heading of its own would
+ * land beside the shared one (P4.5, #440 review).
  */
 export function renameThroughSession(
   session: DocSession,
@@ -166,9 +168,14 @@ export function renameThroughSession(
     const { handle, ok, code } = await loadThrough(session, id);
     if (!ok) throw Object.assign(new Error(`rename: ${code}`), { code });
     try {
-      if (handle.getState().readOnlyReason)
+      const state = handle.getState();
+      if (state.readOnlyReason)
         throw Object.assign(new Error("rename: read only"), {
           code: "library_read_only",
+        });
+      if (!state.authoritative)
+        throw Object.assign(new Error("rename: before the first sync"), {
+          code: "awaiting_first_sync",
         });
       setTitle(handle.doc, title);
       await handle.flush();
@@ -345,7 +352,9 @@ export function reportLibraryError(error: unknown, op: string): void {
   announce(
     op === "reload"
       ? "Couldn't update the library. It may be out of date for a moment."
-      : "Couldn't save that change to your library. Try again in a moment.",
+      : code === "awaiting_first_sync"
+        ? "This live document hasn't arrived yet. Rename it once it opens."
+        : "Couldn't save that change to your library. Try again in a moment.",
   );
 }
 

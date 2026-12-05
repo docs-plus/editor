@@ -35,6 +35,7 @@ export const TEST_HOOK_MARKERS = [
   "TINYDOCY_TEST_STRANDED_THREAD",
   "TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS",
   "WITH RECURSIVE c(x)",
+  "__tinydocyJoinHold",
 ] as const;
 
 /** The test-hook markers `code` still contains. */
