@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type * as Y from "yjs";
 
 import { trackEvent } from "@/lib/analytics";
 import { MAX_TABS_PER_CLIENT, PLAYGROUND_ID } from "@/lib/constants";
@@ -15,6 +16,7 @@ import {
   persistActiveTabId,
   resolveActiveTabId,
 } from "@/lib/tab-api";
+import type { CopyOutcome } from "@/lib/tab-copy";
 import type { Tab } from "@/lib/tab-entry";
 import type { RestorableTab, TabList } from "@/lib/tab-restore";
 
@@ -23,6 +25,8 @@ export type { RestorableTab } from "@/lib/tab-restore";
 
 /** Undo and restore live in a lazy chunk, fetched on the first close. */
 const loadTabRestore = () => import("@/lib/tab-restore");
+/** Copy to a new document, fetched when someone asks for a copy (#431). */
+const loadTabCopy = () => import("@/lib/tab-copy");
 
 export interface UseSyncedTabsReturn {
   ready: boolean;
@@ -34,6 +38,8 @@ export interface UseSyncedTabsReturn {
   closeTab: (id: string) => void;
   closeAllTabs: () => void;
   restoreTabs: (tabs: readonly RestorableTab[]) => Promise<void>;
+  /** Copies tab `id`'s content (`doc`) into a new tab and opens it. */
+  copyToNewTab: (id: string, doc: Y.Doc) => Promise<CopyOutcome>;
   reorderTab: (id: string, targetIndex: number) => void;
   switchTab: (id: string) => void;
   updateTabTitle: (id: string, title: string) => void;
@@ -147,6 +153,17 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
     [tabList],
   );
 
+  const copyToNewTab = useCallback(
+    async (id: string, doc: Y.Doc): Promise<CopyOutcome> => {
+      const { copyToNewTab: copy } = await loadTabCopy();
+      const title =
+        indexRef.current?.snapshot().items.find((tab) => tab.id === id)
+          ?.title ?? "";
+      return copy(tabList, { title, doc });
+    },
+    [tabList],
+  );
+
   const offerUndo = useCallback(
     async (closed: readonly RestorableTab[]) =>
       (await loadTabRestore()).offerUndo(tabList, closed),
@@ -253,6 +270,7 @@ export function useSyncedTabs(): UseSyncedTabsReturn {
     closeTab,
     closeAllTabs,
     restoreTabs,
+    copyToNewTab,
     reorderTab,
     switchTab,
     updateTabTitle,
