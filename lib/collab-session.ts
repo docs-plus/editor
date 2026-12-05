@@ -230,8 +230,16 @@ export function acquireCollabSession(name: string): CollabSession {
     if (provider.awareness) followClientId(provider.awareness, doc);
   });
   // A reconnect re-sends what the server took past its last acknowledgement,
-  // so someone writing those clocks first is refused, not skipped.
-  verifyOnSync(provider, doc, entry.acknowledged);
+  // so someone writing those clocks first is refused, not skipped. A
+  // re-send the server never answers, through every re-sync, pauses the
+  // document as a refusal's last try does (#428).
+  verifyOnSync(provider, doc, entry.acknowledged, {
+    onStuck: () => {
+      provider.detach();
+      setDirty(entry, false);
+      reject(entry, UPDATE_OVERLAP_REASON);
+    },
+  });
   // Sent right before an `update_overlap` close when someone else wrote
   // this document's next clocks first: re-issued before the rejoin.
   provider.on("stateless", ({ payload }: { payload: string }) => {

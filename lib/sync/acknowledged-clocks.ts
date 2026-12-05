@@ -216,13 +216,24 @@ export function deviceClocks(
  * id, and of the ids it took in from the device copy (its sync step 2 and
  * re-send carried everything it holds of them). A move asks the device
  * copy for a save, so a reload doesn't re-send what the server holds.
+ *
+ * `upTo`: the document's state vector when a sync check was sent
+ * (`sync-check.ts`); its echo proves the server holds only that much, so
+ * no clock moves past it, nor back.
  */
-export function acknowledge(doc: Y.Doc, clocks: AcknowledgedClocks): void {
+export function acknowledge(
+  doc: Y.Doc,
+  clocks: AcknowledgedClocks,
+  upTo?: ReadonlyMap<number, number>,
+): void {
   const side = sides.get(clocks);
   let moved = false;
   const advance = (client: number) => {
-    const state = Y.getState(doc.store, client);
-    if (state !== (clocks.get(client) ?? 0)) moved = true;
+    const previous = clocks.get(client) ?? 0;
+    let state = Y.getState(doc.store, client);
+    if (upTo)
+      state = Math.max(previous, Math.min(state, upTo.get(client) ?? 0));
+    if (state !== previous) moved = true;
     clocks.set(client, state);
   };
   advance(doc.clientID);

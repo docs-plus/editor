@@ -17,22 +17,34 @@ import * as Y from "yjs";
  *
  * So, from the server's sync step 1 until the re-send's outcome is known,
  * a session leaves out of every frame it receives the deletes over the
- * clocks its re-send covers ({@link splitDeletes}), and keeps them:
+ * clocks its re-send covers ({@link splitDeletes}), and keeps them. The
+ * outcome is explicit: right after the re-send the session sends a sync
+ * check, which the server echoes once every frame before it is applied
+ * (`sync-check.ts`); the provider's acknowledgement count can't tell, as it
+ * restarts on every open while offline frames are still in flight.
  *
- * - accepted (the server acknowledged it): its clocks there are its own,
- *   so the deletes are honest (a peer deleted text whose acknowledgement
- *   the dropped socket lost) and apply now;
- * - refused, or the socket closed first: they are dropped. Yjs puts a
- *   document's whole delete set in every sync step 2, so the rejoin brings
- *   them again; after a re-issue they name only clocks the session gave
- *   up, and hit only the old-id copies it deletes anyway.
- *
- * A server that answers neither way within {@link HOLD_TIMEOUT_MS} gets
- * the honest reading: the deletes apply.
+ * - Echoed: its clocks there are its own, so the deletes are honest (a
+ *   peer deleted text whose acknowledgement the dropped socket lost) and
+ *   apply now.
+ * - Refused (the document closes before the check is read), or the socket
+ *   closed first: they are dropped. Yjs puts a document's whole delete set
+ *   in every sync step 2, so the rejoin brings them again; after a
+ *   re-issue they name only clocks the session gave up, and hit only the
+ *   old-id copies it deletes anyway.
+ * - Unanswered within {@link HOLD_TIMEOUT_MS} (a slow uplink, a stalled
+ *   server): dropped too, and the session syncs again, waiting twice as
+ *   long each time. After {@link HOLD_RESYNCS} re-syncs they stay held and
+ *   the session pauses. An unanswered re-send never counts as accepted.
  */
 
-/** How long deletes wait for the re-send's outcome before they apply. */
+/** How long a re-send's check waits for its echo, doubling per re-sync. */
 export const HOLD_TIMEOUT_MS = 10_000;
+
+/**
+ * Re-syncs after an unanswered check before the session pauses: 10, 20, 40
+ * and 80 s without an echo, about 2.5 min in all.
+ */
+export const HOLD_RESYNCS = 3;
 
 /** Clocks `[from, to)` per client. */
 export type ClockRuns = ReadonlyMap<

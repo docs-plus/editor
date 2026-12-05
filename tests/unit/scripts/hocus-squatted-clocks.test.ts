@@ -9,10 +9,12 @@ import { afterAll, afterEach, describe, expect, it, mock } from "bun:test";
 import { rmSync } from "node:fs";
 import path from "node:path";
 
+import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import { withClientVersion } from "@/lib/schema-version";
+import { HOLD_TIMEOUT_MS } from "@/lib/sync/held-deletes";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
 import {
@@ -638,6 +640,114 @@ describe("deleted text planted at Bob's next clocks (#428)", () => {
       paragraphText(bob).insert(9, "!");
       await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
       expect(await stored(name)).toBe("some text!");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/**
+ * From the first frame of Bob's carrying an update on, everything his
+ * socket sends waits `ms`, in order: a slow mobile uplink, or a server
+ * that stalls. Returns the restore.
+ */
+function slowUplink(
+  socket: { send: (message: Uint8Array) => void },
+  ms: number,
+) {
+  const send = socket.send.bind(socket);
+  const waiting: Uint8Array[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const release = () => {
+    clearTimeout(timer);
+    socket.send = send;
+    for (const message of waiting.splice(0)) send(message);
+  };
+  socket.send = (message: Uint8Array) => {
+    if (!timer) {
+      const decoder = decoding.createDecoder(message);
+      decoding.readVarString(decoder);
+      const sync = decoding.readVarUint(decoder) === 0;
+      if (!sync || decoding.readVarUint(decoder) === 0) return send(message);
+      timer = setTimeout(release, ms);
+    }
+    waiting.push(message);
+  };
+  return release;
+}
+
+describe("held deletes against a real Hocus (#434 review)", () => {
+  it(
+    "deletes queued offline: their acknowledgements don't end the hold before the refusal",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      // Offline: two deletes, each a delete-only frame, then typing. The
+      // provider resets its count on the reconnect, and the deletes'
+      // acknowledgements bring it to 0 before the refusal arrives.
+      paragraphText(bob).delete(8, 1);
+      paragraphText(bob).delete(0, 1);
+      paragraphText(bob).insert(0, "Hi ");
+      expect(text(bob)).toBe("Hi ome tex");
+      const attacker = await client(name);
+      sendRaw(attacker, deletedTextPlant(attacker, before, 3));
+      await waitFor(
+        () => Y.getState(attacker.document.store, before) === next + 3,
+        "plant applied",
+      );
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("Hi ome tex");
+      expect(await stored(name)).toBe("Hi ome tex");
+      expect(session.rejectedReason).toBeNull();
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "a slow uplink: the hold's wait runs out before the refusal, and nothing is applied",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      paragraphText(bob).insert(0, "Hi ");
+      const attacker = await client(name);
+      sendRaw(attacker, deletedTextPlant(attacker, before, 3));
+      await waitFor(
+        () => Y.getState(attacker.document.store, before) === next + 3,
+        "plant applied",
+      );
+      // Past the 10 s wait for the re-send's check.
+      const release = slowUplink(socket as never, HOLD_TIMEOUT_MS + 1_000);
+      cleanups.push(release);
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("Hi some text");
+      expect(await stored(name)).toBe("Hi some text");
+      expect(session.rejectedReason).toBeNull();
+      expect((hocus as SpawnedHocus).logs()).toContain('"kind":"placement"');
     },
     TIMEOUT_MS,
   );

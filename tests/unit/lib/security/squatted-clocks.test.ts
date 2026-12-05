@@ -30,6 +30,7 @@ import {
 import {
   DocumentGuard,
   inspectUpdate,
+  SYNC_CHECKS_PER_MINUTE,
 } from "@/lib/security/hocus-document-guard";
 import { trimPendingDeletes } from "@/lib/security/pending-deletes";
 import { encodeStateWithoutPending } from "@/lib/security/sync-step2-pending";
@@ -40,7 +41,11 @@ import {
   deviceClocks,
 } from "@/lib/sync/acknowledged-clocks";
 import { ClientLocks } from "@/lib/sync/client-locks";
-import { HOLD_TIMEOUT_MS, splitDeletes } from "@/lib/sync/held-deletes";
+import {
+  HOLD_RESYNCS,
+  HOLD_TIMEOUT_MS,
+  splitDeletes,
+} from "@/lib/sync/held-deletes";
 import {
   encodeOverlapHint,
   followClientId,
@@ -53,6 +58,12 @@ import {
   unverifiedUpdate,
   verifyOnSync,
 } from "@/lib/sync/overlap-verify";
+import {
+  encodeSyncCheck,
+  encodeSyncChecked,
+  SYNC_CHECK_MAX_PAYLOAD,
+  syncCheckNonce,
+} from "@/lib/sync/sync-check";
 import type { LocksLike } from "@/lib/web-locks";
 import {
   captured,
@@ -98,14 +109,36 @@ async function hub(
   Y.applyUpdate(viewer, encodeStateWithoutPending(server));
   server.on("update", (update: Uint8Array) => Y.applyUpdate(viewer, update));
   const hints: OverlapHint[] = [];
-  /** A connection of its own; `send` makes a fresh one unless given one. */
-  const connect = () => ({
+  /**
+   * A connection of its own; `send` makes a fresh one unless given one.
+   * `stateless` gets what the server sends it alone (hints, echoes).
+   */
+  const connect = (stateless?: (payload: string) => void) => ({
     request: { headers: new Headers() },
     sendStateless: (payload: string) => {
       const hint = parseOverlapHint(payload);
       if (hint) hints.push(hint);
+      stateless?.(payload);
     },
   });
+  /** A frame other than an update (a stateless one), through the guard. */
+  const frame = async (
+    bytes: Uint8Array,
+    connection: ReturnType<typeof connect>,
+  ): Promise<Sent> => {
+    try {
+      await guard.beforeHandleMessage({
+        documentName: FUZZ_DOCUMENT,
+        update: bytes,
+        requestHeaders: new Headers(),
+        document: server,
+        connection,
+      } as never);
+      return "ok";
+    } catch (error) {
+      return (error as { reason?: string }).reason ?? String(error);
+    }
+  };
   const send = async (
     update: Uint8Array,
     connection = connect(),
@@ -156,6 +189,7 @@ async function hub(
     server,
     viewer,
     send,
+    frame,
     connect,
     sync,
     reconnect,
@@ -2433,20 +2467,51 @@ function hocusSync(step: number, payload: Uint8Array): Uint8Array {
   return encoding.toUint8Array(encoder);
 }
 
+/** A Hocus stateless frame (type 5). */
+function hocusStateless(payload: string): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarString(encoder, FUZZ_DOCUMENT);
+  encoding.writeVarUint(encoder, 5);
+  encoding.writeVarString(encoder, payload);
+  return encoding.toUint8Array(encoder);
+}
+
+/** Hocus's acknowledgement of an applied update (sync status, type 8). */
+function hocusApplied(): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarString(encoder, FUZZ_DOCUMENT);
+  encoding.writeVarUint(encoder, 8);
+  encoding.writeVarInt(encoder, 1);
+  return encoding.toUint8Array(encoder);
+}
+
 type Hub = Awaited<ReturnType<typeof hub>>;
+
+/** What a session's provider sends, in order. */
+type Outgoing =
+  | { kind: "update"; update: Uint8Array }
+  | { kind: "stateless"; payload: string }
+  | { kind: "step1" };
 
 /**
  * A session's provider over `h`, shaped like a real one for
  * `verifyOnSync`: the server's frames go through its `onMessage`, which
- * answers a sync step 1 with the session's sync step 2 and applies
- * everything else; while connected it gets every broadcast. Its frames
- * wait for {@link flush}, the server acknowledges each one it applies,
- * and a refusal closes it (frames after it are never handled).
+ * answers a sync step 1 with the session's sync step 2, counts down on an
+ * acknowledgement, emits stateless payloads and applies everything else;
+ * while connected it gets every broadcast. Its frames wait for
+ * {@link flush}; the server handles them in order, acknowledges each update
+ * it applies, echoes sync checks (unless `oldServer`), and a refusal
+ * closes it (frames after it are never handled).
+ *
+ * `queue`: updates made while disconnected wait, as HocuspocusProvider's
+ * socket queues them, and go out on the next connect after its count is
+ * reset to 1, ahead of the session's sync step 2.
  */
 function liveTab(
   h: Hub,
   doc: Y.Doc,
   acknowledged: AcknowledgedClocks = new Map(),
+  { queue = false, oldServer = false } = {},
 ) {
   type Listener = (payload: never) => void;
   const listeners = new Map<string, Set<Listener>>();
@@ -2454,14 +2519,20 @@ function liveTab(
     for (const listener of listeners.get(event) ?? [])
       (listener as (payload: unknown) => void)(payload);
   };
-  let outbox: Uint8Array[] = [];
+  let outbox: Outgoing[] = [];
+  let queued: Outgoing[] = [];
   let connection: ReturnType<Hub["connect"]> | null = null;
+  const post = (item: Outgoing) => {
+    if (connection) outbox.push(item);
+    else if (queue) queued.push(item);
+  };
   const provider = {
     isAttached: true,
     isSynced: false,
     effectiveName: FUZZ_DOCUMENT,
     awareness: new Awareness(doc),
     unsyncedChanges: 0,
+    stateless: [] as string[],
     setUnsynced(number: number) {
       provider.unsyncedChanges = number;
       emit("unsyncedChanges", { number });
@@ -2478,17 +2549,37 @@ function liveTab(
       listeners.get(event)?.delete(listener);
     },
     send(_message: unknown, { update }: { update: Uint8Array }) {
-      if (connection) outbox.push(update);
+      post({ kind: "update", update });
+    },
+    sendStateless(payload: string) {
+      post({ kind: "stateless", payload });
+    },
+    forceSync() {
+      provider.setUnsynced(1);
+      post({ kind: "step1" });
     },
     onMessage(event: { data: Uint8Array }) {
       const decoder = decoding.createDecoder(event.data);
       decoding.readVarString(decoder);
-      decoding.readVarUint(decoder);
+      const type = decoding.readVarUint(decoder);
+      emit("message", { event });
+      if (type === 8) {
+        provider.setUnsynced(Math.max(0, provider.unsyncedChanges - 1));
+        return;
+      }
+      if (type === 5) {
+        const payload = decoding.readVarString(decoder);
+        provider.stateless.push(payload);
+        emit("stateless", { payload });
+        return;
+      }
       const step = decoding.readVarUint(decoder);
       const payload = decoding.readVarUint8Array(decoder);
-      emit("message", { event });
       if (step === 0) {
-        outbox.push(Y.encodeStateAsUpdate(doc, payload));
+        outbox.push({
+          kind: "update",
+          update: Y.encodeStateAsUpdate(doc, payload),
+        });
         return;
       }
       Y.applyUpdate(doc, payload, provider);
@@ -2496,15 +2587,17 @@ function liveTab(
     },
   };
   doc.on("update", (update: Uint8Array, origin: unknown) => {
-    if (origin === provider || !connection) return;
+    if (origin === provider) return;
     provider.incrementUnsyncedChanges();
-    outbox.push(update);
+    post({ kind: "update", update });
   });
   const broadcast = (update: Uint8Array) => {
     if (connection) provider.onMessage({ data: hocusSync(2, update) });
   };
   h.server.on("update", broadcast);
-  const stop = verifyOnSync(provider as never, doc, acknowledged);
+  const stop = verifyOnSync(provider as never, doc, acknowledged, {
+    onStuck: () => emit("stuck", null),
+  });
   const close = (reason: string) => {
     connection = null;
     outbox = [];
@@ -2512,33 +2605,50 @@ function liveTab(
     emit("close", { event: { reason } });
   };
   /**
-   * Hocus answers the session's sync step 1 with its sync step 2 and its
-   * own sync step 1, both encoded at once; the step 1 arrives first.
+   * Hocus answers a sync step 1 with its own sync step 1 and its sync step
+   * 2, both encoded at once; the step 1 arrives first.
    */
-  const connect = async () => {
-    connection = h.connect();
-    provider.isSynced = false;
-    provider.setUnsynced(1);
+  const answerStep1 = async () => {
     const step1 = hocusSync(0, Y.encodeStateVector(h.server));
     const step2 = hocusSync(
       1,
       encodeStateWithoutPending(h.server, Y.encodeStateVector(doc)),
     );
     provider.onMessage({ data: step1 });
-    // The re-send, queued right after the session's sync step 2.
+    // The re-send and check, queued right after the session's sync step 2.
     await Promise.resolve();
     provider.onMessage({ data: step2 });
   };
-  /** The server handles the session's frames in order. */
-  const flush = async (): Promise<Sent> => {
-    while (outbox.length > 0 && connection) {
-      const update = outbox.shift() as Uint8Array;
-      const result = await h.send(update, connection);
+  const connect = async () => {
+    const own = h.connect((payload) => {
+      if (connection === own)
+        provider.onMessage({ data: hocusStateless(payload) });
+    });
+    connection = own;
+    provider.isSynced = false;
+    provider.setUnsynced(1);
+    outbox = queued;
+    queued = [];
+    await answerStep1();
+  };
+  /** The server handles the session's frames in order (`limit` of them). */
+  const flush = async (limit = Number.POSITIVE_INFINITY): Promise<Sent> => {
+    for (; limit > 0 && outbox.length > 0 && connection; limit--) {
+      const item = outbox.shift() as Outgoing;
+      if (item.kind === "step1") {
+        await answerStep1();
+        continue;
+      }
+      if (item.kind === "stateless") {
+        if (!oldServer) await h.frame(hocusStateless(item.payload), connection);
+        continue;
+      }
+      const result = await h.send(item.update, connection);
       if (result !== "ok") {
         close(result);
         return result;
       }
-      provider.setUnsynced(Math.max(0, provider.unsyncedChanges - 1));
+      provider.onMessage({ data: hocusApplied() });
     }
     return "ok";
   };
@@ -2553,6 +2663,8 @@ function liveTab(
     connect,
     flush,
     reconnect,
+    /** Frames sent and not handled yet. */
+    pending: () => outbox.length,
     disconnect: () => close(""),
     /** As `collab-session` recovers from a hinted refusal, then rejoins. */
     async recover(): Promise<Sent> {
@@ -2705,37 +2817,210 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     }
   });
 
-  it("a server that answers neither way: the held deletes apply after the bounded wait", async () => {
-    const h = await hub();
-    const bob = clientOf(BOB, fuzzBase());
-    const tab = liveTab(h, bob);
+  /** `setTimeout` captured: each wait runs only when a test says so. */
+  function heldTimers() {
     const timers: [() => void, number][] = [];
-    const setTimer = spyOn(globalThis, "setTimeout").mockImplementation(((
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
       run: () => void,
       ms: number,
     ) => {
       timers.push([run, ms]);
       return 0;
     }) as never);
+    return {
+      /** Runs the last wait, which must be `ms` long. */
+      fire(ms: number) {
+        const wait = timers.pop();
+        expect(wait?.[1]).toBe(ms);
+        timers.length = 0;
+        wait?.[0]();
+      },
+      restore: () => spy.mockRestore(),
+    };
+  }
+
+  /**
+   * Bob's frame "Hi " lands, its acknowledgement is lost with the socket,
+   * and a peer deletes it while he's away: the honest case.
+   */
+  async function lostAcknowledgement(h: Hub, tab: ReturnType<typeof liveTab>) {
+    const bob = tab.doc;
+    expect(await tab.reconnect()).toBe("ok");
+    expect(
+      await h.send(captured(bob, () => paragraphText(bob).insert(0, "Hi "))),
+    ).toBe("ok");
+    tab.disconnect();
+    const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+    expect(
+      await h.send(captured(peer, () => paragraphText(peer).delete(0, 3))),
+    ).toBe("ok");
+  }
+
+  it("a server that never answers the check: dropped, synced again, never applied, then paused", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    // A server from before #428: it never echoes.
+    const tab = liveTab(h, bob, new Map(), { oldServer: true });
+    let stuck = 0;
+    tab.provider.on("stuck", () => stuck++);
+    const timers = heldTimers();
+    try {
+      await lostAcknowledgement(h, tab);
+      await tab.connect();
+      for (let round = 0; round <= HOLD_RESYNCS; round++) {
+        // The re-send passes, but nothing says so.
+        expect(await tab.flush()).toBe("ok");
+        expect(text(bob)).toBe("Hi some text");
+        expect(stuck).toBe(0);
+        // Each wait is twice as long; each sync brings the delete again.
+        timers.fire(HOLD_TIMEOUT_MS * 2 ** round);
+      }
+      expect(stuck).toBe(1);
+      // No more syncs; still held, never applied.
+      expect(tab.pending()).toBe(0);
+      expect(text(bob)).toBe("Hi some text");
+      expect(bob.clientID).toBe(BOB);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a slow uplink: the wait runs out, the session syncs again, and the late echo still applies the honest delete", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    const timers = heldTimers();
+    try {
+      await lostAcknowledgement(h, tab);
+      await tab.connect();
+      // Nothing reached the server yet: dropped, and a sync step 1 queued.
+      timers.fire(HOLD_TIMEOUT_MS);
+      expect(text(bob)).toBe("Hi some text");
+      // The uplink catches up: the re-send passes, its check is echoed,
+      // then the server answers the new sync, which brings the delete.
+      expect(await tab.flush()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some text");
+      expect(tab.acknowledged.get(BOB)).toBe(3);
+      expect(h.hints).toEqual([]);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a slow uplink under the attack: the wait runs out before the refusal, and nothing is applied", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    const timers = heldTimers();
     try {
       expect(await tab.reconnect()).toBe("ok");
-      expect(
-        await h.send(captured(bob, () => paragraphText(bob).insert(0, "Hi "))),
-      ).toBe("ok");
       tab.disconnect();
-      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
-      expect(
-        await h.send(captured(peer, () => paragraphText(peer).delete(0, 3))),
-      ).toBe("ok");
-      // Connected, but none of its frames are ever answered.
+      paragraphText(bob).insert(0, "Hi ");
+      const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
+      expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
       await tab.connect();
+      timers.fire(HOLD_TIMEOUT_MS);
       expect(text(bob)).toBe("Hi some text");
-      const wait = timers.find(([, ms]) => ms === HOLD_TIMEOUT_MS);
-      expect(wait).toBeDefined();
-      wait?.[0]();
+      expect(await tab.flush()).toBe("update_overlap");
+      expect(text(bob)).toBe("Hi some text");
+      timers.restore();
+      expect(await tab.recover()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("Hi some text");
+      expect(blocks(bob)).toBe(blocks(h.server));
+      expect(compareFreshClient(h.server)).toBe("same");
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("deletes queued offline: their acknowledgements don't end the hold before the refusal", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { queue: true });
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      tab.disconnect();
+      // Offline: two deletes (delete-only frames), then typing.
+      paragraphText(bob).delete(8, 1);
+      paragraphText(bob).delete(0, 1);
+      paragraphText(bob).insert(0, "Hi ");
+      expect(text(bob)).toBe("Hi ome tex");
+      const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
+      expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+      await tab.connect();
+      // The queued deletes are acknowledged; the provider's count reaches 0.
+      expect(await tab.flush()).toBe("update_overlap");
+      expect(text(bob)).toBe("Hi ome tex");
+      expect(await tab.recover()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("Hi ome tex");
+      expect(compareFreshClient(h.server)).toBe("same");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("frames queued offline don't get clocks still in flight acknowledged", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { queue: true });
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      tab.disconnect();
+      paragraphText(bob).insert(9, "a");
+      await tab.connect();
+      // Sent after the sync's check: "a", the sync step 2, the check, "b".
+      paragraphText(bob).insert(10, "b");
+      expect(tab.pending()).toBe(4);
+      expect(await tab.flush(3)).toBe("ok");
+      // The provider's count is 0 ("a"'s acknowledgement was never
+      // counted), but "b" is still in flight.
+      expect(tab.provider.unsyncedChanges).toBe(0);
+      expect(tab.acknowledged.get(BOB)).toBe(1);
+      // It's lost with the socket, and someone writes its clock meanwhile.
+      tab.disconnect();
+      const { written, deleted } = deletedTextPlant(h.server, BOB, 1);
+      expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+      expect(await tab.reconnect()).toBe("update_overlap");
+      expect(text(bob)).toBe("some textab");
+      expect(await tab.recover()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some textab");
+      // Counted exactly once echoed: the next frame is acknowledged.
+      paragraphText(bob).insert(11, "c");
+      expect(await tab.flush()).toBe("ok");
+      expect(tab.acknowledged.get(bob.clientID)).toBe(
+        Y.getState(bob.store, bob.clientID),
+      );
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("an echo of a check it never sent ends nothing", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      await lostAcknowledgement(h, tab);
+      await tab.connect();
+      tab.provider.onMessage({
+        data: hocusStateless(encodeSyncChecked(syncCheckNonce())),
+      });
+      expect(text(bob)).toBe("Hi some text");
+      expect(await tab.flush()).toBe("ok");
       expect(text(bob)).toBe("some text");
     } finally {
-      setTimer.mockRestore();
       tab.stop();
       h.done();
     }
@@ -2961,4 +3246,167 @@ describe("a collected hint at an id the session never wrote (#428)", () => {
       ),
     ).toEqual({ client: 1, clock: 2 });
   });
+});
+
+describe("sync checks (#428)", () => {
+  /** The guard alone, with its clock and its log lines. */
+  function checker() {
+    let now = 0;
+    const events: Record<string, unknown>[] = [];
+    const warn = spyOn(console, "warn").mockImplementation((line: unknown) => {
+      events.push(JSON.parse(String(line)));
+    });
+    const guard = new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      now: () => now,
+    });
+    const server = new Y.Doc();
+    /** A connection, and the stateless payloads the server sends it. */
+    const connect = () => {
+      const got: string[] = [];
+      return {
+        got,
+        request: { headers: new Headers() },
+        sendStateless: (payload: string) => got.push(payload),
+      };
+    };
+    const frame = (
+      bytes: Uint8Array,
+      connection: ReturnType<typeof connect>,
+    ): Promise<void> =>
+      guard.beforeHandleMessage({
+        documentName: FUZZ_DOCUMENT,
+        update: bytes,
+        requestHeaders: new Headers(),
+        document: server,
+        connection,
+      } as never);
+    return {
+      connect,
+      check: (payload: string, connection: ReturnType<typeof connect>) =>
+        frame(hocusStateless(payload), connection),
+      frame,
+      refused: () =>
+        events.filter((event) => event.event === "ws_sync_check_refused"),
+      tick: (ms: number) => {
+        now += ms;
+      },
+      done: () => warn.mockRestore(),
+    };
+  }
+
+  it("echoes a check to the connection that sent it, and to no other", async () => {
+    const c = checker();
+    try {
+      const [sender, other] = [c.connect(), c.connect()];
+      const nonce = syncCheckNonce();
+      await c.check(encodeSyncCheck(nonce), sender);
+      expect(sender.got).toEqual([encodeSyncChecked(nonce)]);
+      expect(other.got).toEqual([]);
+      // Other stateless payloads, an echo sent back, and sync frames: left
+      // to Hocus, unanswered.
+      await c.check("hello", sender);
+      await c.check(encodeSyncChecked(nonce), sender);
+      await c.frame(hocusSync(2, Y.encodeStateAsUpdate(new Y.Doc())), sender);
+      expect(sender.got).toHaveLength(1);
+      expect(c.refused()).toEqual([]);
+    } finally {
+      c.done();
+    }
+  });
+
+  it("leaves malformed checks unanswered, logged once per window", async () => {
+    const c = checker();
+    try {
+      const sender = c.connect();
+      for (const nonce of ["short", "x".repeat(65), "not a nonce at all!!"])
+        await c.check(encodeSyncCheck(nonce), sender);
+      // Too long to be one: never decoded, not even logged.
+      await c.check(
+        encodeSyncCheck("x".repeat(SYNC_CHECK_MAX_PAYLOAD)),
+        sender,
+      );
+      expect(sender.got).toEqual([]);
+      expect(c.refused()).toMatchObject([
+        { documentName: FUZZ_DOCUMENT, why: "malformed", held: 0 },
+      ]);
+    } finally {
+      c.done();
+    }
+  });
+
+  it(`answers at most ${SYNC_CHECKS_PER_MINUTE} a minute per connection`, async () => {
+    const c = checker();
+    try {
+      const [busy, calm] = [c.connect(), c.connect()];
+      for (let i = 0; i <= SYNC_CHECKS_PER_MINUTE; i++)
+        await c.check(encodeSyncCheck(syncCheckNonce()), busy);
+      expect(busy.got).toHaveLength(SYNC_CHECKS_PER_MINUTE);
+      expect(c.refused()).toMatchObject([{ why: "rate" }]);
+      // Another connection has its own allowance.
+      await c.check(encodeSyncCheck(syncCheckNonce()), calm);
+      expect(calm.got).toHaveLength(1);
+      c.tick(60_000);
+      await c.check(encodeSyncCheck(syncCheckNonce()), busy);
+      expect(busy.got).toHaveLength(SYNC_CHECKS_PER_MINUTE + 1);
+    } finally {
+      c.done();
+    }
+  });
+});
+
+describe("verifyOnSync on one provider twice", () => {
+  /** A provider with its own `onMessage`, counting the checks sent. */
+  function stackable(doc: Y.Doc) {
+    const handled: unknown[] = [];
+    const provider = {
+      isAttached: true,
+      isSynced: true,
+      effectiveName: FUZZ_DOCUMENT,
+      awareness: null,
+      unsyncedChanges: 0,
+      checks: 0,
+      on() {},
+      off() {},
+      send() {},
+      incrementUnsyncedChanges() {},
+      sendStateless() {
+        provider.checks += 1;
+      },
+      onMessage(event: unknown) {
+        handled.push(event);
+      },
+    };
+    const original = provider.onMessage;
+    /** A sync step 1 from the server: each active wrapper sends a check. */
+    const step1 = async () => {
+      provider.onMessage({ data: hocusSync(0, Y.encodeStateVector(doc)) });
+      await Promise.resolve();
+    };
+    return { provider, original, handled, step1 };
+  }
+
+  for (const order of ["first stopped first", "last stopped first"])
+    it(`stops in any order (${order})`, async () => {
+      const doc = new Y.Doc();
+      const { provider, original, handled, step1 } = stackable(doc);
+      const first = verifyOnSync(provider as never, doc, new Map());
+      const second = verifyOnSync(provider as never, doc, new Map());
+      await step1();
+      expect(provider.checks).toBe(2);
+      const [early, late] =
+        order === "first stopped first" ? [first, second] : [second, first];
+      early();
+      // The other one still sees every frame.
+      await step1();
+      expect(provider.checks).toBe(3);
+      late();
+      await step1();
+      expect(provider.checks).toBe(3);
+      // Every frame reached the provider's own handling.
+      expect(handled).toHaveLength(3);
+      if (order === "last stopped first")
+        expect(provider.onMessage).toBe(original);
+    });
 });
