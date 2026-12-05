@@ -209,8 +209,9 @@ test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`
       "text/plain": "x",
     }),
   );
-  // Gecko parses and lays out these tables about three times slower than
-  // Chromium (0.5 s against 0.17 s on one machine): twice the time there.
+  // Gecko runs the paste about three times slower than Chromium (0.4 to
+  // 0.5 s against 0.16 s on one machine): its handler takes 1.6 times as
+  // long and it lays out the new tables at once (#431): twice the time.
   expect(ms).toBeLessThan(
     LANDS_WITHIN_MS * (browserName === "firefox" ? 2 : 1),
   );
@@ -462,14 +463,7 @@ test.describe("collaboration", () => {
       Y.encodeStateAsUpdate(jsonToYDoc(docWith(...blocks))),
     );
     await push(writer);
-    // The editor shows with its tables, so the open waits for them within
-    // `timeUntilTable`'s 30 s rather than `goto`'s 10 s for `.tiptap`:
-    // Gecko lays out 14,000 rows in about 5 s here and over 10 s on CI.
-    const editor = new EditorPage(page);
-    const ms = await timeUntilTable(page, () =>
-      editor.goto(docId, { waitForEditor: false }),
-    );
-    await editor.waitForSync();
+    const ms = await timeUntilTable(page, () => openEditor(page, docId));
     return { docId, ms };
   }
 
@@ -574,6 +568,55 @@ test.describe("collaboration", () => {
       `${height} rows under a narrowed rowspan: open ${ms} ms, remote changes ${times.join(", ")} ms`,
     );
     expect(times[1]).toBeLessThan(budget(400));
+  });
+
+  test("a stored table under a long rowspan lays out at once", async ({
+    page,
+  }) => {
+    // One cell spanning 14,000 one-cell rows. Gecko computed collapsed
+    // borders in time quadratic in the span's length: 1.7 s on one
+    // machine (5 s or more on CI) before the table first showed, where
+    // Chromium takes 0.1 s (#431). The editor draws separated borders.
+    const height = 14_000;
+    const table = tableJSON(
+      Array.from({ length: height }, (_, r): [number, string][] =>
+        r === 0
+          ? [
+              [1, "tall"],
+              [1, "x"],
+            ]
+          : [[1, ""]],
+      ),
+    );
+    const head = table.content?.[0]?.content?.[0];
+    if (head) head.attrs = { ...head.attrs, rowspan: height };
+    await openStored(page, table);
+    // The table's style and layout from scratch, as on first show: the
+    // fastest of three, so a scheduler pause can't fail it. Rendered as it
+    // is on screen: Chromium skips a block that only just returned under
+    // `content-visibility: auto` until its next frame.
+    const ms = await page.evaluate(() => {
+      const wrapper = document.querySelector<HTMLElement>(
+        ".tiptap .tableWrapper",
+      );
+      if (!wrapper) throw new Error("no table");
+      wrapper.style.contentVisibility = "visible";
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i += 1) {
+        wrapper.style.display = "none";
+        void wrapper.offsetHeight;
+        wrapper.style.display = "";
+        const start = performance.now();
+        void wrapper.offsetHeight;
+        best = Math.min(best, performance.now() - start);
+      }
+      wrapper.style.contentVisibility = "";
+      return best;
+    });
+    console.info(
+      `${height} rows under one rowspan: layout ${Math.round(ms)} ms`,
+    );
+    expect(ms).toBeLessThan(budget(400));
   });
 
   test("an honest sheet below 300 hostile tables opens the same as when it was there first", async ({
