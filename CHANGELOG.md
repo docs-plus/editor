@@ -41,7 +41,14 @@ since the previous tag.
   - `DocumentIndex.create` takes an optional `id`, for a document written
     before it is listed; every implementation and both contract suites
     cover it.
-  - Editor chunk group +405 B gz (ledger line in
+  - A given id is listed only when it is a new-document UUID
+    (`lib/platform/document-id.ts`), so no caller can list a system
+    document or an arbitrary name through `create`.
+  - A copy whose rejoin the server turns away after the write ends as
+    offline and keeps the written copy, rather than failing it.
+  - In dark mode the notice's text is dark on its light red background
+    (about 6.9:1; light text there was 2.8:1).
+  - Editor chunk group +412 B gz (ledger line in
     `scripts/check-editor-chunk-size.ts`).
 
 ### Security: a reload remembers the device's earlier client ids (#422)
