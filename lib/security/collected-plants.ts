@@ -50,8 +50,9 @@ import * as Y from "yjs";
  * collects only what sits under a deleted item that stays in the delete
  * set, and deleting that deletes everything under it. The one exception
  * is a forged map entry the guard collected, held live by a device copy
- * synced before #399 left pending structs out of sync step 2 (expired by
- * 2026-12-16): that copy keeps it.
+ * synced before #399 left pending structs out of sync step 2 (2026-12-02;
+ * copies not saved since expire by 2026-12-16): that copy keeps it, and a
+ * second tab whose sync step 2 raced the release is refused (#428).
  */
 
 /** Collected structs passed over when looking for a run's start. */

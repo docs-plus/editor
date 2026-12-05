@@ -213,9 +213,9 @@ Search logs for these JSON event names:
     anchored on its own client's last clocks, collected (unless it sits in
     a deleted type, or the same connection wrote those clocks), is refused
     with `kind: "gc"` and a hint from the first of those collected clocks,
-    and the session re-issues as above.
-    Sync step 2 also leaves collected structs out of its delete set, so a person reconnecting doesn't see their own
-    text deleted first; honest copies lose nothing, since Yjs collects
+    and the session re-issues as above. Sync step 2 also leaves collected
+    structs out of its delete set, so a person reconnecting doesn't see
+    their own text deleted first; honest copies lose nothing, since Yjs collects
     only under a deleted item the delete set still names. This used to
     drop the person's keystrokes silently and then delete them on their
     side.
@@ -230,9 +230,13 @@ Search logs for these JSON event names:
       change before release created `collected_runs` or
       `guard_collected_runs`; Hocus drops both on start.
     - A device copy synced before #399 (2026-12-02) may hold a forged map
-      entry live that the server holds collected. It keeps it, and never
-      re-sends it (the server's state vector holds it). Copies expire by
-      2026-12-16.
+      entry live that the server holds collected. It keeps it, and a
+      reload doesn't re-send it (the server's state vector holds it). A
+      second tab sharing that copy whose sync step 2 raced the release
+      does re-send it, is refused with a `gc` hint, re-issues the forged
+      entry as its own and then stops on `schema_rejected` on every
+      reload (#428). Copies not saved since 2026-12-02 expire by
+      2026-12-16; a copy still being edited keeps the entry.
     - Which connection wrote a client's last clocks is tracked in the
       Hocus process (held weakly, never stored). With `HOCUS_REDIS` across
       several instances, a person whose connection moves to another
@@ -245,10 +249,12 @@ Search logs for these JSON event names:
     document), and plants the server refuses pause the person after five
     tries. Look for `update_overlap_cut` or connections writing under that
     person's ids.
-  - Not caught yet: a plant with the person's predicted placement and
-    deleted content at a disconnected person's next clock still drops
-    their keystrokes silently (it needs the placement guessed; a GC plant
-    didn't). A long squat under an id from an earlier page load of the
+  - Not caught yet: a plant with deleted content (not collected) at a
+    disconnected person's next clocks, anywhere in the document (no
+    placement to guess: the attacker's own live paragraph will do), still
+    drops their keystrokes. The server's sync step 2 deletes them on the
+    person's side before the `placement` refusal arrives, so the re-issue
+    moves text that is already deleted (#428). A GC plant is caught. A long squat under an id from an earlier page load of the
     device's offline copy leaves the copies apart (#422), and a collected
     plant there at least as long as the offline edits drops them; both are
     caught once the copy stores the ids it wrote under (#425).

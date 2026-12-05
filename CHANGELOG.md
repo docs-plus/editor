@@ -63,9 +63,10 @@ since the previous tag.
 
 #### Known gaps
 
-- A plant with the person's predicted placement and deleted content at a
-  disconnected person's next clock still drops their keystrokes (it needs
-  the placement guessed; a GC plant didn't).
+- A plant with deleted (not collected) content at a disconnected person's
+  next clocks still drops their keystrokes, wherever it is placed: the
+  server's sync step 2 deletes them on their side before the `placement`
+  refusal arrives (#428).
 - A page reload with unsynced offline edits starts a new client id and
   forgets the old one (#422), so a plant at least as long as those edits
   is never re-sent over and still drops them. Caught once the device copy
@@ -73,7 +74,9 @@ since the previous tag.
   exposed until they sync or expire (14 days).
 - A device copy synced before #399 left pending structs out of sync step 2
   (2026-12-02) may hold a forged map entry live that the server holds
-  collected; it keeps it (copies expire by 2026-12-16).
+  collected; it keeps it. Copies not saved since then expire by 2026-12-16.
+  A second tab racing the release re-sends it, re-issues it as its own and
+  then stops on `schema_rejected` (#428).
 - With `HOCUS_REDIS` across several instances, which connection wrote a
   client's last clocks is tracked per process: a connection moving to
   another instance counts as reconnected (production runs one).
