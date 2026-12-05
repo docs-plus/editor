@@ -1046,6 +1046,69 @@ describe("a struct planted at someone's next clock (#414)", () => {
     }
   });
 
+  it("a reload doesn't take an earlier load's deletes the copy missed for a squat", async () => {
+    const { server, viewer, send, reconnect, hints, done } = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const acknowledged: AcknowledgedClocks = new Map();
+      const locks = tabLocks(device);
+      const binding = bindLocalCopy(bob, FUZZ_DOCUMENT, store, {
+        debounceMs: 60_000,
+        clientClocks: deviceClocks(bob, acknowledged, locks),
+      });
+      await binding.hydrated;
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(9, "abc"))),
+      ).toBe("ok");
+      acknowledge(bob, acknowledged);
+      await binding.flush();
+      // Then, before the copy's next save, he deletes some of it (a tab
+      // closed) and types on, and the server takes and acknowledges both.
+      expect(
+        await send(captured(bob, () => paragraphText(bob).delete(10, 1))),
+      ).toBe("ok");
+      expect(
+        await send(captured(bob, () => paragraphText(bob).insert(11, "d"))),
+      ).toBe("ok");
+      acknowledge(bob, acknowledged);
+      binding.destroy();
+      locks.release();
+      expect(text(server)).toBe("some textacd");
+      const [resumed] = await restoredTabs(store, device, [LATE]);
+      expect(text(resumed.doc)).toBe("some textabc");
+      expect(resumed.acknowledged.get(BOB)).toBe(3);
+      // Hocuspocus broadcasts a document's stored state as it loads it, so
+      // the reload can get it before its sync: Bob's items again, the
+      // deleted one as deleted content, over the copy's live one.
+      const loaded = Y.encodeStateAsUpdate(server);
+      const hint = squattedClock(resumed.doc, loaded, resumed.acknowledged);
+      if (hint)
+        reissueClocks(resumed.doc, hint, {
+          acknowledged: resumed.acknowledged,
+        });
+      expect(hint).toBeNull();
+      Y.applyUpdate(resumed.doc, loaded);
+      expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe("ok");
+      expect(hints).toEqual([]);
+      for (const doc of [server, viewer, resumed.doc])
+        expect(text(doc)).toBe("some textacd");
+      // Someone else's items at those clocks are still caught.
+      const forged = squatter(BOB, fuzzBase());
+      paragraphText(forged).insert(0, "Z");
+      expect(
+        squattedClock(
+          resumed.doc,
+          Y.encodeStateAsUpdate(forged),
+          resumed.acknowledged,
+        ),
+      ).toEqual({ client: BOB, clock: 0 });
+    } finally {
+      done();
+    }
+  });
+
   for (const { squat, offline, expected } of [
     { squat: "ZXZZ", offline: "bc", expected: "some textabcZZ" },
     { squat: "Z", offline: "bcdef", expected: "some textabcdef" },

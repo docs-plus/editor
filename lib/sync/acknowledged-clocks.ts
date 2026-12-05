@@ -54,6 +54,10 @@ export function ownsClientId(
   );
 }
 
+/** Whether this session took `client` in from the device copy (#422). */
+export const restoredClientId = (clocks: AcknowledgedClocks, client: number) =>
+  sides.get(clocks)?.restored.has(client) ?? false;
+
 /** Whether another session on this device owns `client` (#422). */
 export const heldElsewhere = (clocks: AcknowledgedClocks, client: number) =>
   sides.get(clocks)?.elsewhere.has(client) ?? false;

@@ -8,6 +8,7 @@ import {
   type AcknowledgedClocks,
   acknowledge,
   heldElsewhere,
+  restoredClientId,
 } from "@/lib/sync/acknowledged-clocks";
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
@@ -202,6 +203,16 @@ function onlyOthers(update: Uint8Array, wrote: (client: number) => boolean) {
  * items only ever repeat them (the server echoes every update to its
  * sender too), and its own deleted items match anything. Null when every
  * overlap is its own.
+ *
+ * Under an id taken in from the device copy (#422), deleted or collected
+ * content over a live item is a delete the copy missed, never counted as a
+ * squat: the copy is saved on a debounce, so an earlier page load's last
+ * deletes often reached the server and not the copy, and the server sends
+ * those items again (Hocuspocus broadcasts a document's stored state as it
+ * loads it, which can reach the reload before its own sync). Re-issuing
+ * them would bring the deleted content back. A plant with the owner's
+ * placement and deleted content at such an id goes uncaught, as before
+ * #422 (#421); another placement or other content is still caught.
  */
 export function squattedClock(
   doc: Y.Doc,
@@ -219,14 +230,26 @@ export function squattedClock(
   for (const struct of structs) {
     if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
     if (!wrote(struct.id.client)) continue;
-    const clock = firstForeign(doc, struct);
+    const clock = firstForeign(
+      doc,
+      struct,
+      restoredClientId(clocks, struct.id.client),
+    );
     if (clock !== null) return { client: struct.id.client, clock };
   }
   return null;
 }
 
-/** The first clock `incoming` holds that isn't `doc`'s own item there. */
-function firstForeign(doc: Y.Doc, incoming: Y.Item | Y.GC): number | null {
+/**
+ * The first clock `incoming` holds that isn't `doc`'s own item there.
+ * `restored`: the id came from the device copy, so deleted or collected
+ * content over its live items is a delete the copy missed.
+ */
+function firstForeign(
+  doc: Y.Doc,
+  incoming: Y.Item | Y.GC,
+  restored: boolean,
+): number | null {
   const { client, clock } = incoming.id;
   const end = Math.min(clock + incoming.length, Y.getState(doc.store, client));
   const structs = doc.store.clients.get(client);
@@ -241,7 +264,7 @@ function firstForeign(doc: Y.Doc, incoming: Y.Item | Y.GC): number | null {
     if (!(own instanceof Y.Item)) continue;
     const at = Math.max(clock, own.id.clock);
     if (!(incoming instanceof Y.Item)) {
-      if (!own.deleted) return at;
+      if (!own.deleted && !restored) return at;
       continue;
     }
     if (
@@ -253,7 +276,7 @@ function firstForeign(doc: Y.Doc, incoming: Y.Item | Y.GC): number | null {
       return at;
     if (isCollected(own)) continue;
     if (isCollected(incoming)) {
-      if (!own.deleted) return at;
+      if (!own.deleted && !restored) return at;
       continue;
     }
     const differs = firstContentDifference(
