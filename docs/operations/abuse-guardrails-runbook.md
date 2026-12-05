@@ -199,22 +199,37 @@ Search logs for these JSON event names:
     squatted clocks. Nothing is logged on the server for it.
   - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
     struct carries no placement or content, so a plant needs only the
-    person's id and next clock. Honest clients send GC structs over clocks
-    the server hasn't seen too (text typed into a paragraph and deleted
-    with it, offline or in one transaction), so Hocus can't refuse one
-    when it arrives. Instead it remembers, per loaded document, the clocks
-    it took as collected that way. An update that then places an item
-    there in a type that is live on the server, or anchors an item on its
-    own client's clocks taken that way, is refused with `kind: "gc"` and a
-    hint, and the session re-issues as above. Yjs collects an item only
-    once its parent is deleted, and the deleting client's delete set
-    travels with it, so honest updates meet neither. Sync step 2 also
-    leaves those clocks out of its delete set, so a person reconnecting
-    doesn't see their own text deleted first; honest copies lose nothing,
-    since deleting the deleted item above collected content deletes it
-    too. This used to drop the person's keystrokes silently and then
-    delete them on their side. The record is in memory: after a Hocus
-    restart, a plant made before it is no longer recognised.
+    person's id and next clock. It comes as a GC struct, or as items
+    under their id inside a paragraph the same update deletes, which Hocus
+    collects itself. Honest clients write unseen clocks as collected too
+    (text typed into a paragraph and deleted with it, offline or in one
+    transaction), so Hocus can't refuse one when it arrives. Instead it
+    records, per document, the clocks an update wrote as collected past
+    its state (clocks it collects for other reasons, such as forged map
+    entries, never count). An update that then places an item there in a
+    type that is live on the server, or anchors an item on its own
+    client's recorded clocks (unless it sits in a deleted type), is
+    refused with `kind: "gc"` and a hint, and the session re-issues as
+    above. Sync step 2 also leaves those clocks out of its delete set, so a
+    person reconnecting doesn't see their own text deleted first; honest
+    copies lose nothing, since deleting the deleted item above collected
+    content deletes it too. This used to drop the person's keystrokes
+    silently and then delete them on their side.
+    - Storage: the record is kept beside the state in `collected_runs`
+      (one row per document, deleted with its `documents` row by a
+      trigger), so it survives unloads and restarts. Per client, past 64
+      separate runs they merge into one, which only widens what counts.
+    - Honest `gc` lines: two tabs of one device share the offline copy;
+      when one deletes a paragraph holding the other's unsynced text and
+      the other types on at the end of that line before it hears, the
+      server can't tell it from typing past a plant. That tab re-issues,
+      rejoins and the paragraph stays deleted. A lone line like that is
+      not abuse; repeated lines for one person's ids are.
+    - One Hocus instance: the record lives in the process that took the
+      update. With `HOCUS_REDIS` across several instances, one that gets
+      a plant through Redis records it only if Yjs collected it there,
+      and the last instance to store a document writes its own record.
+      Production runs one instance.
   - What to look for: lines from one IP that the rejoin doesn't clear are
     a client forging overlaps, and Throttle bans it if it keeps
     reconnecting. A squatter who plants at every fresh id is not limited:
@@ -225,10 +240,9 @@ Search logs for these JSON event names:
     person's ids.
   - Not caught yet: a plant with the person's predicted placement and
     deleted content at a disconnected person's next clock still drops
-    their keystrokes silently; so does a GC plant made before a Hocus
-    restart that the person meets after it (#421 covers GC plants made
-    since the document loaded). A long squat under an id from an earlier
-    page load of the device's offline copy leaves the copies apart (#422).
+    their keystrokes silently (it needs the placement guessed; a GC plant
+    didn't). A long squat under an id from an earlier page load of the
+    device's offline copy leaves the copies apart (#422).
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

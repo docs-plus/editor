@@ -6,6 +6,11 @@ import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import { createSqlitePersistence, stateLoads } from "@/lib/hocus-persistence";
+import {
+  encodeSuspects,
+  hasSuspects,
+  recordSuspectRuns,
+} from "@/lib/security/collected-plants";
 import type { GuardrailDecision } from "@/lib/security/ws-guardrails";
 
 const ALLOW: GuardrailDecision = { allowed: true };
@@ -93,6 +98,35 @@ describe("createSqlitePersistence", () => {
     ).run({ name: "legacy", data: Buffer.from(Y.encodeStateAsUpdate(legacy)) });
 
     expect(await readText(createServer(), "legacy")).toBe("from v3");
+  });
+
+  it("keeps the clocks written as collected with the document, and drops them with it (#421)", async () => {
+    db = new Database(":memory:");
+    const writer = createServer();
+    const connection = await writer.openDirectConnection("plants");
+    await connection.transact((doc) => {
+      recordSuspectRuns(
+        doc,
+        new Map([
+          [3001, [[0, 20] as [number, number]]],
+          [3002, [[5, 6] as [number, number], [9, 12] as [number, number]]],
+        ]),
+      );
+      doc.getText("body").insert(0, "changed");
+    });
+    const written = encodeSuspects(connection.document as Y.Doc);
+    await connection.disconnect({ unloadImmediately: false });
+    await waitForUnload(writer);
+
+    // Unloaded, then loaded again (as after a restart): the record is back.
+    const reader = await createServer().openDirectConnection("plants");
+    const loaded = reader.document as Y.Doc;
+    expect(hasSuspects(loaded)).toBe(true);
+    expect(encodeSuspects(loaded)).toEqual(written);
+    await reader.disconnect();
+
+    db.prepare('DELETE FROM "documents" WHERE name = ?').run("plants");
+    expect(db.prepare('SELECT name FROM "collected_runs"').all()).toEqual([]);
   });
 
   it("skips denied stores and still unloads the document", async () => {

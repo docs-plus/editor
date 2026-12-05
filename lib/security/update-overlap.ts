@@ -2,7 +2,7 @@ import * as Y from "yjs";
 
 import {
   anchoredOnSuspect,
-  placedInLiveType,
+  placement,
   suspectRunStart,
 } from "@/lib/security/collected-plants";
 import {
@@ -80,10 +80,10 @@ export type OverlapConflict = {
    * - `pending`: against the structs Yjs holds pending. The guard cuts
    *   those first ({@link pendingOverlapCuts}), so it sees this only as a
    *   backstop.
-   * - `gc`: the server took the clock as collected from an update, and
-   *   this one puts it in a type that is live there, or is anchored on its
-   *   own client's clocks taken that way: someone else wrote them as
-   *   collected first (#421, `collected-plants.ts`). Checked before
+   * - `gc`: an update wrote the clock as collected, and this one puts it
+   *   in a type that is live on the server, or is anchored on its own
+   *   client's clocks written that way: most likely someone else wrote
+   *   them first (#421, `collected-plants.ts`). Checked before
    *   `collected`, which an honest re-send can meet.
    */
   kind: "placement" | "content" | "collected" | "pending" | "gc";
@@ -155,11 +155,11 @@ function integratedConflict(
     // collected lands here too; its retry (`update_overlap`) diffs against
     // the server's new state vector and no longer overlaps.
     if (!(server instanceof Y.Item)) {
-      // Taken as collected, and Yjs collects an item only once its parent
-      // is deleted: planted (#421).
+      // Written as collected, and Yjs collects an item only once its
+      // parent is deleted: planted (#421).
       if (
         suspectRunStart(document, client, at) !== null &&
-        placedInLiveType(incoming, document)
+        placement(incoming, document) === "live"
       )
         return { client, clock: at, kind: "gc" };
       if (end <= state && referencesHeld(incoming, document)) continue;

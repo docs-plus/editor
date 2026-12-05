@@ -1038,6 +1038,28 @@ function deleteOwnParagraph(server: Y.Doc): Uint8Array {
   return captured(other, () => other.getXmlFragment("default").delete(2, 1));
 }
 
+/**
+ * Items under `client`'s id at its next clock, `length` characters of
+ * text, inside a paragraph of the attacker's own that the same update
+ * deletes: the server collects them as it applies it.
+ */
+function collectedByServer(
+  server: Y.Doc,
+  client: number,
+  length: number,
+): Uint8Array {
+  const attacker = clientOf(ATTACKER, Y.encodeStateAsUpdate(server));
+  return captured(attacker, () => {
+    const fragment = attacker.getXmlFragment("default");
+    const paragraph = new Y.XmlElement("paragraph");
+    fragment.push([paragraph]);
+    attacker.clientID = client;
+    paragraph.insert(0, [new Y.XmlText("z".repeat(length))]);
+    attacker.clientID = ATTACKER;
+    fragment.delete(fragment.length - 1, 1);
+  });
+}
+
 describe("a collected struct planted at someone's next clock (#421)", () => {
   // A plant shorter than Bob's offline run: his sync step 2 starts past it,
   // anchored on it. One longer: only the re-send of his own clocks meets it.
@@ -1094,6 +1116,75 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
       expect(await sync(bob)).toBe("ok");
       for (const doc of [server, viewer, bob])
         expect(text(doc)).toBe("some textabc");
+      expect(compareFreshClient(server)).toBe("same");
+    } finally {
+      done();
+    }
+  });
+
+  // Written as items under his id inside the attacker's own paragraph,
+  // deleted with it in the same update: the server collects them itself.
+  for (const length of [1, 20])
+    it(`offline, collected by the server itself: refused with a hint (plant of ${length})`, async () => {
+      const { server, viewer, send, reconnect, hints, logged, done } =
+        await hub();
+      try {
+        const bob = clientOf(BOB, fuzzBase());
+        const acknowledged: AcknowledgedClocks = new Map();
+        acknowledge(bob, acknowledged);
+        paragraphText(bob).insert(0, "Hi ");
+        expect(await send(collectedByServer(server, BOB, length))).toBe("ok");
+        expect(
+          server.store.clients
+            .get(BOB)
+            ?.every((struct) => !(struct instanceof Y.Item)),
+        ).toBe(true);
+        Y.applyUpdate(
+          bob,
+          encodeStateWithoutPending(server, Y.encodeStateVector(bob)),
+        );
+        expect(text(bob)).toBe("Hi some text");
+
+        expect(await reconnect(bob, acknowledged)).toBe("update_overlap");
+        expect(hints).toEqual([{ client: BOB, clock: 0 }]);
+        expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+        reissueClocks(bob, hints[0], { acknowledged });
+        expect(await reconnect(bob, acknowledged)).toBe("ok");
+        for (const doc of [server, viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(compareFreshClient(server)).toBe("same");
+      } finally {
+        done();
+      }
+    });
+
+  it("a tab typing on in a paragraph another tab deleted with its unsynced text: re-issued, stays deleted", async () => {
+    const { server, viewer, send, sync, hints, logged, done } = await hub();
+    try {
+      // Two tabs of one device share the offline copy: the second deletes
+      // the first one's unsynced paragraph, which goes out collected.
+      const first = clientOf(BOB, fuzzBase());
+      first.getXmlFragment("default").push([ownParagraph("xy")]);
+      const second = clientOf(LATE, Y.encodeStateAsUpdate(first));
+      second.getXmlFragment("default").delete(2, 1);
+      expect(
+        await send(Y.encodeStateAsUpdate(second, Y.encodeStateVector(server))),
+      ).toBe("ok");
+      // The first, not yet seeing it, types at the end of the line: the
+      // server can't tell it from typing on past a plant.
+      const typed = captured(first, () =>
+        paragraphXmlText(first).insert(2, "z"),
+      );
+      expect(await send(typed)).toBe("update_overlap");
+      expect(hints).toHaveLength(1);
+      expect(logged("ws_update_overlap")).toMatchObject([{ kind: "gc" }]);
+      // The re-issue converges, and the paragraph stays deleted.
+      reissueClocks(first, hints[0]);
+      expect(await sync(first)).toBe("ok");
+      const expected = server.getXmlFragment("default").toString();
+      expect(expected).not.toContain("xy");
+      for (const doc of [viewer, first])
+        expect(doc.getXmlFragment("default").toString()).toBe(expected);
       expect(compareFreshClient(server)).toBe("same");
     } finally {
       done();

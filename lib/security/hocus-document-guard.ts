@@ -35,6 +35,7 @@ import { getPinnedClientIp } from "@/lib/security/client-ip";
 import {
   recordSuspectRuns,
   unseenCollectedRuns,
+  watchCollectedWrites,
 } from "@/lib/security/collected-plants";
 import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
 import {
@@ -684,6 +685,9 @@ export class DocumentGuard implements Extension {
     watchMapEntrySplits(document, (removed, origin) =>
       this.splitLogs.record(documentName, { removed, ...senderIp(origin) }),
     );
+    // Items an update writes and collects at once, at someone's next
+    // clocks (#421).
+    watchCollectedWrites(document);
     // Every kind, from the stored state on: a pending delete over clocks
     // nobody has sent would delete them as they're written (#413).
     const trimmed = trimPendingDeletes(document);

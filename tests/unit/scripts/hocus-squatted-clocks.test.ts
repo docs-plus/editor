@@ -6,6 +6,8 @@
  * reader's copy and in Bob's own, and Bob still syncing (no reload).
  */
 import { afterAll, afterEach, describe, expect, it, mock } from "bun:test";
+import { rmSync } from "node:fs";
+import path from "node:path";
 
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
@@ -13,7 +15,12 @@ import * as Y from "yjs";
 import { withClientVersion } from "@/lib/schema-version";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
-import { type SpawnedHocus, spawnHocus } from "@/tests/helpers/spawn-hocus";
+import {
+  createTempDbPath,
+  type SpawnedHocus,
+  spawnHocus,
+  spawnHocusAt,
+} from "@/tests/helpers/spawn-hocus";
 
 type ProviderModule = typeof import("@hocuspocus/provider");
 type HocuspocusModule = typeof import("@/lib/hocuspocus");
@@ -51,10 +58,15 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
 let hocus: SpawnedHocus | null = null;
 const cleanups: (() => void)[] = [];
 
+/** Databases tests passed as `DB_PATH`, removed once Hocus has stopped. */
+const databases: string[] = [];
+
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
   await hocus?.stop();
   hocus = null;
+  for (const dbPath of databases.splice(0))
+    rmSync(path.dirname(dbPath), { recursive: true, force: true });
   delete window.__HOCUS_URL;
   resetModules();
 });
@@ -121,8 +133,8 @@ function holdIncoming(socket: {
   };
 }
 
-async function bobSession() {
-  hocus = await spawnHocus({});
+async function bobSession(env: Record<string, string> = {}) {
+  hocus = await spawnHocus(env);
   window.__HOCUS_URL = hocus.url;
   const hocuspocus = await importUnmocked<HocuspocusModule>("@/lib/hocuspocus");
   mock.module("@/lib/hocuspocus", () => hocuspocus);
@@ -303,13 +315,57 @@ describe("a struct planted at Bob's next clock (#414)", () => {
   );
 });
 
+/**
+ * A plant of `length` clocks at `victim`'s `next` clock, as `attacker`
+ * sends it: a GC struct (`sent`), or text under the victim's id inside a
+ * paragraph of the attacker's own that the same update deletes, which the
+ * server collects itself (`server`).
+ */
+function collectedPlant(
+  attacker: Provider,
+  victim: number,
+  next: number,
+  length: number,
+  shape: "sent" | "server",
+): Uint8Array {
+  if (shape === "sent")
+    return encodeUpdate([
+      { client: victim, clock: next, structs: [{ kind: "gc", len: length }] },
+    ]);
+  const copy = new Y.Doc();
+  copy.clientID = 424_242;
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(attacker.document));
+  const updates: Uint8Array[] = [];
+  copy.on("update", (update: Uint8Array) => updates.push(update));
+  const fragment = copy.getXmlFragment("default");
+  const paragraph = new Y.XmlElement("paragraph");
+  fragment.push([paragraph]);
+  copy.clientID = victim;
+  paragraph.insert(0, [new Y.XmlText("z".repeat(length))]);
+  copy.clientID = 424_242;
+  fragment.delete(fragment.length - 1, 1);
+  return Y.mergeUpdates(updates);
+}
+
 describe("a collected struct planted at Bob's next clock (#421)", () => {
-  // Shorter than his offline run, or past it.
-  for (const length of [1, 20])
+  // Shorter than his offline run, or past it; sent collected, or collected
+  // by the server; and once with a Hocus restart before he reconnects.
+  const cases = [
+    ...(["sent", "server"] as const).flatMap((shape) =>
+      [1, 20].map((length) => ({ shape, length, restart: false })),
+    ),
+    { shape: "sent" as const, length: 1, restart: true },
+    { shape: "server" as const, length: 20, restart: true },
+  ];
+  for (const { shape, length, restart } of cases)
     it(
-      `while Bob is offline (${length} clocks): his session re-issues, nothing is lost`,
+      `while Bob is offline (${shape === "sent" ? "sent" : "collected by the server"}, ${length} clocks${restart ? ", Hocus restarts" : ""}): his session re-issues, nothing is lost`,
       async () => {
-        const { name, session, socket, bob } = await bobSession();
+        const dbPath = createTempDbPath();
+        databases.push(dbPath);
+        const { name, session, socket, bob } = await bobSession({
+          DB_PATH: dbPath,
+        });
         const before = bob.clientID;
         const next = Y.getState(bob.store, before);
         socket.disconnect();
@@ -322,18 +378,19 @@ describe("a collected struct planted at Bob's next clock (#421)", () => {
         const attacker = await client(name);
         sendRaw(
           attacker,
-          encodeUpdate([
-            {
-              client: before,
-              clock: next,
-              structs: [{ kind: "gc", len: length }],
-            },
-          ]),
+          collectedPlant(attacker, before, next, length, shape),
         );
         await waitFor(
-          () => Y.getState(attacker.document.store, before) === next + length,
+          () => Y.getState(attacker.document.store, before) >= next + length,
           "plant applied",
         );
+        if (restart) {
+          // Stored and unloaded on the way down; loaded again on the way up.
+          attacker.destroy();
+          const port = Number(new URL((hocus as SpawnedHocus).url).port);
+          await (hocus as SpawnedHocus).stop();
+          hocus = await spawnHocusAt(port, { DB_PATH: dbPath });
+        }
         void socket.connect();
         await waitFor(
           () =>
@@ -344,7 +401,11 @@ describe("a collected struct planted at Bob's next clock (#421)", () => {
         );
         expect(text(bob)).toBe("Hi some text");
         expect(await stored(name)).toBe("Hi some text");
-        await waitFor(() => text(attacker.document) === "Hi some text", "peer");
+        if (!restart)
+          await waitFor(
+            () => text(attacker.document) === "Hi some text",
+            "peer",
+          );
         expect(session.rejectedReason).toBeNull();
         expect((hocus as SpawnedHocus).logs()).toContain('"kind":"gc"');
 

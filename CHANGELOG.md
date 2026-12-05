@@ -14,42 +14,52 @@ since the previous tag.
 #### Security
 
 - **A collected (GC) struct planted at a disconnected person's next clock
-  (#421):** a GC struct carries no placement or content, so it needed only
-  their client id and next clock, which their last awareness state shows.
-  Hocus skipped their frames over those clocks and collected the ones
-  anchored on them, and its sync step 2 then deleted that text on their
-  side too: their keystrokes were gone, and it looked like someone had
-  deleted them.
-  - Hocus can't refuse such a struct when it arrives: honest clients send
-    GC structs over clocks it hasn't seen (text deleted with its
-    paragraph, offline or in one transaction). It now remembers, per
-    loaded document, the clocks it took as collected that way
-    (`lib/security/collected-plants.ts`).
+  (#421):** it needs no placement, only their client id and next clock,
+  which their last awareness state shows. It comes as a GC struct, or as
+  items under their id inside a paragraph the same update deletes, which
+  Hocus collects itself. Hocus skipped their frames over those clocks,
+  collected the ones anchored on them, and its sync step 2 then deleted
+  that text on their side too: their keystrokes were gone, and it looked
+  like someone had deleted them.
+  - Hocus can't refuse such a write when it arrives: honest clients write
+    unseen clocks as collected too (text deleted with its paragraph,
+    offline or in one transaction). It now records, per document, the
+    clocks an update wrote as collected past its state
+    (`lib/security/collected-plants.ts`), and stores the record beside the
+    state (`collected_runs`), so unloads and restarts keep it.
   - An update that places an item there in a type that is live on the
-    server, or anchors an item on its own client's clocks taken that
-    way, is refused with `update_overlap` (`ws_update_overlap`,
-    `kind: "gc"`) and the hint #419 added. The session re-issues its
-    clocks under a fresh client id and rejoins with every edit. Yjs
-    collects an item only once its parent is deleted, so honest updates
-    never meet this.
+    server, or anchors an item on its own client's recorded clocks, is
+    refused with `update_overlap` (`ws_update_overlap`, `kind: "gc"`) and
+    the hint #419 added. The session re-issues its clocks under a fresh
+    client id and rejoins with every edit.
   - Sync step 2 leaves those clocks out of its delete set, so a person
     reconnecting keeps their text until the re-issue. Honest copies lose
     nothing: the deleted item above collected content is still in it.
-- **Tests:** the guard and a real Hocus, with plants shorter and longer
-  than the offline run, live and offline, plus honest collected runs
-  (offline, in one transaction, repeated, next to a concurrent delete).
+  - Lookups are binary searches, and per client past 64 runs merge into
+    one: 60,000 runs and a frame anchored on them take about 100 ms and
+    30 ms (a linear scan took 2.5 s and 10 s in review).
+  - One honest race gets a `gc` refusal: two tabs sharing the offline copy,
+    one deleting a paragraph with the other's unsynced text while it types
+    on at the end of the line. It re-issues, and the paragraph stays
+    deleted.
+- **Tests:** the guard and a real Hocus, with plants sent collected or
+  collected by the server, shorter and longer than the offline run, live
+  and offline, and across a Hocus restart; the stored record; a timing
+  test; honest collected runs (offline, in one transaction, repeated, next
+  to a concurrent delete, the two-tab race).
 
 #### Known gaps
 
-- The record is in memory: a GC plant made before a Hocus restart and met
-  after it is still skipped silently.
 - A plant with the person's predicted placement and deleted content at a
   disconnected person's next clock still drops their keystrokes (it needs
   the placement guessed; a GC plant didn't).
+- With `HOCUS_REDIS` across several instances the record is per process
+  (production runs one).
 
 #### Deploy
 
-- Hocus only; the web client already handles the hint. No action.
+- Hocus only: it creates the `collected_runs` table and its trigger on
+  start. The web client already handles the hint.
 
 ### Security: nobody can delete or lock out another person's next keystrokes (#413, #414)
 

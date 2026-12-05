@@ -5,6 +5,10 @@ import { Database } from "@hocuspocus/extension-database";
 import * as Y from "yjs";
 
 import { logAbuseEvent } from "@/lib/security/abuse-log";
+import {
+  encodeSuspects,
+  restoreSuspects,
+} from "@/lib/security/collected-plants";
 import { markPendingRewritten } from "@/lib/security/sync-step2-pending";
 import type { GuardrailDecision } from "@/lib/security/ws-guardrails";
 
@@ -18,6 +22,24 @@ export const DOCUMENTS_SCHEMA = `
     "data" blob NOT NULL,
     UNIQUE(name)
   )
+`;
+
+/**
+ * Clocks updates wrote as collected, per document (#421,
+ * `collected-plants.ts`), kept beside the state so they outlive an unload
+ * and a restart. A row goes with its document: every path that deletes a
+ * `documents` row (closes, the retention purge, shares) deletes it too.
+ */
+export const COLLECTED_RUNS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS "collected_runs" (
+    "name" varchar(255) NOT NULL PRIMARY KEY,
+    "data" blob NOT NULL
+  );
+  CREATE TRIGGER IF NOT EXISTS "collected_runs_follow_documents"
+  AFTER DELETE ON "documents"
+  BEGIN
+    DELETE FROM "collected_runs" WHERE name = old.name;
+  END;
 `;
 
 type SqlitePersistenceOptions = {
@@ -89,11 +111,19 @@ export function createSqlitePersistence(
   { canStore, onStored }: SqlitePersistenceOptions,
 ): Database {
   db.exec(DOCUMENTS_SCHEMA);
+  db.exec(COLLECTED_RUNS_SCHEMA);
   const selectState = db.prepare<{ data: Uint8Array }, [string]>(
     'SELECT data FROM "documents" WHERE name = ?',
   );
   const upsertState = db.prepare(`
     INSERT INTO "documents" ("name", "data") VALUES (?, ?)
+    ON CONFLICT(name) DO UPDATE SET data = excluded.data
+  `);
+  const selectRuns = db.prepare<{ data: Uint8Array }, [string]>(
+    'SELECT data FROM "collected_runs" WHERE name = ?',
+  );
+  const upsertRuns = db.prepare(`
+    INSERT INTO "collected_runs" ("name", "data") VALUES (?, ?)
     ON CONFLICT(name) DO UPDATE SET data = excluded.data
   `);
 
@@ -115,7 +145,9 @@ export function createSqlitePersistence(
   };
 
   return new Database({
-    async fetch({ documentName }) {
+    async fetch({ documentName, document }) {
+      const runs = selectRuns.get(documentName)?.data;
+      if (runs) restoreSuspects(document, runs);
       return selectState.get(documentName)?.data ?? null;
     },
     async store({ documentName, state, document }) {
@@ -147,6 +179,8 @@ export function createSqlitePersistence(
         stored = cleaned;
       }
       upsertState.run(documentName, stored);
+      const runs = encodeSuspects(document);
+      if (runs) upsertRuns.run(documentName, runs);
       onStored(documentName, stored.byteLength);
     },
   });
