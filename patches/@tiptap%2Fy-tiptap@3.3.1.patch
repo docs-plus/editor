@@ -1,8 +1,103 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ad57dc5430a40abf0939e5b354c53179d501873d 100644
+index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..c287c17de4b690ef28896d4c8300007252d1d959 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -1549,7 +1549,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -812,8 +812,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+ 			return;
+ 		}
+ 		if (!(type instanceof yjs.XmlText)) return;
+-		if (meta.deferTextMerge) meta.deferTextMerge(type);
+-		else mergeNextYText(type);
+ 		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
+ 		if (textNodes === null) hasSkippedChild = true;
+ 		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
+@@ -1119,6 +1117,65 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+ 	};
+ };
+ //#endregion
++//#region src/lib/utils/reconciliation/alignTextRuns.ts
++/**
++ * Cuts a ProseMirror text group into one piece per Yjs text in a run of
++ * adjacent texts. Two clients typing first into one empty block each add a
++ * Yjs text; ProseMirror joins them into one text node, and rewriting the
++ * first Yjs text with all of it while deleting the second lost the other
++ * client's keystrokes still landing there (docs-plus/editor#436). Each Yjs
++ * text keeps its own characters and takes the edits that fall inside it; an
++ * insert at a boundary goes to the left text. The texts are never merged
++ * (`mergeNextYText` is not called): deleting one loses the concurrent edits
++ * and the carets anchored in it.
++ */
++const splitTextRun = (ptexts, ytexts) => {
++	const strs = ytexts.map((ytext) => ytextTrans(ytext).str);
++	const { index, remove, insert } = (0, lib0_diff.simpleDiff)(strs.join(""), ptexts.map((p) => p.text ?? "").join(""));
++	let start = 0;
++	let inserted = false;
++	const lengths = strs.map((str, i) => {
++		const end = start + str.length;
++		let length = str.length - Math.max(0, Math.min(end, index + remove) - Math.max(start, index));
++		if (!inserted && (index <= end || i === strs.length - 1)) {
++			length += insert.length;
++			inserted = true;
++		}
++		start = end;
++		return length;
++	});
++	let node = 0;
++	let offset = 0;
++	return lengths.map((length) => {
++		const piece = [];
++		while (length > 0) {
++			const ptext = ptexts[node];
++			const size = ptext.text.length;
++			const take = Math.min(length, size - offset);
++			piece.push(offset === 0 && take === size ? ptext : ptext.cut(offset, offset + take));
++			length -= take;
++			offset += take;
++			if (offset === size) {
++				node += 1;
++				offset = 0;
++			}
++		}
++		return piece;
++	});
++};
++/** Gives each Yjs text in a run of adjacent texts its own ProseMirror text group, when the children line up. */
++const alignTextRuns = (pChildren, yChildren) => {
++	if (yChildren.length <= pChildren.length) return pChildren;
++	const yGroups = [];
++	for (const yChild of yChildren) {
++		const last = yGroups[yGroups.length - 1];
++		if (yChild instanceof yjs.XmlText && Array.isArray(last)) last.push(yChild);
++		else yGroups.push(yChild instanceof yjs.XmlText ? [yChild] : yChild);
++	}
++	if (yGroups.length === yChildren.length || yGroups.length !== pChildren.length || yGroups.some((group, i) => Array.isArray(group) !== Array.isArray(pChildren[i]))) return pChildren;
++	return pChildren.flatMap((pChild, i) => Array.isArray(pChild) && yGroups[i].length > 1 ? splitTextRun(pChild, yGroups[i]) : [pChild]);
++};
++//#endregion
+ //#region src/lib/utils/reconciliation/updateYFragment.ts
+ /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
+ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1136,9 +1193,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 		}
+ 		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
+ 	}
+-	const pChildren = normalizePNodeContent(pNode);
+-	const pChildCnt = pChildren.length;
+ 	const yChildren = yDomFragment.toArray();
++	const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);
++	const pChildCnt = pChildren.length;
+ 	const yChildCnt = yChildren.length;
+ 	const minCnt = lib0_math.min(pChildCnt, yChildCnt);
+ 	let reconciled = false;
+@@ -1331,7 +1388,6 @@ var ProsemirrorBinding = class {
+ 		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
+ 		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
+ 		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
+-		if (this.projectionError === null) this.pendingTextMerges.forEach(mergeNextYText);
+ 		return content;
+ 	}
+ 	/** Returns the projection error only when the content just stopped fitting the schema. */
+@@ -1549,7 +1605,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
@@ -12,10 +107,105 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ad57dc5430a40abf0939e5b354c53179
  				pluginState.isUndoRedoOperation = change !== void 0 && !!change.isChangeOrigin && !!change.isUndoRedoOperation;
  				if (binding.prosemirrorView === null || change === void 0 || change.snapshot == null && change.prevSnapshot == null) return pluginState;
 diff --git a/dist/index.js b/dist/index.js
-index 186b363b7d87eb2e935882ca3b72919378df1041..0219fcb637ca55f1c227df6557e9a1c679129c25 100644
+index 186b363b7d87eb2e935882ca3b72919378df1041..6ad4c5ec518364f9dba5de71af7ad60ee8f00ef0 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1516,7 +1516,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -779,8 +779,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+ 			return;
+ 		}
+ 		if (!(type instanceof Y.XmlText)) return;
+-		if (meta.deferTextMerge) meta.deferTextMerge(type);
+-		else mergeNextYText(type);
+ 		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
+ 		if (textNodes === null) hasSkippedChild = true;
+ 		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
+@@ -1086,6 +1084,65 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+ 	};
+ };
+ //#endregion
++//#region src/lib/utils/reconciliation/alignTextRuns.ts
++/**
++ * Cuts a ProseMirror text group into one piece per Yjs text in a run of
++ * adjacent texts. Two clients typing first into one empty block each add a
++ * Yjs text; ProseMirror joins them into one text node, and rewriting the
++ * first Yjs text with all of it while deleting the second lost the other
++ * client's keystrokes still landing there (docs-plus/editor#436). Each Yjs
++ * text keeps its own characters and takes the edits that fall inside it; an
++ * insert at a boundary goes to the left text. The texts are never merged
++ * (`mergeNextYText` is not called): deleting one loses the concurrent edits
++ * and the carets anchored in it.
++ */
++const splitTextRun = (ptexts, ytexts) => {
++	const strs = ytexts.map((ytext) => ytextTrans(ytext).str);
++	const { index, remove, insert } = simpleDiff(strs.join(""), ptexts.map((p) => p.text ?? "").join(""));
++	let start = 0;
++	let inserted = false;
++	const lengths = strs.map((str, i) => {
++		const end = start + str.length;
++		let length = str.length - Math.max(0, Math.min(end, index + remove) - Math.max(start, index));
++		if (!inserted && (index <= end || i === strs.length - 1)) {
++			length += insert.length;
++			inserted = true;
++		}
++		start = end;
++		return length;
++	});
++	let node = 0;
++	let offset = 0;
++	return lengths.map((length) => {
++		const piece = [];
++		while (length > 0) {
++			const ptext = ptexts[node];
++			const size = ptext.text.length;
++			const take = Math.min(length, size - offset);
++			piece.push(offset === 0 && take === size ? ptext : ptext.cut(offset, offset + take));
++			length -= take;
++			offset += take;
++			if (offset === size) {
++				node += 1;
++				offset = 0;
++			}
++		}
++		return piece;
++	});
++};
++/** Gives each Yjs text in a run of adjacent texts its own ProseMirror text group, when the children line up. */
++const alignTextRuns = (pChildren, yChildren) => {
++	if (yChildren.length <= pChildren.length) return pChildren;
++	const yGroups = [];
++	for (const yChild of yChildren) {
++		const last = yGroups[yGroups.length - 1];
++		if (yChild instanceof Y.XmlText && Array.isArray(last)) last.push(yChild);
++		else yGroups.push(yChild instanceof Y.XmlText ? [yChild] : yChild);
++	}
++	if (yGroups.length === yChildren.length || yGroups.length !== pChildren.length || yGroups.some((group, i) => Array.isArray(group) !== Array.isArray(pChildren[i]))) return pChildren;
++	return pChildren.flatMap((pChild, i) => Array.isArray(pChild) && yGroups[i].length > 1 ? splitTextRun(pChild, yGroups[i]) : [pChild]);
++};
++//#endregion
+ //#region src/lib/utils/reconciliation/updateYFragment.ts
+ /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
+ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1103,9 +1160,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 		}
+ 		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
+ 	}
+-	const pChildren = normalizePNodeContent(pNode);
+-	const pChildCnt = pChildren.length;
+ 	const yChildren = yDomFragment.toArray();
++	const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);
++	const pChildCnt = pChildren.length;
+ 	const yChildCnt = yChildren.length;
+ 	const minCnt = math.min(pChildCnt, yChildCnt);
+ 	let reconciled = false;
+@@ -1298,7 +1355,6 @@ var ProsemirrorBinding = class {
+ 		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
+ 		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
+ 		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
+-		if (this.projectionError === null) this.pendingTextMerges.forEach(mergeNextYText);
+ 		return content;
+ 	}
+ 	/** Returns the projection error only when the content just stopped fitting the schema. */
+@@ -1516,7 +1572,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);

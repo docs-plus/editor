@@ -11,7 +11,10 @@ import { join } from "node:path";
  * - `@tiptap/markdown`: `parseHTMLToken` builds one schema per manager
  *   instead of one per inline HTML token.
  * - `@tiptap/y-tiptap`: a transaction appended to one with
- *   `addToHistory: false` stays out of the Yjs undo history.
+ *   `addToHistory: false` stays out of the Yjs undo history; and a block
+ *   holding several Yjs texts side by side (two windows typing first into
+ *   one empty paragraph, #436) has each edited in place
+ *   (`alignTextRuns`), never rewritten into the first or merged away.
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -27,21 +30,24 @@ const pkg = readJson("package.json") as {
   patchedDependencies: Record<string, string>;
 };
 
-/** Present only in the patched dist (both builds). */
-const MARKERS: Record<string, { files: string[]; marker: string }> = {
+/** Present only in the patched dist (both builds), one per change. */
+const MARKERS: Record<string, { files: string[]; markers: string[] }> = {
   "@tiptap/core": {
     files: ["dist/index.js", "dist/index.cjs"],
-    marker: "const nextNonEmpty = nextNonBlank[i];",
+    markers: ["const nextNonEmpty = nextNonBlank[i];"],
   },
   "@tiptap/markdown": {
     files: ["dist/index.js", "dist/index.cjs"],
-    marker:
+    markers: [
       "if (!this.htmlSchema) this.htmlSchema = getSchema(this.baseExtensions);",
+    ],
   },
   "@tiptap/y-tiptap": {
     files: ["dist/index.js", "dist/index.cjs"],
-    marker:
+    markers: [
       'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
+      "const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);",
+    ],
   },
 };
 
@@ -77,19 +83,24 @@ describe("Tiptap patches", () => {
     });
 
     it(`${key}: is applied to both builds`, () => {
-      const { files, marker } = MARKERS[name];
+      const { files, markers } = MARKERS[name];
       for (const file of files) {
         const source = readFileSync(
           join(root, "node_modules", name, file),
           "utf8",
         );
-        // The CJS build calls core through `(0, _tiptap_core.getSchema)`.
-        expect(
-          source.includes(marker) ||
-            source.includes(
-              marker.replace("getSchema(", "(0, _tiptap_core.getSchema)("),
-            ),
-        ).toBe(true);
+        for (const marker of markers) {
+          // The CJS build calls core through `(0, _tiptap_core.getSchema)`.
+          expect({
+            file,
+            marker,
+            applied:
+              source.includes(marker) ||
+              source.includes(
+                marker.replace("getSchema(", "(0, _tiptap_core.getSchema)("),
+              ),
+          }).toEqual({ file, marker, applied: true });
+        }
       }
     });
   }
