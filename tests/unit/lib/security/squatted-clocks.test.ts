@@ -50,6 +50,7 @@ import {
   unverifiedUpdate,
   verifyOnSync,
 } from "@/lib/sync/overlap-verify";
+import type { LocksLike } from "@/lib/web-locks";
 import {
   captured,
   clientOf,
@@ -235,10 +236,20 @@ function squatter(clientID: number, state: Uint8Array): Y.Doc {
   return doc;
 }
 
-/** One tab's device locks on `device`, the browser's lock manager. */
 /** A tab's device locks; `null`: a browser without Web Locks. */
-const tabLocks = (device: FakeLocks | null) =>
+const tabLocks = (device: LocksLike | null) =>
   new ClientLocks(FUZZ_DOCUMENT, device);
+
+/** A lock manager that rejects every request (a blocked or broken one). */
+const rejectingLocks: LocksLike = {
+  request: () =>
+    Promise.reject(new DOMException("blocked", "SecurityError")) as never,
+};
+
+/** A lock manager whose requests never settle. */
+const hungLocks: LocksLike = {
+  request: () => new Promise<never>(() => {}),
+};
 
 /**
  * A page load: Bob types "a", the server acknowledges, then he types
@@ -248,7 +259,7 @@ const tabLocks = (device: FakeLocks | null) =>
  */
 async function discardedLoad(
   store: LocalDocStore,
-  device: FakeLocks | null,
+  device: LocksLike | null,
   send: (update: Uint8Array) => Promise<Sent>,
   offline: string,
   legacy = false,
@@ -273,7 +284,7 @@ async function discardedLoad(
 /** Page loads restoring the device copy together, under `ids`. */
 async function restoredTabs(
   store: LocalDocStore,
-  device: FakeLocks | null,
+  device: LocksLike | null,
   ids: number[],
 ) {
   const tabs = ids.map((id) => {
@@ -1086,54 +1097,67 @@ describe("a struct planted at someone's next clock (#414)", () => {
         }
       });
 
-  for (const legacy of [false, true])
-    it(`without Web Locks, a short squat on an earlier load's id is caught as before #422${
-      legacy ? " (copy saved before #422)" : ""
-    }`, async () => {
-      const { server, viewer, send, reconnect, hints, done } = await hub();
-      const store = new LocalDocStore(createMemoryBackend(), "ws.example");
-      try {
-        await discardedLoad(store, null, send, "bcdef", legacy);
-        const attacker = squatter(BOB, Y.encodeStateAsUpdate(server));
-        expect(
-          await send(
-            captured(attacker, () => paragraphText(attacker).insert(0, "Z")),
-          ),
-        ).toBe("ok");
-        const [resumed] = await restoredTabs(store, null, [LATE]);
-        // Nothing taken in from the copy, nothing left to another tab...
-        expect([...resumed.acknowledged]).toEqual([]);
-        // ...so everything the server holds of Bob is sent again.
-        expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
-          "update_overlap",
-        );
-        const hint = hints.at(-1) as OverlapHint;
-        expect(hint.client).toBe(BOB);
-        // No session shows his id: the awareness rule adopts it.
-        const awareness = new Awareness(resumed.doc);
-        expect(
-          await claimClientId(
-            resumed.doc,
-            resumed.acknowledged,
-            hint.client,
-            awareness,
-          ),
-        ).toBe(true);
-        expect(
-          reissueClocks(resumed.doc, hint, {
-            awareness,
-            acknowledged: resumed.acknowledged,
-          }),
-        ).not.toBeNull();
-        awareness.destroy();
-        expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe("ok");
-        for (const doc of [server, viewer, resumed.doc])
-          expect(text(doc)).toBe("some textabcdef");
-        expect(compareFreshClient(server)).toBe("same");
-      } finally {
-        done();
-      }
-    });
+  for (const [manager, device] of [
+    ["without Web Locks", null],
+    ["with a lock manager that rejects every request", rejectingLocks],
+  ] as const)
+    for (const legacy of [false, true])
+      it(`${manager}, a short squat on an earlier load's id is caught as before #422${
+        legacy ? " (copy saved before #422)" : ""
+      }`, async () => {
+        const { server, viewer, send, reconnect, hints, done } = await hub();
+        const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+        try {
+          await discardedLoad(store, device, send, "bcdef", legacy);
+          const attacker = squatter(BOB, Y.encodeStateAsUpdate(server));
+          expect(
+            await send(
+              captured(attacker, () => paragraphText(attacker).insert(0, "Z")),
+            ),
+          ).toBe("ok");
+          const [resumed] = await restoredTabs(store, device, [LATE]);
+          // Nothing taken in from the copy, nothing left to another tab...
+          expect([...resumed.acknowledged]).toEqual([]);
+          // ...so everything the server holds of Bob is sent again.
+          expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe(
+            "update_overlap",
+          );
+          const hint = hints.at(-1) as OverlapHint;
+          expect(hint.client).toBe(BOB);
+          // No session shows his id: the awareness rule adopts it.
+          const awareness = new Awareness(resumed.doc);
+          expect(
+            await claimClientId(
+              resumed.doc,
+              resumed.acknowledged,
+              hint.client,
+              awareness,
+            ),
+          ).toBe(true);
+          expect(
+            reissueClocks(resumed.doc, hint, {
+              awareness,
+              acknowledged: resumed.acknowledged,
+            }),
+          ).not.toBeNull();
+          awareness.destroy();
+          expect(await reconnect(resumed.doc, resumed.acknowledged)).toBe("ok");
+          for (const doc of [server, viewer, resumed.doc])
+            expect(text(doc)).toBe("some textabcdef");
+          expect(compareFreshClient(server)).toBe("same");
+        } finally {
+          done();
+        }
+      });
+
+  it("a save names its own id even when its lock request never settles", async () => {
+    const doc = clientOf(LATE, fuzzBase());
+    const acknowledged: AcknowledgedClocks = new Map();
+    const clocks = deviceClocks(doc, acknowledged, tabLocks(hungLocks));
+    paragraphText(doc).insert(0, "Hi ");
+    // Settles after the 500 ms wait, not at the test's timeout.
+    expect(await clocks.saved()).toEqual({ own: [[LATE, 0]], restored: [] });
+  });
 
   it("without Web Locks, an id a live session shows is left alone", async () => {
     const tab = clientOf(LATE, fuzzBase());

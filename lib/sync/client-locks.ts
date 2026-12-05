@@ -19,7 +19,9 @@ import {
  *
  * Without Web Locks (Lockdown Mode, Safari before 15.4) nothing is
  * claimed ({@link supported} is false), and the session falls back to the
- * rule from before #422 (`acknowledged-clocks.ts`).
+ * rule from before #422 (`acknowledged-clocks.ts`). A lock manager that
+ * rejects a request (rather than finding the lock taken) counts as none
+ * from then on.
  */
 export class ClientLocks {
   /** Claims under way or granted, per id; a refused claim is forgotten. */
@@ -30,7 +32,7 @@ export class ClientLocks {
 
   constructor(
     private readonly documentName: string,
-    private readonly locks: LocksLike | null = browserLocks(),
+    private locks: LocksLike | null = browserLocks(),
   ) {}
 
   /** Whether this browser has Web Locks. */
@@ -67,6 +69,9 @@ export class ClientLocks {
         return false;
       },
       () => {
+        // A broken lock manager: fall back to the no-locks rule rather
+        // than leave every stored id to a session that doesn't exist.
+        this.locks = null;
         this.claims.delete(client);
         return false;
       },

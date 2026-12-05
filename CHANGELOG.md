@@ -49,11 +49,13 @@ since the previous tag.
 - Without Web Locks (Lockdown Mode, Safari before 15.4) the rule from before
   this change applies: stored ids aren't taken in, so a reconnect re-sends
   everything the server holds of an earlier page load's id, and a hint
-  re-issues it unless awareness shows it. A short squat is caught there as
+  re-issues it (the awareness check from before can't hold by then: the
+  provider has already cleared other clients). A lock manager that rejects
+  requests counts as none. A short squat is caught there as
   before; a long one still isn't, and two tabs restoring one copy together
   can both re-issue an id, as before.
 - A session's write to the device copy now finishes before the session lets
-  its locks go, and each id is locked before a save names it.
+  its locks go, and each save waits (up to 500 ms) for its id's lock first.
 - The desktop app keeps its awareness rule for now; it has no stored ids.
 
 #### Deploy

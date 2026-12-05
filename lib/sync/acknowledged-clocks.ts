@@ -65,8 +65,10 @@ export const heldElsewhere = (clocks: AcknowledgedClocks, client: number) =>
  * here again.
  *
  * Without Web Locks, the rule from before #422: the id is this session's
- * unless a live session shows it in `awareness`. Two tabs restoring one
- * copy at once can then both re-issue it, as before #422.
+ * unless a live session shows it in `awareness`. The provider clears other
+ * clients' awareness before the refusal's Close arrives, so in practice the
+ * id is re-issued, and two tabs restoring one copy at once can both
+ * re-issue it, as before #422.
  */
 export async function claimClientId(
   doc: Y.Doc,
@@ -77,21 +79,28 @@ export async function claimClientId(
   if (client === doc.clientID || ownsClientId(clocks, client)) return true;
   const side = sides.get(clocks);
   if (!side) return false;
-  if (!side.locks.supported) {
-    const shown =
-      awareness !== null &&
-      client !== awareness.clientID &&
-      awareness.getStates().has(client);
-    if (!shown) side.adopted.add(client);
-    return !shown;
+  if (side.locks.supported) {
+    if (await side.locks.claim(client)) {
+      side.elsewhere.delete(client);
+      return true;
+    }
+    // Taken by another session, unless the claim found the lock manager
+    // broken (`ClientLocks` then counts it as none).
+    if (side.locks.supported) {
+      side.elsewhere.add(client);
+      return false;
+    }
   }
-  if (await side.locks.claim(client)) {
-    side.elsewhere.delete(client);
-    return true;
-  }
-  side.elsewhere.add(client);
-  return false;
+  const shown =
+    awareness !== null &&
+    client !== awareness.clientID &&
+    awareness.getStates().has(client);
+  if (!shown) side.adopted.add(client);
+  return !shown;
 }
+
+/** How long a save waits for its own id's lock before naming it anyway. */
+const OWN_LOCK_WAIT_MS = 500;
 
 /**
  * The session's side of the stored client clocks (#422): what it saves
@@ -100,8 +109,8 @@ export async function claimClientId(
  *
  * - Saved: the ids it wrote under (its current one first, once it wrote
  *   under it, from clock 0 until the server acknowledges any of it), then
- *   those it took in. Each id it writes under is locked to it on the device
- *   ({@link ClientLocks}) before any save names it.
+ *   those it took in. Each save first waits (up to {@link OWN_LOCK_WAIT_MS})
+ *   for the device lock ({@link ClientLocks}) on the id it writes under.
  * - Restored: an id is taken in only if its device lock is free, so one
  *   session re-sends and re-issues it, however many tabs restore the copy.
  *   Given-up ids are kept as given up.
@@ -129,8 +138,16 @@ export function deviceClocks(
       const own: [number, number][] = [];
       if (Y.getState(doc.store, doc.clientID) > 0) {
         // Held before this save names it (the save is debounced, so typing
-        // never waits for it).
-        await locks.claim(doc.clientID);
+        // never waits for it); a lock request that never settles must not
+        // stop the copy being saved.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          locks.claim(doc.clientID),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, OWN_LOCK_WAIT_MS);
+          }),
+        ]);
+        clearTimeout(timer);
         own.push([doc.clientID, clocks.get(doc.clientID) ?? 0]);
       }
       for (const [client, clock] of clocks)
@@ -151,6 +168,8 @@ export function deviceClocks(
           clock === GIVEN_UP ? true : locks.claim(client),
         ),
       );
+      // A lock manager that rejected the claims: the no-locks rule.
+      if (!locks.supported) return;
       fresh.forEach(([client, clock], index) => {
         if (!claimed[index]) {
           side.elsewhere.add(client);

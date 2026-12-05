@@ -37,6 +37,17 @@ describe("ClientLocks (#422)", () => {
     expect(device.isHeld(name(1))).toBe(false);
   });
 
+  it("counts a lock manager that rejects a request as none", async () => {
+    const locks = new ClientLocks("doc", {
+      request: () =>
+        Promise.reject(new DOMException("blocked", "SecurityError")) as never,
+    });
+    expect(locks.supported).toBe(true);
+    expect(await locks.claim(1)).toBe(false);
+    expect(locks.supported).toBe(false);
+    expect(await locks.claim(2)).toBe(false);
+  });
+
   it("claims nothing without Web Locks", async () => {
     const locks = new ClientLocks("doc", null);
     expect(await locks.claim(1)).toBe(false);

@@ -197,8 +197,9 @@ Search logs for these JSON event names:
     presence can't block a recovery and two restored tabs can't both
     re-issue one id. Without Web Locks the rule from before #422 applies:
     stored ids aren't taken in, the reconnect re-sends everything the
-    server holds of an earlier load's id, and a hint re-issues it unless
-    awareness shows it.
+    server holds of an earlier load's id, and a hint re-issues it (as
+    before #422; the provider has cleared other clients' awareness by
+    then). A lock manager that rejects requests counts as none.
   - Squats the server can't see: a plant with the person's own placement
     and deleted content agrees with anything they write there, so their
     frames are skipped as repeats, with no line at all. The session
