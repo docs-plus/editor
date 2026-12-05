@@ -197,6 +197,7 @@ for (const [name, html, sourceCells, rows] of SHAPES) {
 
 test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`s", async ({
   page,
+  browserName,
 }) => {
   await openEditor(page);
   await page.evaluate(() => window.__tiptap_editor?.commands.focus("end"));
@@ -208,7 +209,11 @@ test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`
       "text/plain": "x",
     }),
   );
-  expect(ms).toBeLessThan(LANDS_WITHIN_MS);
+  // Gecko parses and lays out these tables about three times slower than
+  // Chromium (0.5 s against 0.17 s on one machine): twice the time there.
+  expect(ms).toBeLessThan(
+    LANDS_WITHIN_MS * (browserName === "firefox" ? 2 : 1),
+  );
   const { totalCols } = await readTable(page);
   // Unbounded: 300,000. Each table's one cell counts once, and may add
   // its own allowance.
