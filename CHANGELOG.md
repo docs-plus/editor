@@ -36,10 +36,14 @@ since the previous tag.
 
 - **Bundle ledgers:** the editor chunk group grows 30 B gz with
   production's flags (P) and 5 B in the default build (D), measured with
-  clean builds on `main` at 1207a20: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 →
+  clean builds on `main` at 80fec89: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 →
   25,764 B, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,241 B. The
-  library chunk group grows 3 B (122,799 → 122,802 B):
-  `LIBRARY_CHUNK_LEDGER_BYTES` 101,655 → 101,658 B.
+  library chunk group grows 1 B (122,799 → 122,800 B):
+  `LIBRARY_CHUNK_LEDGER_BYTES` 101,655 → 101,656 B. The link hook lives in
+  `editor-app.tsx` rather than a module of its own: one more module took
+  the build past the point where Turbopack widens every module id by a
+  digit (+623 B gz on the editor group). `main` with this change sits one
+  module below that point, so the next change that adds a module pays it.
 
 #### Deploy
 
