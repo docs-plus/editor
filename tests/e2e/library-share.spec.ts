@@ -9,15 +9,18 @@
  * `NEXT_PUBLIC_SHARES=1` and `NEXT_PUBLIC_LIBRARY_SHARING=1` (CI sets
  * them); skipped otherwise.
  */
-import {
-  type Browser,
-  type BrowserContext,
-  expect,
-  type Page,
-  test,
-} from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { type SpawnedHocus, spawnHocus } from "@/tests/helpers/spawn-hocus";
+
+import {
+  shareChip as chip,
+  chipState,
+  libraryEditor as editor,
+  joinFromLink,
+  libraryProfile,
+  shareNewDocument,
+} from "./helpers/library-share";
 
 // The library's CSP pins the build's Hocus; this spec talks to its own.
 test.use({ bypassCSP: true });
@@ -44,93 +47,24 @@ test.afterAll(async () => {
   await hocus?.stop();
 });
 
-/** A fresh browser profile on the spawned server, recording what it copies. */
-async function profile(
-  browser: Browser,
-): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext();
-  await context.addInitScript((wsUrl) => {
-    const w = window as Window & { __HOCUS_URL?: string; __copied?: string[] };
-    w.__HOCUS_URL = wsUrl;
-    w.__copied = [];
-    const clipboard = navigator.clipboard;
-    if (!clipboard) return;
-    const write = clipboard.writeText.bind(clipboard);
-    clipboard.writeText = (text: string) => {
-      w.__copied?.push(text);
-      return write(text).catch(() => undefined);
-    };
-  }, hocus.url);
-  return { context, page: await context.newPage() };
-}
-
-const editor = (page: Page) => page.locator(".lw-doc .ProseMirror");
-const chip = (page: Page) => page.getByTestId("library-share-chip");
-
-async function chipState(page: Page): Promise<string | null> {
-  return chip(page).getAttribute("data-state");
-}
-
 test("share from My documents, join in a second browser, edit, then stop sharing", async ({
   browser,
 }) => {
   const marker = `Shared ${Date.now()}`;
-  const owner = await profile(browser);
-  const guest = await profile(browser);
+  const owner = await libraryProfile(browser, hocus.url);
+  const guest = await libraryProfile(browser, hocus.url);
   try {
     // Owner: a new document, shared live after consent.
     const a = owner.page;
-    await a.goto("/library");
-    await a
-      .getByRole("button", { name: "New document", exact: true })
-      .first()
-      .click({ timeout: 60_000 });
-    await expect(editor(a)).toBeVisible({ timeout: 60_000 });
-    await editor(a).locator("h1").first().click();
-    await a.keyboard.type("Shared plan");
-    await a.keyboard.press("Enter");
-    await a.keyboard.type(marker);
-
-    await a.getByTestId("library-share").click();
-    const consent = a.getByRole("dialog");
-    await expect(
-      consent.getByText("This browser keeps the only key"),
-    ).toBeVisible();
-    await consent.getByTestId("share-consent-accept").click();
-    await expect.poll(() => chipState(a), { timeout: 30_000 }).toBe("live");
+    const link = await shareNewDocument(a, "Shared plan", marker);
     // The first share makes the backup reminder due at once (§8.2).
     await expect(
       a.getByRole("button", { name: "Back up your documents" }),
     ).toBeVisible({ timeout: 10_000 });
 
-    await chip(a).click();
-    await a.getByRole("button", { name: "Copy link" }).click();
-    const copied = () =>
-      a.evaluate(
-        () =>
-          (window as Window & { __copied?: string[] }).__copied?.at(-1) ?? "",
-      );
-    // The link is read from the share host before it is written.
-    await expect.poll(copied).toMatch(/\/s\/[0-9a-f-]{36}#e=/);
-    const link = await copied();
-    await a.keyboard.press("Escape");
-
     // Guest: the /s/ page hands the link to My documents, which asks first.
     const b = guest.page;
-    await b.goto(link);
-    await b.getByRole("button", { name: "Add to My documents" }).click();
-    await b.waitForURL((url) => url.pathname === "/library");
-    // The secret left the address bar at once.
-    expect(new URL(b.url()).hash).toBe("");
-    const join = b.getByRole("dialog");
-    await expect(
-      join.getByRole("heading", {
-        name: "Add this live document to My documents?",
-      }),
-    ).toBeVisible({ timeout: 30_000 });
-    await join.getByTestId("library-join-add").click();
-    await expect(editor(b)).toContainText(marker, { timeout: 30_000 });
-    await expect.poll(() => chipState(b), { timeout: 30_000 }).toBe("live");
+    await joinFromLink(b, link, marker);
     // Joined, not owned: nothing to manage, no stop-sharing key.
     await chip(b).click();
     await expect(b.getByRole("button", { name: "Manage sharing" })).toHaveCount(

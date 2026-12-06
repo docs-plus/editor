@@ -213,6 +213,7 @@ export function WebShareControl({
       <PopoverTrigger
         className={phone ? "lwp-icon lws-chip" : "lw-chip lws-chip"}
         data-state={state.kind}
+        data-connection={"connection" in state ? state.connection : undefined}
         data-testid="library-share-chip"
       >
         <Icon aria-hidden="true" />
