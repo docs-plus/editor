@@ -192,10 +192,10 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   batch: 123,273 B. 101,753 + 376 = 102,129.
  * - Task boxes: contrast and keyboard (#506, #503): +4 B, the editor's list
  *   CSS and task item the library's group shares. Clean builds with
- *   production's flags on `main` at 646240c: 123,273 → 123,277 B.
- *   102,129 + 4 = 102,133.
+ *   production's flags on `main` at 646240c: 123,273 → 123,277 B; in batch
+ *   7 on batch 6, 123,273 → 123,276 B (+3 B). 102,129 + 3 = 102,132.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 102_133;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 102_132;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;

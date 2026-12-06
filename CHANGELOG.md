@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: batch 7 lands #514 and #517 on batch 6
+
+#### Changed
+
+- **Batch 7** merges the showcase seed (#514) and the task boxes' contrast
+  and keyboard access (#517) onto batch 6 (#522: #513, #518, #492), since
+  each edits this file's top and #517 the ledgers. Clean builds of the
+  batch: editor chunk group 422,299 B gz with production's flags (+44,411 B
+  over the baseline) and 414,191 B in the default build (+36,303 B);
+  library group 123,276 B. Recorded: `EDITOR_CHUNK_LEDGER_BYTES` 29,127
+  (#512's 39 B, #492's 1,070 B and #517's 645 B on batch 5's 27,373),
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,108 and
+  `LIBRARY_CHUNK_LEDGER_BYTES` 102,132. Both editor fences and the
+  library fence have 0 B left.
+
+#### Deploy
+
+- See #514's entry: `PURGE_KEEP_DOCUMENTS` reaches `editor-purge` on the
+  next deploy.
+
 ### Fixed: task boxes you can see and reach from the keyboard (#506, #503)
 
 #### Fixed
@@ -43,9 +63,9 @@ since the previous tag.
   baselines (classic desktop light and dark, the compact page at each
   width) show the darker open boxes; only those boxes' pixels changed.
 - Editor chunk group +667 B gz with production's flags (+415 B in the
-  default build) and library group +4 B, recorded in the ledgers:
-  `EDITOR_CHUNK_LEDGER_BYTES` 28,040, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`
-  8,146, `LIBRARY_CHUNK_LEDGER_BYTES` 102,133.
+  default build) and library group +4 B on `main` at 646240c; landed in
+  batch 7 on batch 6 it measures +645 B (+399 B default) and +3 B, which
+  the ledgers record (see the batch 7 entry).
 
 ### Added: the showcase seed (#514)
 
