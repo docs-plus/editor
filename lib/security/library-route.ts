@@ -12,6 +12,7 @@
  *   ever runs on the library's origin.
  */
 import { LIBRARY_PATH } from "../library/surface";
+import { LIBRARY_JOIN_PATH, OWN_HOST_JOIN_PATH } from "../sharing/library-join";
 
 export type LibraryRoute =
   /** Not the library: leave the request alone. */
@@ -39,10 +40,21 @@ export function routeLibrary({
 }: LibraryRouteInput): LibraryRoute {
   const own = libraryHost !== "";
   if (own && host.toLowerCase() === libraryHost.toLowerCase()) {
-    if (pathname === "/") return { kind: "library", rewrite: LIBRARY_PATH };
+    if (pathname === "/" || pathname === OWN_HOST_JOIN_PATH)
+      return { kind: "library", rewrite: LIBRARY_PATH };
     if (pathname === LIBRARY_PATH) return { kind: "redirect", location: "/" };
+    // Joining a share (W10): a redirect keeps the fragment.
+    if (pathname === LIBRARY_JOIN_PATH)
+      return { kind: "redirect", location: OWN_HOST_JOIN_PATH };
     return { kind: "redirect", location: `${sandboxOrigin}${pathname}` };
   }
+  if (pathname === LIBRARY_JOIN_PATH)
+    return own
+      ? {
+          kind: "redirect",
+          location: `https://${libraryHost}${OWN_HOST_JOIN_PATH}`,
+        }
+      : { kind: "library", rewrite: LIBRARY_PATH };
   if (pathname !== LIBRARY_PATH) return { kind: "pass" };
   if (own) return { kind: "redirect", location: `https://${libraryHost}/` };
   return { kind: "library", rewrite: null };

@@ -145,6 +145,35 @@ describe("routeLibrary", () => {
     expect(routeLibrary({ ...base, pathname: "/about" })).toEqual({
       kind: "pass",
     });
+    // Joining a share (W10) is the library page too.
+    expect(routeLibrary({ ...base, pathname: "/library/join" })).toEqual({
+      kind: "library",
+      rewrite: "/library",
+    });
+    expect(routeLibrary({ ...base, pathname: "/join" })).toEqual({
+      kind: "pass",
+    });
+  });
+
+  it("sends a join to the library host's /join, keeping the fragment", () => {
+    const libraryHost = "my.tiny.docs.plus";
+    const own = { host: "my.tiny.docs.plus", libraryHost, sandboxOrigin };
+    expect(routeLibrary({ ...own, pathname: "/join" })).toEqual({
+      kind: "library",
+      rewrite: "/library",
+    });
+    expect(routeLibrary({ ...own, pathname: "/library/join" })).toEqual({
+      kind: "redirect",
+      location: "/join",
+    });
+    expect(
+      routeLibrary({
+        host: "tiny.docs.plus",
+        libraryHost,
+        sandboxOrigin,
+        pathname: "/library/join",
+      }),
+    ).toEqual({ kind: "redirect", location: "https://my.tiny.docs.plus/join" });
   });
 
   it("gives the library host only the library, and sends the sandbox's /library there", () => {
