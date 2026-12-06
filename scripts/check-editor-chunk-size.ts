@@ -565,8 +565,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   one module below it, so the next PR that adds a module will pay that
  *   step. It is a one-time cost of the build's size, not of that PR's
  *   code: record it as its own line.
+ * - Task-list checkboxes drawn on the label (#501): +274 B. CSS only:
+ *   Tiptap's node view hides the label's span, so the box and tick moved
+ *   to the label's `::before` and `::after`, centred on the first line;
+ *   only the invisible input over the box takes the pointer (24 px on
+ *   touch), a read-only editor shows no pointer, and keyboard focus draws
+ *   a ring; forced colours, increased contrast and print get their own
+ *   rules (#500). Clean builds on `main` at 80fec89: default +33,802 →
+ *   +34,076 B (411,690 → 411,964 B gz), production's flags +41,018 →
+ *   +41,292 B (418,906 → 419,180 B gz); P = D, so
+ *   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 25,734 + 274 = 26,008.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 26_428;
+export const EDITOR_CHUNK_LEDGER_BYTES = 26_702;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

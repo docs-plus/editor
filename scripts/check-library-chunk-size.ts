@@ -177,6 +177,9 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   shared modules its chunks load moved (the landing mark's key in
  *   `lib/constants.ts`). Clean builds with production's flags on `main`
  *   at 80fec89: 122,799 → 122,800 B.
+ * - Task-list checkboxes drawn on the label (#501): +1 B, the editor's list
+ *   CSS the library's group shares. Clean builds with production's flags on
+ *   `main` at 80fec89: 122,799 → 122,800 B.
  */
 export const LIBRARY_CHUNK_LEDGER_BYTES = 101_656;
 
