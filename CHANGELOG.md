@@ -61,16 +61,29 @@ since the previous tag.
 - Two windows splitting one text on the same side of its middle at the
   same moment still double the letters between their splits: a split
   moves characters to a new Yjs text, and no choice each window makes
-  alone of which side to move avoids both moving the same ones. The
-  seeded schedules never hit it with each caret kept in Yjs (0 of 5,000),
-  and 1–2 in 2,000 with the editor's own caret restore (below).
+  alone of which side to move avoids both moving the same ones. Three or
+  more windows splitting one text at once always double, since two of
+  them are on the same side. How often two windows hit it depends on the
+  workload: 1–2 in 2,000 seeded schedules with the editor's caret restore,
+  but 131 in 2,000 with random carets and deletes mixed in (review of
+  this PR). Letters are doubled, never lost (`main` loses keystrokes in
+  most of those schedules). Closing it for good means storing breaks as
+  embeds inside the Y.XmlText, a document format change.
 - A keystroke crossing a split, typed after letters that move, stays with
-  the letters left behind: kept, not lost, as upstream.
-- Found, not fixed: when a remote hard break lands before a window's
-  caret in the same paragraph, the caret can end up one place early. Yjs
-  resolves it right, but upstream y-tiptap's `recoverSelectionEndpoint`
-  replaces it when the caret's offset in its block changed. It happens
-  on the patch before this fix too.
+  the letters left behind: kept, not lost, as upstream. A concurrent
+  delete or mark on the moved side is undone the same way (a deleted `w`
+  comes back; a bold on `own` is lost), because the other window's edit
+  hits the old letters, not the moved copies. `main` does the same.
+- A text is never deleted, only emptied, so repeated break, select-all,
+  delete and retype cycles leave empty Y.XmlText children (1,000 cycles:
+  1,001 children, a keystroke 0.25 ms instead of 0.11 ms). Cleaning them
+  up safely needs care: deleting a text a lagging peer still types into
+  brings the lost keystroke back.
+- Found, not fixed (#470): a collaborator's hard break earlier in your
+  paragraph moves your next keystroke one place early, with no
+  concurrency needed. Yjs resolves the caret right, but upstream
+  y-tiptap's `recoverSelectionEndpoint` replaces it when the caret's
+  offset in its block changed. `main` does the same.
 
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
