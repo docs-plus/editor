@@ -1198,17 +1198,21 @@ const shareDoc = obj({ docId: uuid });
 /**
  * Sharing (P4.4a; plan §5.4, details spec §8.2). Document windows only, and
  * every call naming a document needs the window to hold it (main's
- * registry). Off unless main runs with `TINYDOCY_SHARING=1` (`shares_off`).
+ * registry). Off (`shares_off`) in test builds unless main runs with
+ * `TINYDOCY_SHARING=1`, and in release builds with `TINYDOCY_SHARING=0`.
  * Owner secrets never cross; `share.start` and `share.connection` give the
  * holder its connection token, `share.links` the links it copies.
  */
 const shareCalls = {
+  /**
+   * Main's sharing switch, with no request to the server: `shares` is the
+   * server's switch as it last answered a Share, true before it has.
+   */
   "share.info": {
     req: empty,
     res: {} as {
       enabled: boolean;
       shares: boolean;
-      maxDocBytes: number;
       protection: "os_keychain" | "plain_text";
     },
   },

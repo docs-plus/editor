@@ -63,6 +63,7 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
 import { isLockedTable } from "@/extensions/table-span/table-span-guard";
+import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 import {
   fillBytes,
   fillSize,
@@ -85,6 +86,8 @@ import {
   seeded,
   table,
 } from "@/tests/helpers/table-fill-editor";
+
+const HEADLESS = getHeadlessSchema();
 
 /**
  * `TABLE_FILL_FUZZ_SEED=n` runs only seed `n`, to look into a failure;
@@ -661,7 +664,11 @@ describe("ragged tables across windows, seeded (#423)", () => {
     const base = seeded(randomDoc(pick));
     // Now and then Hocus filled the large tables it could on load.
     if (pick(4) === 0)
-      fillRaggedTables(base, { maxDocBytes: ROOMY, minFillBytes: LIMIT });
+      fillRaggedTables(base, {
+        schema: HEADLESS,
+        maxDocBytes: ROOMY,
+        minFillBytes: LIMIT,
+      });
     const docs = [new Y.Doc(), new Y.Doc()];
     // Client ids from the seed: they order concurrent inserts.
     docs[0].clientID = 1 + pick(2 ** 30);
@@ -808,7 +815,11 @@ describe("ragged tables across windows, seeded (#423)", () => {
     const loaded = new Y.Doc();
     Y.applyUpdate(loaded, Y.encodeStateAsUpdate(docs[0]));
     const shown = freshDoc(loaded);
-    fillRaggedTables(loaded, { maxDocBytes: ROOMY, minFillBytes: LIMIT });
+    fillRaggedTables(loaded, {
+      schema: HEADLESS,
+      maxDocBytes: ROOMY,
+      minFillBytes: LIMIT,
+    });
     const after = freshDoc(loaded);
     const before = tablesIn(shown);
     const filled = tablesIn(after);

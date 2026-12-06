@@ -433,6 +433,23 @@ the message names, then deploy again.
   cd /opt/projects/editor.docs.plus
   mv .next .next.bad && mv .next.prev .next && bunx pm2@6.0.14 restart editor-next
   ```
+- **Hocus older than the bundle (compatibility, not a procedure):**
+  `scripts/deploy.sh` always deploys Hocus and Next.js together from
+  `main`, and there is no supported way to roll back Hocus alone. If a
+  Hocus older than the bundle does end up serving (for example one
+  restarted by hand from an older checkout), editors keep working when
+  that Hocus refuses overlapping clocks (`update_overlap`, #414 and later)
+  and serves at least the client schema floor
+  (`docs/operations/schema-rollout-runbook.md`); older ones are not
+  supported. A Hocus from before #434 never echoes sync checks (#443).
+  Each editor connection then waits out four unanswered checks (about 2.5
+  minutes, re-syncing after each of the first three) and then works as
+  before #434 for the rest of that connection: it acknowledges by the
+  provider's count and doesn't pause. The cost: until Hocus is rolled
+  forward, deletes over a reconnecting person's offline clocks apply as
+  they arrive, so #428's planted-delete attack is open again; and
+  deletes over the text a reconnect re-sends show up to 2.5 minutes late.
+  See "Sync checks" in `docs/operations/abuse-guardrails-runbook.md`.
 - **Code:** revert the change on `main` with a pull request, then run the
   workflow again. The script never moves the checkout backwards.
 - **Schema:** never roll back below the client schema floor; see

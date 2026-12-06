@@ -28,6 +28,7 @@ name here: tester IDs (T01–T10) only.
 - [ ] Gatekeeper shows no block. SmartScreen behaves as the install help page says.
 - [ ] Startup and typing on the owner's M1 and a Windows laptop are within the architecture §10 targets.
 - [ ] The release notes are reviewed, and Help › What's New shows the same notes.
+- [ ] **Blocking while sharing is on (release builds since #469):** the published desktop privacy text describes shared documents (`docs/operations/privacy-desktop-draft.md` open item 5), not "Nothing from your documents". Don't tag until it does.
 - [ ] The feed is edited for the rollout start, and the halt has been rehearsed on the beta channel this gate (date: ____).
 - [ ] **Live releases only:** the `staging` project is green; the 3-OS live session ran; a share link survived a link-scanning mail service.
 

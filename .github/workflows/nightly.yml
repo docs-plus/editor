@@ -229,6 +229,7 @@ jobs:
     # library and share spec failed on a page that isn't there.
     env:
       NEXT_PUBLIC_SHARES: "1"
+      NEXT_PUBLIC_COMMENTS: "on"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
 import { Editor, type JSONContent } from "@tiptap/core";
+import type { Slice } from "@tiptap/pm/model";
 import type { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
@@ -112,6 +113,25 @@ async function waitFor(check: () => boolean, ms = 5_000) {
   }
 }
 
+/**
+ * Dispatches `event` as a browser does, with `window.event` set to it
+ * while its listeners run (happy-dom leaves it unset): the rule reads it to
+ * tell a paste from a drop.
+ */
+function dispatchAsBrowser(target: EventTarget, event: Event) {
+  const own = Object.getOwnPropertyDescriptor(window, "event");
+  Object.defineProperty(window, "event", {
+    configurable: true,
+    get: () => event,
+  });
+  try {
+    target.dispatchEvent(event);
+  } finally {
+    if (own) Object.defineProperty(window, "event", own);
+    else Reflect.deleteProperty(window, "event");
+  }
+}
+
 /** A paste event whose clipboard holds only `text/plain`. */
 function pastePlainText(target: Editor, text: string, shift = false) {
   const dom = target.view.dom;
@@ -126,7 +146,7 @@ function pastePlainText(target: Editor, text: string, shift = false) {
       getData: (type: string) => (type === "text/plain" ? text : ""),
     },
   });
-  dom.dispatchEvent(event);
+  dispatchAsBrowser(dom, event);
   dom.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
 }
 
@@ -313,6 +333,94 @@ describe("Markdown paste hook", () => {
     // `*a *` into italics there, as on any plain-text paste).
     await waitFor(() => e.state.doc.textContent.length > 1_500);
     expect(formattedBlocks(e)).toEqual([]);
+  });
+
+  // Nightly Firefox (run 47574036583): ProseMirror made a paragraph per
+  // line of a held-back paste before `handlePaste` dropped them, 184 and
+  // 223 ms of the paste event for 64 KiB of table rows.
+  it("gives ProseMirror nothing to build for a paste it holds back", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    const handed: Slice[] = [];
+    e.view.setProps({
+      handlePaste: (view, event, slice) => {
+        handed.push(slice);
+        return paste.markdownPasteHandler(view, event, slice);
+      },
+    });
+    pastePlainText(e, `${MARKDOWN}\n\n${"a|b\n-|-|-\n".repeat(500)}`);
+    expect(handed.map((slice) => slice.size)).toEqual([0]);
+    expect(e.state.doc.textContent).not.toContain("Section");
+    await waitFor(() => formattedBlocks(e).length > 0);
+    expect(formattedBlocks(e)).toEqual(["heading", "bulletList"]);
+    expect(e.state.doc.textContent).toContain("a|b");
+  });
+
+  it("leaves a drop's plain-text slice to ProseMirror", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    // A drop asks the same parser and inserts what it gets back, so it
+    // never gets the empty slice a held-back paste does.
+    const parseDuring = (type: string) => {
+      let result: Slice | null | undefined;
+      const target = new EventTarget();
+      target.addEventListener(type, () => {
+        result = paste.markdownTextParser(
+          MARKDOWN,
+          e.state.selection.$from,
+          false,
+          e.view,
+        );
+      });
+      dispatchAsBrowser(target, new Event(type));
+      return result;
+    };
+    expect(parseDuring("drop")).toBeNull();
+    expect(parseDuring("paste")?.size).toBe(0);
+    // Without an editor `handlePaste` lets the paste through, and
+    // ProseMirror would insert an empty slice over the selection.
+    const dom = e.view.dom as HTMLElement & { editor?: unknown };
+    const editor = dom.editor;
+    dom.editor = undefined;
+    try {
+      expect(parseDuring("paste")).toBeNull();
+    } finally {
+      dom.editor = editor;
+    }
+  });
+
+  // A drop asks the parser too (ProseMirror's drop handler calls
+  // parseFromClipboard), but no `handlePaste` follows it, so a held drop
+  // would leave its text for the next paste that skips the parser (an
+  // HTML paste, a paste into a code block).
+  it("never pastes a dropped text in place of a later HTML paste", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    const target = new EventTarget();
+    target.addEventListener("drop", () => {
+      paste.markdownTextParser(
+        "## Dropped\n\n- stale",
+        e.state.selection.$from,
+        false,
+        e.view,
+      );
+    });
+    dispatchAsBrowser(target, new Event("drop"));
+
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        types: ["text/html"],
+        getData: (type: string) =>
+          type === "text/html" ? "<p>From the web</p>" : "",
+      },
+    });
+    dispatchAsBrowser(e.view.dom, event);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(e.state.doc.textContent).toContain("From the web");
+    expect(e.state.doc.textContent).not.toContain("Dropped");
   });
 
   it("keeps ⌘⇧V plain text with the rule loaded, at once", async () => {

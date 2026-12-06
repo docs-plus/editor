@@ -606,14 +606,8 @@ test.describe("collaboration", () => {
     expect(times[1]).toBeLessThan(budget(400));
   });
 
-  test("a stored table under a long rowspan lays out at once", async ({
-    page,
-  }) => {
-    // One cell spanning 14,000 one-cell rows. Gecko computed collapsed
-    // borders in time quadratic in the span's length: 1.7 s on one
-    // machine (5 s or more on CI) before the table first showed, where
-    // Chromium takes 0.1 s (#431). The editor draws separated borders.
-    const height = 14_000;
+  /** One cell spanning `height` one-cell rows, beside an "x" cell. */
+  function underLongRowspan(height: number) {
     const table = tableJSON(
       Array.from({ length: height }, (_, r): [number, string][] =>
         r === 0
@@ -626,7 +620,18 @@ test.describe("collaboration", () => {
     );
     const head = table.content?.[0]?.content?.[0];
     if (head) head.attrs = { ...head.attrs, rowspan: height };
-    await openStored(page, table);
+    return table;
+  }
+
+  test("a stored table under a long rowspan lays out at once", async ({
+    page,
+  }) => {
+    // One cell spanning 14,000 one-cell rows. Gecko computed collapsed
+    // borders in time quadratic in the span's length: 1.7 s on one
+    // machine (5 s or more on CI) before the table first showed, where
+    // Chromium takes 0.1 s (#431). The editor draws separated borders.
+    const height = 14_000;
+    await openStored(page, underLongRowspan(height));
     // The table's style and layout from scratch, as on first show: the
     // fastest of three, so a scheduler pause can't fail it. Rendered as it
     // is on screen: Chromium skips a block that only just returned under
@@ -653,6 +658,42 @@ test.describe("collaboration", () => {
       `${height} rows under one rowspan: layout ${Math.round(ms)} ms`,
     );
     expect(ms).toBeLessThan(budget(400));
+  });
+
+  test("an edit inside a table under a long rowspan lands at once", async ({
+    page,
+  }) => {
+    // Every edit in a table makes a new table node, which prosemirror-tables
+    // maps again. Its `findWidth` rescanned every earlier row for each row
+    // once the table had a rowspan: about 1 s per keystroke at 14,000 rows,
+    // in Chromium and Firefox alike (#431; patched to a running sum).
+    const height = 14_000;
+    await openStored(page, underLongRowspan(height));
+    // The fastest of three typed letters, so a scheduler pause can't fail
+    // it: each one's transaction, from dispatch to the view's update.
+    const ms = await page.evaluate(() => {
+      const editor = window.__tiptap_editor;
+      if (!editor) throw new Error("no editor");
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i += 1) {
+        let end = -1;
+        editor.state.doc.descendants((node, pos) => {
+          if (end < 0 && node.isText && node.text?.startsWith("x"))
+            end = pos + node.nodeSize;
+          return end < 0;
+        });
+        const start = performance.now();
+        editor.commands.insertContentAt(end, "y");
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    });
+    console.info(
+      `${height} rows under one rowspan: an edit inside it ${Math.round(ms)} ms`,
+    );
+    expect(ms).toBeLessThan(budget(250));
+    const cell = page.locator(".tiptap td", { hasText: "xyyy" });
+    await expect(cell).toHaveCount(1);
   });
 
   test("an honest sheet below 300 hostile tables opens the same as when it was there first", async ({
