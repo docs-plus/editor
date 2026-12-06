@@ -45,17 +45,24 @@ function setup(options: { loadRetryDelaysMs?: readonly number[] } = {}) {
     void transport.close();
     temp.cleanUp();
   });
-  const state = { down: true, calls: 0 };
+  const state: {
+    down: boolean;
+    calls: number;
+    reads: number;
+    hold?: Promise<void>;
+  } = { down: true, calls: 0, reads: 0 };
   const waits: Wait[] = [];
   const errors: string[] = [];
   const events: string[] = [];
   const index = new RpcLibraryIndex({
     call: (async (op: string, args: unknown) => {
       state.calls += 1;
+      if (state.hold) await state.hold;
       if (state.down)
         throw Object.assign(new Error("library_unavailable"), {
           code: "library_unavailable",
         });
+      if (op === "sidebar") state.reads += 1;
       return transport.call(op as never, args as never);
     }) as never,
     renameTitle: async () => {},
@@ -169,6 +176,63 @@ describe("a window's first library load fails", () => {
       expect(index.snapshot().ready).toBe(false);
     });
   }
+
+  test("a change event while a retry's load is in flight loads once", async () => {
+    const { library, index, state, waits, events } = setup();
+    await index.load();
+    // A change storage made before the retry's load reads the library.
+    library.createDoc({ title: "Before the read" });
+    const rev = library.sidebar().rev;
+    state.down = false;
+    let open = () => {};
+    state.hold = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    waits[0]?.end();
+    await flushed();
+    index.indexChanged(rev);
+    state.hold = undefined;
+    open();
+    await flushed();
+    await index.written();
+    expect(index.snapshot().ready).toBe(true);
+    expect(state.reads).toBe(1);
+    expect(events.filter((type) => type === "change")).toEqual([]);
+  });
+
+  test("a retry whose wait ends behind a change event's load loads once", async () => {
+    const { index, state, waits } = setup();
+    await index.load();
+    state.down = false;
+    let open = () => {};
+    state.hold = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    index.indexChanged(1);
+    await flushed();
+    // The scheduled wait ends while the change event's load is in flight.
+    waits[0]?.end();
+    await flushed();
+    state.hold = undefined;
+    open();
+    await flushed();
+    await index.written();
+    expect(index.snapshot().ready).toBe(true);
+    expect(state.reads).toBe(1);
+  });
+
+  test("a change event after a quit or close flush starts no first load", async () => {
+    const { index, state } = setup();
+    await index.load();
+    index.stopRetries();
+    const calls = state.calls;
+    state.down = false;
+    index.indexChanged(2);
+    await flushed();
+    await index.written();
+    expect(state.calls).toBe(calls);
+    expect(index.snapshot().ready).toBe(false);
+  });
 
   test("[] turns the retries off", async () => {
     const { index, waits } = setup({ loadRetryDelaysMs: [] });

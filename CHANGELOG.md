@@ -54,6 +54,10 @@ since the previous tag.
   shows storage answering. Closing or quitting the window, or a load that
   succeeds, ends the schedule and clears its timer; a window whose library
   loaded schedules nothing. The person hears of the first failure only.
+  A change event and a scheduled try that overlap load once: each checks
+  again when its turn on the chain comes, since two loads of a large
+  library use about the window's whole budget. After a quit or close
+  flush a change event starts no first load.
   Once the library loads, the sidebar fills and the library's Trash state
   takes over from the open-time flag (#480), so Restore works. A unit test
   drives the schedule with a fake clock, and an electron test brings the

@@ -200,7 +200,7 @@ export const RETRY_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000];
 
 /**
  * Waits before trying a failed first load again (#516): 5 s, 15 s, 30 s,
- * then every minute, 10 tries in about 9 minutes. Each try is one load
+ * then every minute, 10 tries in about 8 minutes. Each try is one load
  * (a sidebar read, at most 10,000 units, with its own retries), well
  * inside the window's library budget.
  */
@@ -433,7 +433,8 @@ export class RpcLibraryIndex implements LibraryIndex {
   private chain: Promise<void> = Promise.resolve();
   /** The revs this index already reflects (its loads and own writes). */
   private readonly revs = new RevLedger();
-  private reloadQueued = false;
+  /** The revs a queued change reload answers, widened by each event it absorbs. */
+  private queuedRevs: { from: number; to: number } | null = null;
 
   /**
    * `options.call`, retrying a retryable refusal with backoff. Every write
@@ -497,19 +498,29 @@ export class RpcLibraryIndex implements LibraryIndex {
   /**
    * The worker's `index_changed` for revs `[fromRev, rev]` (main merges a
    * burst): reloads unless every one of them is already reflected here.
-   * Before the first load succeeded it loads: storage is answering again.
+   * Before the first load succeeded it loads: storage is answering again
+   * (not after a quit or close flush). The queued reload checks again when
+   * it runs, so a load that landed meanwhile isn't repeated (a window's
+   * budget holds about two loads of a large library).
    */
   indexChanged(
     rev: number,
     _changes: readonly unknown[] = [],
     fromRev = rev,
   ): void {
-    if (this.destroyed || (this.ready && this.revs.covers(fromRev, rev)))
+    if (this.destroyed || (!this.ready && this.retriesStopped)) return;
+    if (this.ready && this.revs.covers(fromRev, rev)) return;
+    if (this.queuedRevs) {
+      this.queuedRevs.from = Math.min(this.queuedRevs.from, fromRev);
+      this.queuedRevs.to = Math.max(this.queuedRevs.to, rev);
       return;
-    if (this.reloadQueued) return;
-    this.reloadQueued = true;
+    }
+    this.queuedRevs = { from: fromRev, to: rev };
     void this.run(async () => {
-      this.reloadQueued = false;
+      const revs = this.queuedRevs;
+      this.queuedRevs = null;
+      if (this.destroyed) return;
+      if (this.ready && revs && this.revs.covers(revs.from, revs.to)) return;
       await this.reload(this.ready ? "change" : "load");
     });
   }
@@ -560,7 +571,10 @@ export class RpcLibraryIndex implements LibraryIndex {
     const fire = () => {
       if (this.loadRetry === retry) this.loadRetry = null;
       if (retry.signal.aborted || this.ready || this.destroyed) return;
-      void this.run(() => this.reload("load"));
+      // A change event's load may be ahead of this one on the chain.
+      void this.run(async () => {
+        if (!this.ready && !this.destroyed) await this.reload("load");
+      });
     };
     void this.sleep(ms, retry.signal).then(fire, fire);
   }
