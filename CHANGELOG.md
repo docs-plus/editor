@@ -9,6 +9,69 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fix: a hard break added next to another window's text keeps its keystrokes (#445)
+
+#### Fixed
+
+- **Keystrokes lost or words doubled around a hard break.** In a
+  paragraph two windows typed into first (it holds one Yjs text per
+  window, #436), a hard break one window added at the boundary or inside
+  the other's word lost a keystroke the other typed at the same moment,
+  and both windows adding a break at once doubled a word
+  (`quickbrownbrown`). In any paragraph, two breaks added at once inside
+  one text could double letters (`quickbrownwn`, upstream y-tiptap), and
+  deleting a hard break lost a keystroke typed after it at the same
+  moment.
+  - Cause, in `@tiptap/y-tiptap`: when a paragraph's inline nodes
+    changed, the sync rewrote its first Yjs text with the text before the
+    node and deleted the rest. A keystroke crossing that landed in a
+    deleted text, and two windows splitting one text each moved
+    everything after their split.
+  - The y-tiptap patch's `alignInlineChildren` replaces `alignTextRuns`
+    (#436). It compares the paragraph's characters and inline nodes with
+    its Yjs texts and elements from both ends and writes the one changed
+    range in place. A break at a boundary goes in between the texts. One
+    inside a text splits only that text and moves its shorter side to a
+    new text, so two splits on either side of its middle move nothing
+    twice. Deleting a break leaves both texts, and no text is deleted.
+    Paragraphs whose children already line up (plain typing) keep
+    upstream's path, and the walk is linear in the paragraph's length:
+    adding a break to a paragraph of 2,000 children costs about 0.1–0.3
+    ms more, and typing into two texts of 50,000 characters is faster.
+  - Editor chunk group +1,085 B gz (y-tiptap's sync plugin is eager;
+    ledger line in `scripts/check-editor-chunk-size.ts`, measured with
+    clean builds on `main` at dd1bf8f: 410,208 → 411,293 B).
+- Tests: `tests/e2e/concurrent-first-typing.spec.ts` adds a race where
+  both windows press Shift+Enter after their word at once and type on;
+  every letter and both breaks must land once in both editors, both Yjs
+  copies and on the server. Before the fix it doubled a word in 20 of 20
+  runs (`alphabravo|xybravo|zw`); after it, 20 of 20 pass. A second
+  block in `tests/unit/lib/y-concurrent-first-typing.test.ts`
+  crosses updates headless for each reproduction in #445 (a break between
+  the two texts or inside the other window's with a crossing keystroke,
+  both windows adding a break at once, two splits of one text at offsets
+  2 and 8), a break deleted under a crossing keystroke, and 300 seeded
+  schedules of keystrokes, breaks and crossings; each fails on the patch
+  before this fix. The convergence check now also compares both servers.
+  `tests/unit/ci/tiptap-patches.test.ts` checks the new markers in both
+  builds and that `alignTextRuns` is gone.
+
+#### Known gaps
+
+- Two windows splitting one text on the same side of its middle at the
+  same moment still double the letters between their splits: a split
+  moves characters to a new Yjs text, and no choice each window makes
+  alone of which side to move avoids both moving the same ones. The
+  seeded schedules never hit it with each caret kept in Yjs (0 of 5,000),
+  and 1–2 in 2,000 with the editor's own caret restore (below).
+- A keystroke crossing a split, typed after letters that move, stays with
+  the letters left behind: kept, not lost, as upstream.
+- Found, not fixed: when a remote hard break lands before a window's
+  caret in the same paragraph, the caret can end up one place early. Yjs
+  resolves it right, but upstream y-tiptap's `recoverSelectionEndpoint`
+  replaces it when the caret's offset in its block changed. It happens
+  on the patch before this fix too.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed
