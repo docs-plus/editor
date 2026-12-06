@@ -33,6 +33,198 @@ since the previous tag.
   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,198); the library chunk −2 B
   with production's flags, so its ledger is unchanged.
 
+### Changed: batch 5 lands #493, #497, #501 and #495 together
+
+#### Changed
+
+- **Bundle ledgers for the batch** (`integrate/2026-12-06-batch-5`, on
+  `main` at 5d5864d): the four PRs' lines below sum to +1,008 B gz with
+  production's flags and +959 B in the default build. Together they push
+  the production-flags build past the module count at which Turbopack
+  writes every module id with one more digit (5 → 6, found in #497),
+  which costs +631 B gz on the editor chunk group and +376 B on the
+  library group with no code of its own; the default build, with fewer
+  modules, stays at 5 digits. Clean builds of the batch: editor 420,545 B
+  gz with production's flags and 412,651 B by default, library 123,273 B.
+  `EDITOR_CHUNK_LEDGER_BYTES` is 27,373, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`
+  7,894 and `LIBRARY_CHUNK_LEDGER_BYTES` 102,129. The ledger lines in the
+  PRs' own entries below were measured on their own and are superseded by
+  these totals.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: a collaborator's hard break before your caret no longer moves your next keystroke (#493)
+
+#### Fixed
+
+- **A collaborator's Shift+Enter earlier in your paragraph moved your
+  next keystroke one place early** (#470): with your caret at the end of
+  `quickbrown` and a break added after `qu`, typing `!` gave
+  `qu⏎ickbrow!n`. A hard break (or a smart chip) takes a position but no
+  text, and y-tiptap's selection recovery took the caret's new offset for
+  a misplaced one and put it back at its old offset in the paragraph. A
+  break near the end of the paragraph also moved the caret before it.
+  The y-tiptap patch now keeps the caret's (and a selection's) offset in
+  the paragraph's text when a collaborator adds or deletes inline nodes
+  in it, and the side of the nodes it was on (the line, for breaks). Text
+  the same change edits on one side of the caret is mapped through, as
+  when offline edits arrive in one update (`placeByTextOffset`). In a run
+  of one letter (`aaaa`, the `ll` in `all`), where that edit reads as
+  before or after the caret, the caret goes where Yjs puts it only while
+  the item it is anchored to survived. A small share of cases (about 0.5%
+  of a 25,000-case fuzz) now land worse than before, where that check reads
+  a deleted node or a rewritten text as lost; they and text edited on both
+  sides of the caret in that one change are #496. Upstream has the same
+  bug; the report is ready to file in
+  `docs/upstream/y-tiptap-hard-break-caret.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 664 B gz with production's
+flags and 643 B in the default build (y-tiptap's sync plugin is eager),
+measured with clean builds on `main` at 80fec89 and recorded in the D23
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 → 26,398 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,237 B. The library chunk
+group shrinks 1 B with production's flags (122,799 → 122,798 B), so
+`LIBRARY_CHUNK_LEDGER_BYTES` stays at 101,655 B.
+
+### Added: open a listed sandbox document from a `?doc=` link (#497)
+
+#### Added
+
+- **`<site>/?doc=<documentId>#<headingId>` opens that sandbox tab at that
+  heading** (search-linking §4.8; the showcase seed writes these links).
+  On load, once the shared tab list has synced, a listed id becomes the
+  active tab as a tab click makes it, the caret goes to the end of the
+  heading and the heading scrolls to the top (`goToHeading`), and `doc` and
+  the fragment leave the URL (`history.replaceState`, the rest kept). An id
+  that isn't listed or fails the app's id rules is ignored and stripped; a
+  URL never creates, reopens or restores a document. The link wins over
+  the Continue chip: a document opened at a heading this way gets no
+  offer for that visit. The jump waits for the document's server sync, and
+  the reader's first input (pointer, key, wheel, touch) or another tab
+  drops it.
+- **Following such a link inside a document switches tabs in place**: a
+  click on the link opens its preview card (in reading mode too), and the
+  card's link switches tabs with no load and no new browser tab.
+  Mod-click, middle-click and every other link open a new browser tab as
+  before; the sandbox now passes the editor a link host with only
+  `navigate`, and the new tab honours the link on load.
+
+#### Changed
+
+- **Bundle ledgers:** the editor chunk group grows 30 B gz with
+  production's flags (P) and 5 B in the default build (D), measured with
+  clean builds on `main` at 80fec89: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 →
+  25,764 B, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,241 B. The
+  library chunk group grows 1 B (122,799 → 122,800 B):
+  `LIBRARY_CHUNK_LEDGER_BYTES` 101,655 → 101,656 B. The link hook lives in
+  `editor-app.tsx` rather than a module of its own: one more module took
+  the build past the point where Turbopack widens every module id by a
+  digit (+623 B gz on the editor group). `main` with this change sits one
+  module below that point, so the next change that adds a module pays it.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: task-list checkboxes show again (#501)
+
+#### Fixed
+
+- **Task-list checkboxes were invisible in every editor** (the sandbox, My
+  documents and desktop) since the Tiptap 3.33.0 update (2026-11-08), not
+  only since 3.35.1 as #500 first thought. Tiptap's task item now hides the
+  span inside the checkbox label with an inline style and keeps the
+  checkbox's accessible label text there. Our styles drew the box and tick
+  on that span, and the real input is invisible, so nothing showed.
+- The box and tick are now drawn on the label (`::before` and `::after`),
+  keyed on the item's `data-checked`, with the same size, colours, dark mode
+  and right-to-left side as before, centred on the task's first line at
+  every text size (the old offset sat the box about 5 px low in classic).
+  A read-only editor still never toggles a task, and shows no pointer.
+- Only the box takes a press. The invisible input lies over it, so Tiptap
+  cancels its mousedown: in Firefox, a press in a right-to-left task list
+  otherwise moved the selection and the click never reached the label. A
+  press in the gap before the text or above the box places the caret like
+  text instead of toggling (Firefox and WebKit also moved the caret
+  there). On touch the target grows to 24 px wide and up to 24 px tall,
+  never past one line.
+- Done tasks stay apart from open ones in forced colours (a Highlight box
+  with a HighlightText tick) and in print (the box's fill and tick print
+  without background graphics). Increased contrast gives the open box the
+  page's border colour (3:1 or better) and a 3 px focus ring.
+- `tests/e2e/task-list.spec.ts` checks each of these, plus the accessible
+  label and the focus ring, and passes in Chromium, Firefox and WebKit (now
+  in the hand-run `webkit` project too). The Linux Chromium visual
+  baselines were made while the boxes were missing; they now include them.
+- Editor chunk group +274 B gz in both builds and library group +1 B, both
+  recorded in the ledgers.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: punctuation on the wrong side of English text in right-to-left menus (#495)
+
+#### Fixed
+
+- **English interface text keeps its punctuation at its end in a
+  right-to-left interface** (#468, languages design §4.6): "Page…" no
+  longer reads "…Page", nor "Already the last block." ".Already the last
+  block". The shared primitives put each run of text in its own `<bdi>`
+  (`isolateText`, `components/ui/isolate-text.tsx`): menu items, submenu
+  triggers, checkbox and radio items, group labels and reason lines,
+  tooltips, buttons, and dialog, sheet and popover titles and
+  descriptions. The text takes its direction from its first letter and
+  still starts at the interface's start, so a translated label reads right
+  to left. The registry's menu labels, the palette's rows, Recently
+  closed's note, the presence count ("1 user online"), the Page popover's
+  hints and My documents' first run do the same. Labels from the registry
+  now start at the row's right in RTL, like every other item, instead of
+  next to the shortcut.
+- **Placeholders**: the editor's hint renders inside FSI…PDI, and an
+  input's hint in RTL takes its own direction (`unicode-bidi: plaintext`,
+  Chromium and WebKit; Firefox ignores it there), so "Search actions…"
+  keeps its "…" at its end.
+- **Shortcuts and Markdown hints read left to right**: the palette's
+  shortcuts ("⌘B", was "B⌘") and the tooltips' Markdown syntax.
+- A disabled menu item whose label is plain text (Recently closed's
+  "Nothing closed recently") now dims like the others: its text is an
+  element, which the dimming rule reaches.
+
+#### Changed
+
+- **Bundle ledgers**, clean builds against `main` at 1207a20: the editor
+  chunk group grows 40 B gz with production's flags and 37 B in the
+  default build (`isolateText` in the eager tooltip and button
+  primitives, and the placeholder's alternative text, 8 B), so
+  `EDITOR_CHUNK_LEDGER_BYTES` is 25,774 and
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,219 (details spec §1 rule 5);
+  the library chunk group grows 97 B, so `LIBRARY_CHUNK_LEDGER_BYTES` is
+  101,752.
+
+#### Deploy
+
+Nothing to do.
+
+### Fixed: a share-stop unit test that raced a loaded runner (#502)
+
+#### Fixed
+
+- **`web-share-host.test.ts` waited a fixed 10 ms for a cross-tab stop
+  message** and failed in a merge-queue run when the runner was busy (the
+  message hadn't been handled yet). The two waits that expect a message now
+  poll for it, up to 4 s, and the checks that expect no message wait for a
+  read queued behind the listener's own instead of a fixed 10 ms, so a slow
+  runner can't make them pass without testing anything.
+
+#### Deploy
+
+- Nothing to deploy: tests only.
+
 ### Changed: a Hocus that ignores sync checks is told in one round trip (#494)
 
 #### Changed

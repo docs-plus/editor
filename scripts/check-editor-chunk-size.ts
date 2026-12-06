@@ -538,19 +538,64 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   builds on `main` at 92cbe06: default +33,802 B (411,690 B gz),
  *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
  *   24,018 + 1,716 = 25,734. From here CI measures both builds.
- * - Typing while a slow palette open loads (#476,
- *   `t3/fix-palette-slow-load-focus`): +837 B. `CommandPaletteHost`
- *   (eager) holds what the writer types after Alt+/ while the palette's
- *   chunks load, until the palette's first frame puts it in the search
- *   (never the document). Esc drops the open; any other local input (a
- *   caret move, a modified key, IME, a paste, an undo or redo, a mark
- *   toggled at the caret, focus moving to another field) or a failed load
- *   drops it and puts what was held back in the document at the caret.
- *   Clean builds on `main` at 80fec89: production's flags +41,018 →
- *   +41,855 B (418,906 → 419,743 B gz), P = 837; default +33,802 →
- *   +34,657 B (411,690 → 412,545 B gz), D = 855. 25,734 + 837 = 26,571.
+ * - A collaborator's inline node before the caret (#470, #493): +664 B
+ *   with production's flags, +643 B in the default build. The y-tiptap
+ *   patch's `placeByTextOffset` keeps a restored selection end's offset in
+ *   its block's text, mapped through one text edit in the same change,
+ *   when a collaborator adds or deletes a hard break or chip in the block,
+ *   and `relativePositionKept` lets Yjs break a tie only while the caret's
+ *   letter survived (y-tiptap's sync plugin is eager). Clean builds on
+ *   `main` at 80fec89, without and with the hunk: production's flags
+ *   +41,018 → +41,682 B (418,906 → 419,570 B gz), default +33,802 →
+ *   +34,445 B (411,690 → 412,333 B gz). 25,734 + 664 = 26,398.
+ * - Sandbox `?doc=` links (#497): +30 B (P), +5 B (D). The sandbox
+ *   passes the editor a link host with `navigate` only, and its editor
+ *   module re-exports `goToHeading` (already in the group) for the
+ *   shell's heading jump; the parser (`lib/sandbox-doc-link.ts`), the
+ *   hook (in `editor-app.tsx`), the tab switch and the landing mark the
+ *   Continue chip reads live in the shell's first-load chunk, which now
+ *   also holds `lib/scroll-takeover.ts`. Clean builds on `main` at 80fec89
+ *   (the same on 1207a20): default +33,802 → +33,807 B (411,690 → 411,695
+ *   B gz), production's flags +41,018 → +41,048 B (418,906 → 418,936 B
+ *   gz). 25,734 + 30 = 25,764.
+ *   Module id width: Turbopack widens every module id by a digit (5 → 6
+ *   here) once the build's module count passes a threshold, about +620 B
+ *   gz on this group alone. With the hook in a module of its own, this
+ *   PR on 80fec89 passed it (+653 B, not +30); `main` with this PR sits
+ *   one module below it, so the next PR that adds a module will pay that
+ *   step. It is a one-time cost of the build's size, not of that PR's
+ *   code: record it as its own line.
+ * - Task-list checkboxes drawn on the label (#501): +274 B. CSS only:
+ *   Tiptap's node view hides the label's span, so the box and tick moved
+ *   to the label's `::before` and `::after`, centred on the first line;
+ *   only the invisible input over the box takes the pointer (24 px on
+ *   touch), a read-only editor shows no pointer, and keyboard focus draws
+ *   a ring; forced colours, increased contrast and print get their own
+ *   rules (#500). Clean builds on `main` at 80fec89: default +33,802 →
+ *   +34,076 B (411,690 → 411,964 B gz), production's flags +41,018 →
+ *   +41,292 B (418,906 → 419,180 B gz); P = D, so
+ *   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 25,734 + 274 = 26,008.
+ * - English interface text isolated in RTL (#468): +32 B (+29 B in the
+ *   default build). `isolateText` (one `<bdi>` per run of text) in the
+ *   eager tooltip and button primitives, and the presence count's `<bdi>`.
+ *   Clean builds, `main` at 1207a20 then the branch: production's flags
+ *   418,906 → 418,938 B gz, default 411,690 → 411,719 B gz.
+ *   25,734 + 32 = 25,766.
+ * - The placeholder's isolate marks kept out of the accessibility tree
+ *   (#495 review): +8 B in both builds (CSS alternative text). CI's builds
+ *   of 323e1f3 on `main` at 80fec89: production's flags 418,938 → 418,946
+ *   B gz, default 411,719 → 411,727 B gz. 25,766 + 8 = 25,774.
+ * - Batch 5 (`integrate/2026-12-06-batch-5`: #493, #497, #501, #495 on
+ *   `main` at 5d5864d): the four lines above, each measured on its own
+ *   against 25,734, sum to +1,008 B (P) and +959 B (D). Together they pass the module-count point #497 found:
+ *   every Turbopack module id in the production-flags build is 6 digits
+ *   (5 on `main`), +631 B gz on this group with no code of its own. The
+ *   default build, with fewer modules, stays at 5 digits (+2 B beyond the
+ *   lines, rounding). Clean builds of the batch: production's flags
+ *   +42,657 B (420,545 B gz), default +34,763 B (412,651 B gz), against
+ *   `main`'s +41,018 and +33,802 B. 25,734 + 1,008 + 631 = 27,373.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 26_571;
+export const EDITOR_CHUNK_LEDGER_BYTES = 27_373;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -564,15 +609,18 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * the default build's fence is the fence above less these bytes. Clean
  * builds on `main` at 92cbe06: +41,018 − +33,802 = 7,216 B (the library as
  * the editor's second importer, comments, touch organise, phone keyboards
- * and the rest of `deploy/production.env`).
+ * and the rest of `deploy/production.env`). #493's line grows the
+ * production build 664 B and the default build 643 B: 21 B. Sandbox
+ * `?doc=` links (#497): P 30 − D 5 = 25 B. Task-list checkboxes (#501):
+ * P = D, 0 B. #468 (#495): +40 − +37 = 3 B. Batch 5's module id step:
+ * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
- * all P. Since: #476's typed-ahead palette search, 837 − 855 = −18 B
- * (7,198).
+ * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_198;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_894;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

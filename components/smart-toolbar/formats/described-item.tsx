@@ -63,7 +63,8 @@ export function DescribedItem({
       data-saved-format={savedFormat}
       onClick={onClick}
     >
-      <span>{label}</span>
+      {/* Isolated (#468): an English label keeps its "…" at its end in RTL. */}
+      <bdi>{label}</bdi>
       {children}
       <Description id={id} text={description} visible={disabled} />
     </DropdownMenuItem>

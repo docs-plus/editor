@@ -3,6 +3,14 @@ import { parseClientMaxTabsFromEnv } from "@/lib/security/guardrail-config";
 /** Document ID for the built-in playground tab. Cannot be deleted via API. */
 export const PLAYGROUND_ID = "playground";
 
+/**
+ * `document.documentElement.dataset[DOC_LINK_LANDING_KEY]`: the id of the
+ * sandbox document a `?doc=…#heading` link opened at a heading, for that
+ * visit (search-linking §4.8). The link wins: the Continue chip makes no
+ * offer there. The sandbox shell sets it and clears it on a tab change.
+ */
+export const DOC_LINK_LANDING_KEY = "docLinkLanding";
+
 /** Client-side cap for tabs per user session. */
 export const MAX_TABS_PER_CLIENT = parseClientMaxTabsFromEnv();
 

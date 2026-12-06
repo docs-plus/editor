@@ -280,7 +280,7 @@ function PaletteRow({
       <Lead item={item} />
       <span className="flex min-w-0 flex-col">
         <span className="truncate">
-          {item.label}
+          <bdi>{item.label}</bdi>
           {/* cmdk forces aria-disabled="false" on items it keeps
               navigable (spec §6.5), so the state is part of the name. */}
           {item.current ? (
@@ -296,7 +296,7 @@ function PaletteRow({
         </span>
         {second ? (
           <span className="truncate text-xs text-muted-foreground in-data-[selected=true]:text-foreground/70">
-            {second}
+            <bdi>{second}</bdi>
           </span>
         ) : null}
       </span>

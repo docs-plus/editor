@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 
 import type { ContinueNav } from "@/components/document-editor/continue-chip-loader";
 import { Button } from "@/components/ui/button";
-import { PLAYGROUND_ID } from "@/lib/constants";
+import { DOC_LINK_LANDING_KEY, PLAYGROUND_ID } from "@/lib/constants";
 import {
   CONTINUE_MIN_BLOCK,
   deleteContinueEntry,
@@ -106,6 +106,12 @@ export function ContinueChip({
     if (!serverSynced || decided.current) return;
     decided.current = true;
     if (acted.current || documentName === PLAYGROUND_ID) return;
+    // A `?doc=…#heading` link opened it there (sandbox): the link wins.
+    if (
+      document.documentElement.dataset[DOC_LINK_LANDING_KEY] === documentName
+    ) {
+      return;
+    }
     const entry = readContinueEntry(documentName);
     if (!entry) return;
     const { state } = editor;

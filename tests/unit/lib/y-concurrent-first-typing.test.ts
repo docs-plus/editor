@@ -495,10 +495,10 @@ describe("an inline node added in or next to one window's text", () => {
       const rng = seededRng(seed);
       const sites = twoSites();
       const windows = [sites.a, sites.b];
-      // Each window's caret, kept as a Yjs position across remote changes.
-      // The editor's own restore can leave it a place early after a remote
-      // break before it (upstream's `recoverSelectionEndpoint`), putting it
-      // inside a text it was never in.
+      // Each window's caret, kept as a Yjs position across remote changes,
+      // independent of the editor's own restore (which upstream left a
+      // place early after a remote break before it, #470; the caret itself
+      // is covered by `y-remote-inline-caret.test.ts`).
       const caretOf = (site: CollabEditorFixture) =>
         absolutePositionToRelativePosition(
           site.editor.state.selection.from,
