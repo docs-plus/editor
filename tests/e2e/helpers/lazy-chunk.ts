@@ -103,3 +103,12 @@ export async function holdChunk(page: Page, marker: string) {
   );
   return { release, restore };
 }
+
+/**
+ * How long a test waits for UI that a lazy chunk draws the first time it
+ * opens (the "/" menu, the shortcut sheet). `next dev` compiles a lazy
+ * chunk on its first request, and on a loaded CI runner that took over
+ * Playwright's 5 s, while the same tests passed in 9 to 10 s elsewhere.
+ * A production build ships the chunk prebuilt, so this is test time only.
+ */
+export const LAZY_CHUNK_TIMEOUT_MS = 15_000;
