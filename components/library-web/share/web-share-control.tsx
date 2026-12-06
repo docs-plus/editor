@@ -126,8 +126,10 @@ export function WebShareControl({
     }),
     state,
   );
+  // Manage sharing is the owner's: a joiner has nothing to manage.
   const actions = actionsFor(state, owner, view.actions).filter(
-    (action) => action !== "show_comments",
+    (action) =>
+      action !== "show_comments" && (owner || action !== "manage_sharing"),
   );
   const shown =
     live.links.find((link) => link.role === "edit") ?? live.links[0];
