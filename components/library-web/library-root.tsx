@@ -121,6 +121,7 @@ import {
 } from "./backup-ui";
 import { BrowserChip } from "./browser-chip";
 import { CopyDialog } from "./copy-dialog";
+import { forgetPurged } from "./forget-purged";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
 import {
   InAppBanner,
@@ -435,14 +436,7 @@ function useLibraryConnection() {
               opened.reload();
             });
           },
-          // A purged document names no image any more, and keeps no
-          // journal entry (an import may bring its id back).
-          onPurged: (ids) => {
-            for (const id of ids) {
-              void blobs.recount(id, []).catch(() => {});
-              journal.remove(id);
-            }
-          },
+          onPurged: forgetPurged({ blobs, journal }),
         });
         const cancelGc = scheduleImageGc(rawBlobs);
         const opened: IdbDocumentIndex = index;
