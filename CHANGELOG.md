@@ -39,9 +39,13 @@ since the previous tag.
 
 #### Changed
 
-- **Editor chunk ledger**: +29 B gz (`isolateText` in the eager tooltip
-  and button primitives), recorded in the details spec §1 rule 5;
-  `EDITOR_CHUNK_LEDGER_BYTES` is 24,047.
+- **Bundle ledgers**, clean builds against `main` at 1207a20: the editor
+  chunk group grows 32 B gz with production's flags and 29 B in the
+  default build (`isolateText` in the eager tooltip and button
+  primitives), so `EDITOR_CHUNK_LEDGER_BYTES` is 25,766 and
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,219 (details spec §1 rule 5);
+  the library chunk group grows 97 B, so `LIBRARY_CHUNK_LEDGER_BYTES` is
+  101,752.
 
 #### Deploy
 
