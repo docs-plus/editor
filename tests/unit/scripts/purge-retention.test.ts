@@ -17,6 +17,10 @@ import {
   upsertDocumentActivity,
 } from "@/lib/security/activity-store";
 import { closeDocumentSoftly } from "@/lib/security/closed-documents";
+import {
+  PURGE_KEEP_MAX,
+  parsePurgeKeepDocuments,
+} from "@/lib/security/purge-keep";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import {
   bootstrapSharesTable,
@@ -31,6 +35,7 @@ import {
   PURGE_BACKUP_RETENTION_DAYS,
   parsePurgeMode,
   previewRetentionPurge,
+  readPurgeKeepList,
   runRetentionPurge,
 } from "@/scripts/purge-retention";
 import { seedShare } from "@/tests/helpers/share-db";
@@ -167,6 +172,119 @@ describe("runRetentionPurge", () => {
   });
 });
 
+describe("PURGE_KEEP_DOCUMENTS", () => {
+  afterEach(() => {
+    db?.close();
+  });
+
+  const tombstoned = (name: string) =>
+    db.prepare("SELECT 1 FROM document_tombstones WHERE name = ?").get(name) !==
+    null;
+
+  it("keeps a listed document past retention and purges the others", () => {
+    db = new Database(":memory:");
+    seed(db);
+    upsertDocumentActivity(db, FRESH, 10, 0);
+    const options = {
+      retentionDays: 30,
+      nowMs: 50 * DAY,
+      keep: new Set([STALE]),
+    };
+
+    const result = runRetentionPurge(db, options);
+
+    expect(result.deletedNames).toEqual([FRESH]);
+    expect(result.keptNames).toEqual([STALE]);
+    expect(documentNames(db)).toEqual([STALE, "playground"].sort());
+    expect(tombstoned(STALE)).toBe(false);
+    expect(tombstoned(FRESH)).toBe(true);
+  });
+
+  it("never lets kept documents take a batch's place", () => {
+    db = new Database(":memory:");
+    seed(db);
+    upsertDocumentActivity(db, FRESH, 10, 1);
+    // Out of the way: a system document still takes a slot (filtered later).
+    upsertDocumentActivity(db, "playground", 10, 50 * DAY);
+
+    const result = runRetentionPurge(db, {
+      retentionDays: 30,
+      nowMs: 50 * DAY,
+      batchSize: 1,
+      keep: new Set([STALE]),
+    });
+
+    expect(result.deletedNames).toEqual([FRESH]);
+  });
+
+  it("keeps a listed document closed past its restore window, dropping the closure", () => {
+    db = new Database(":memory:");
+    seed(db);
+    closeDocumentSoftly(db, STALE, "Stale", "global-tabs", 0);
+    closeDocumentSoftly(db, FRESH, "Fresh", "global-tabs", 0);
+    const options = { nowMs: 8 * DAY, keep: new Set([STALE]) };
+
+    expect(previewRetentionPurge(db, options).wouldDeleteClosedNames).toEqual([
+      FRESH,
+    ]);
+    const result = runRetentionPurge(db, options);
+
+    expect(result.closedNames).toEqual([FRESH]);
+    expect(documentNames(db)).toContain(STALE);
+    expect(tombstoned(STALE)).toBe(false);
+    expect(db.prepare("SELECT name FROM document_closures").all()).toEqual([]);
+  });
+
+  it("previews kept documents without deleting them", () => {
+    db = new Database(":memory:");
+    seed(db);
+    const options = {
+      retentionDays: 30,
+      nowMs: 50 * DAY,
+      keep: new Set([STALE]),
+    };
+
+    const preview = previewRetentionPurge(db, options);
+
+    expect(preview).toMatchObject({
+      wouldDeleteNames: [],
+      staleTotal: 0,
+      keptCount: 1,
+      keptNames: [STALE],
+    });
+    expect(documentNames(db)).toContain(STALE);
+  });
+
+  it("takes exact, valid names only, deduplicated and capped", () => {
+    const many = Array.from(
+      { length: PURGE_KEEP_MAX + 2 },
+      (_, i) => `doc-${i}`,
+    );
+    const list = parsePurgeKeepDocuments(
+      ` ${STALE}, ,${STALE},playground,global-tabs-x,../etc,a*,${"x".repeat(65)},${many.join(",")}`,
+    );
+
+    expect(list.names.has(STALE)).toBe(true);
+    expect(list.names.size).toBe(PURGE_KEEP_MAX);
+    expect(list.invalid).toEqual([
+      "playground",
+      "global-tabs-x",
+      "../etc",
+      "a*",
+      "x".repeat(65),
+    ]);
+    expect(list.overLimit).toEqual(many.slice(PURGE_KEEP_MAX - 1));
+    expect(parsePurgeKeepDocuments(undefined).names.size).toBe(0);
+    expect(parsePurgeKeepDocuments("").invalid).toEqual([]);
+  });
+
+  it("logs ignored entries", () => {
+    const list = readPurgeKeepList(`${STALE},not a name`);
+    expect([...list.names]).toEqual([STALE]);
+    expect(list.invalid).toEqual(["not a name"]);
+  });
+});
+
 describe("parsePurgeMode", () => {
   it("defaults to dry-run", () => {
     expect(parsePurgeMode(undefined)).toBe("dry-run");
@@ -204,6 +322,8 @@ describe("previewRetentionPurge", () => {
       staleTotal: 1,
       expiredTombstoneCount: 1,
       wouldDeleteClosedNames: [],
+      keptCount: 0,
+      keptNames: [],
     });
     expect(documentNames(db)).toEqual([STALE, FRESH, "playground"].sort());
     expect(
@@ -259,6 +379,8 @@ describe("previewRetentionPurge", () => {
       staleTotal: 0,
       expiredTombstoneCount: 0,
       wouldDeleteClosedNames: [],
+      keptCount: 0,
+      keptNames: [],
     });
     expect(db.prepare("SELECT name FROM sqlite_master").all()).toEqual([]);
   });
@@ -431,10 +553,15 @@ describe("purge-retention CLI", () => {
     return dbPath;
   };
 
-  const run = (dbPath: string, mode: string | undefined) => {
+  const run = (
+    dbPath: string,
+    mode: string | undefined,
+    extra: Record<string, string> = {},
+  ) => {
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "",
       DB_PATH: dbPath,
+      ...extra,
     };
     if (mode !== undefined) env.PURGE_MODE = mode;
     const result = Bun.spawnSync(["bun", SCRIPT], { env });
@@ -470,6 +597,50 @@ describe("purge-retention CLI", () => {
 
     const entry = JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}");
     expect(entry.wouldDeleteNames).toEqual([STALE]);
+  });
+
+  it("a dry run reports kept documents and ignored entries", () => {
+    const dbPath = setup();
+
+    const { stderr } = run(dbPath, "dry-run", {
+      PURGE_KEEP_DOCUMENTS: `${STALE},bad name`,
+    });
+
+    const lines = stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      lines.find((l) => l.event === "retention_purge_keep_ignored"),
+    ).toMatchObject({
+      invalid: ["bad name"],
+    });
+    const entry = lines.at(-1);
+    expect(entry).toMatchObject({
+      event: "retention_purge_dry_run",
+      keepListSize: 1,
+      wouldDeleteNames: [],
+      keptCount: 1,
+      keptNames: [STALE],
+    });
+  });
+
+  it("keeps listed documents when PURGE_MODE is on, and logs them", () => {
+    const dbPath = setup();
+
+    const { stderr } = run(dbPath, "on", { PURGE_KEEP_DOCUMENTS: STALE });
+
+    expect(namesIn(dbPath)).toContain(STALE);
+    const done = stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .find((l) => l.event === "retention_purge_completed");
+    expect(done).toMatchObject({
+      deletedCount: 0,
+      keptCount: 1,
+      keptNames: [STALE],
+    });
   });
 
   it("backs up, then purges, when PURGE_MODE is on", () => {

@@ -82,6 +82,9 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   values per share). `HOCUS_COMMENT_THREADS_PER_MINUTE=10` and
   `HOCUS_COMMENT_MESSAGES_PER_MINUTE=40` rate each connection's live writes.
 - `RETENTION_DAYS=30` (idle documents are deleted and tombstoned)
+- `PURGE_KEEP_DOCUMENTS`: exact document names (comma-separated, at most 64) the
+  purge never deletes or tombstones; production lists the showcase's ids. Exact names
+  only, no prefixes or patterns, so a visitor can't name a document out of retention.
 - `TOMBSTONE_RETENTION_DAYS=90`: how long a deleted or expired document name stays
   blocked. It must outlive any offline copy a browser may still hold; otherwise that
   copy could recreate the document on reconnect.
@@ -130,6 +133,8 @@ Search logs for these JSON event names:
 - `documents_delete_failed`
 - `retention_purge_dry_run` (`PURGE_MODE=dry-run`: what a purge would delete)
 - `retention_purge_skipped` (`PURGE_MODE=off`)
+- `retention_purge_keep_ignored` (`PURGE_KEEP_DOCUMENTS` entries that aren't valid
+  document names, or past the 64th; they are left out)
 - `retention_purge_registered` (a deploy registered the app; nothing ran)
 - `retention_purge_backup_written` / `retention_purge_backup_failed` (an `on`
   run's backup; a failed backup deletes nothing)
@@ -745,7 +750,8 @@ reconnect.
   than `CLOSED_RETENTION_DAYS` ago (a closed tab that is listed again in the stored
   tab list is kept, with its closure, and decided again on the next run), then
   documents idle for `RETENTION_DAYS`, and drops tombstones older than
-  `TOMBSTONE_RETENTION_DAYS`. The file ships `dry-run`, which logs what it would
+  `TOMBSTONE_RETENTION_DAYS`. Names in `PURGE_KEEP_DOCUMENTS` are skipped by both
+  purges and logged as `keptNames`. The file ships `dry-run`, which logs what it would
   delete (including `wouldDeleteClosedNames`) and changes nothing. Until it is `on`,
   closed documents are hidden after the window but never deleted.
   `CLOSED_RETENTION_DAYS` sits in the shared `storageEnv`, so Next.js and the purge
