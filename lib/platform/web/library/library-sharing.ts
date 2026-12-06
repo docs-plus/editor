@@ -31,6 +31,7 @@ import type { WebDocSession } from "./web-doc-session";
 import {
   createWebShareHost,
   type ShareBroadcast,
+  type StoppedShare,
   type WebShareHost,
 } from "./web-share-host";
 
@@ -47,23 +48,39 @@ export function shareServerUrl(): string {
   return getHocuspocusWsUrl();
 }
 
-/** Null without BroadcastChannel. */
-export function shareBroadcast(): ShareBroadcast | null {
+/** A message on the channel, if it is a well-formed stop. */
+export function readStopped(data: unknown): StoppedShare | null {
+  const message = data as {
+    kind?: unknown;
+    docId?: unknown;
+    shareId?: unknown;
+  } | null;
+  if (
+    message?.kind !== "stopped" ||
+    typeof message.docId !== "string" ||
+    typeof message.shareId !== "string"
+  )
+    return null;
+  return { docId: message.docId, shareId: message.shareId };
+}
+
+/** Null without BroadcastChannel; `close` ends it with the library. */
+export function shareBroadcast(): (ShareBroadcast & { close(): void }) | null {
   if (typeof BroadcastChannel === "undefined") return null;
   const channel = new BroadcastChannel(SHARE_BROADCAST_CHANNEL);
   return {
-    post(docId) {
-      channel.postMessage({ kind: "stopped", docId });
+    post({ docId, shareId }) {
+      channel.postMessage({ kind: "stopped", docId, shareId });
     },
     listen(onStopped) {
       const onMessage = (event: MessageEvent) => {
-        const data = event.data as { kind?: unknown; docId?: unknown } | null;
-        if (data?.kind === "stopped" && typeof data.docId === "string")
-          onStopped(data.docId);
+        const stopped = readStopped(event.data);
+        if (stopped) onStopped(stopped);
       };
       channel.addEventListener("message", onMessage);
       return () => channel.removeEventListener("message", onMessage);
     },
+    close: () => channel.close(),
   };
 }
 
@@ -83,6 +100,8 @@ export type LibrarySharing = {
   /** `blobs`, plus fetching a live document's missing images. */
   images: BlobStore;
   live: ReturnType<typeof createLibraryLiveAssets>["live"];
+  /** The library closes: stop listening to the other tabs. */
+  dispose(): void;
 };
 
 /** The sync server's origin (`ws(s)://host[:port]`), or null. */
@@ -127,6 +146,7 @@ export function createLibrarySharing(
     linkOrigin: links,
     schema: CLIENT_SCHEMA,
   });
+  const broadcast = shareBroadcast();
   const host = createWebShareHost({
     db,
     secrets,
@@ -134,7 +154,7 @@ export function createLibrarySharing(
     session,
     blobs: deps.blobs,
     locks: deps.locks,
-    broadcast: shareBroadcast(),
+    broadcast,
     async forkCopy(docId, state) {
       const title =
         index.snapshot().items.find((item) => item.id === docId)?.title ?? "";
@@ -152,5 +172,13 @@ export function createLibrarySharing(
     },
   });
   const { live, store } = createLibraryLiveAssets(host, deps.blobs);
-  return { host, images: store, live };
+  return {
+    host,
+    images: store,
+    live,
+    dispose() {
+      host.dispose();
+      broadcast?.close();
+    },
+  };
 }

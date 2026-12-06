@@ -501,6 +501,8 @@ function useLibraryConnection() {
         document.addEventListener("visibilitychange", onVisible);
         const shutdown = async () => {
           cancelGc();
+          if (process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1")
+            void sharingKit?.then((kit) => kit?.dispose());
           window.removeEventListener("pageshow", onShow);
           document.removeEventListener("visibilitychange", onVisible);
           shell.dispose();

@@ -19,12 +19,14 @@ import {
 import type { LibraryDb } from "@/lib/platform/web/library/library-db";
 import { createLibraryDoc } from "@/lib/platform/web/library/library-docs";
 import { STORES } from "@/lib/platform/web/library/library-schema";
+import { readStopped } from "@/lib/platform/web/library/library-sharing";
 import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
-import { docLockName } from "@/lib/platform/web/library/web-lease";
+import { shareUploadLockName } from "@/lib/platform/web/library/web-lease";
 import {
   type AskConsent,
   createWebShareHost,
   type ShareBroadcast,
+  type StoppedShare,
   type WebConsentDetails,
   type WebShareHost,
 } from "@/lib/platform/web/library/web-share-host";
@@ -117,12 +119,12 @@ function makeHost(
 
 /** BroadcastChannel between tabs: a post reaches every other tab. */
 function broadcastHub() {
-  const tabs = new Set<(docId: string) => void>();
+  const tabs = new Set<(stopped: StoppedShare) => void>();
   return (): ShareBroadcast => {
-    let mine: ((docId: string) => void) | null = null;
+    let mine: ((stopped: StoppedShare) => void) | null = null;
     return {
-      post(docId) {
-        for (const listener of tabs) if (listener !== mine) listener(docId);
+      post(stopped) {
+        for (const listener of tabs) if (listener !== mine) listener(stopped);
       },
       listen(onStopped) {
         mine = onStopped;
@@ -338,18 +340,20 @@ describe("web share host (W10)", () => {
     expect(await host.stopKeyState(other)).toBeNull();
   });
 
-  test("a pending share left by a closed tab is stopped by the tab that holds its lock", async () => {
+  test("a pending share left by a closed tab is stopped at start-up unless a tab uploads it", async () => {
     const locks = new FakeLocks();
-    const host = makeHost({ locks });
+    // A tab that began two shares, then closed (its locks went with it).
+    const closed = makeHost();
     const free = await newDoc();
     const held = await newDoc();
-    host.setConsent(consent(true));
-    await host.invoke("share.start", { docId: free });
-    await host.invoke("share.start", { docId: held });
+    closed.setConsent(consent(true));
+    await closed.invoke("share.start", { docId: free });
+    await closed.invoke("share.start", { docId: held });
+    const host = makeHost({ locks });
     // Another tab is still uploading `held`.
     let release = () => {};
     const holding = locks.request(
-      docLockName(held),
+      shareUploadLockName(held),
       () => new Promise<void>((resolve) => (release = resolve)),
     );
     await Promise.resolve();
@@ -390,6 +394,121 @@ describe("web share host (W10)", () => {
     expect((await secrets.getRemote(id))?.shareId).toBe(row?.shareId ?? "");
   });
 
+  test("a late Cancel from the old writer never ends the new writer's share", async () => {
+    // Tab A is uploading S1 when tab B takes the document (Edit here
+    // anyway moves the writer lock, not the upload lock).
+    const locks = new FakeLocks();
+    const tabA = makeHost({ locks });
+    const tabB = makeHost({ locks });
+    const id = await newDoc();
+    tabA.setConsent(consent(true));
+    tabB.setConsent(consent(true));
+    await tabA.invoke("share.start", { docId: id });
+    const s1 = (await secrets.getRemote(id))?.shareId ?? "";
+    expect(locks.isHeld(shareUploadLockName(id))).toBe(true);
+
+    // B can't stop A's upload while it runs.
+    expect(await tabB.invoke("share.start", { docId: id })).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+    expect((await secrets.getRemote(id))?.shareId).toBe(s1);
+
+    // A's upload fails: it cancels its own share and lets go.
+    expect(await tabA.invoke("share.cancel", { docId: id })).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(locks.isHeld(shareUploadLockName(id))).toBe(false);
+
+    // B shares S2. A's flow calling Cancel or Commit late touches nothing.
+    const started = await tabB.invoke("share.start", { docId: id });
+    expect(started.ok && started.value.started).toBe(true);
+    const s2 = (await secrets.getRemote(id))?.shareId ?? "";
+    expect(s2).not.toBe(s1);
+    for (const late of ["share.cancel", "share.commit"] as const)
+      expect(await tabA.invoke(late, { docId: id })).toMatchObject({
+        ok: false,
+        error: { code: "not_found" },
+      });
+    expect(await secrets.getRemote(id)).toMatchObject({
+      shareId: s2,
+      status: "pending",
+    });
+    expect(getShare(db, s2)?.status).toBe("pending");
+    recordShareStored(db, s2, 10);
+    expect(await tabB.invoke("share.commit", { docId: id })).toEqual({
+      ok: true,
+      value: { shareId: s2 },
+    });
+    expect(locks.isHeld(shareUploadLockName(id))).toBe(false);
+  });
+
+  test("a tab commits or cancels only the share it began", async () => {
+    // Without Web Locks too: the row's share id decides.
+    const tabA = makeHost({ locks: null });
+    const tabB = makeHost({ locks: null });
+    const id = await newDoc();
+    expect(await tabB.invoke("share.cancel", { docId: id })).toMatchObject({
+      ok: false,
+      error: { code: "not_found" },
+    });
+    tabA.setConsent(consent(true));
+    await tabA.invoke("share.start", { docId: id });
+    for (const call of ["share.cancel", "share.commit"] as const)
+      expect(await tabB.invoke(call, { docId: id })).toMatchObject({
+        ok: false,
+        error: { code: "not_found" },
+      });
+    expect((await secrets.getRemote(id))?.status).toBe("pending");
+  });
+
+  test("a stop heard from another tab counts only once the share is gone here", async () => {
+    const hub = broadcastHub();
+    const liar = hub();
+    const writer = makeHost({ broadcast: hub() });
+    const id = await newDoc();
+    const shareId = await shareLive(writer, id);
+    const heard: unknown[] = [];
+    writer.on("share.stopped", (payload) => {
+      heard.push(payload);
+    });
+    // A stray message about a share this library still holds: nothing.
+    liar.post({ docId: id, shareId });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(heard).toEqual([]);
+    expect((await secrets.getRemote(id))?.status).toBe("live");
+
+    // Once the row is gone, the same message takes the tab to Local.
+    await secrets.deleteRemote({ docId: id, shareId });
+    liar.post({ docId: id, shareId });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(heard).toEqual([{ docId: id }]);
+
+    // A closed library listens no more.
+    writer.dispose();
+    liar.post({ docId: id, shareId });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(heard).toHaveLength(1);
+  });
+
+  test("only a well-formed stop message is read", () => {
+    const docId = "d";
+    const shareId = "s";
+    expect(readStopped({ kind: "stopped", docId, shareId })).toEqual({
+      docId,
+      shareId,
+    });
+    for (const bad of [
+      null,
+      "stopped",
+      { kind: "stopped", docId },
+      { kind: "other", docId, shareId },
+      { kind: "stopped", docId: 1, shareId },
+    ])
+      expect(readStopped(bad)).toBeNull();
+  });
+
   test("Stop a link with a key in one tab takes the writer tab to Local", async () => {
     const hub = broadcastHub();
     const writer = makeHost({ broadcast: hub() });
@@ -409,6 +528,8 @@ describe("web share host (W10)", () => {
       ok: true,
       value: "stopped",
     });
+    // The writer checks its own row first.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(heard).toEqual([{ docId: id }]);
     expect(told).toEqual([{ docId: id }]);
   });
