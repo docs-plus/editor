@@ -23,8 +23,18 @@ since the previous tag.
   roaming profile. The operating system's own crash reporting still
   follows the person's system settings. A reporter that won't start is
   logged (`crash_reporter_failed`) and the app runs on.
+- **Each start keeps the newest 10 dumps and deletes any older than 30
+  days** (`pruneCrashDumps()`, best effort, with each dump's `.meta`).
+  Crashpad's own limits would keep about 128 MB for a year, and a dump can
+  hold document text that outlives Delete Forever, Empty Trash and an
+  uninstall.
+- The Windows folder is made with its parents before Crashpad uses it; if
+  it can't be, the dumps go to `userData` (`crash_dumps_dir_failed`).
 - `tests/electron/crash-reports.spec.ts` crashes a window and finds the
-  minidump inside `userData`, with uploads off. The release runbook's
+  minidump inside `userData`, with uploads off, and checks the pruning.
+  On Windows it also launches with a temporary `LOCALAPPDATA` and a new
+  test hook (`TINYDOCY_TEST_LOCAL_CRASH_DUMPS=1`) and finds the dump in
+  `%LOCALAPPDATA%\TinyDocy\Crashpad`, made on that first launch. The release runbook's
   status table and Crash triage, and the privacy draft (a crash report can
   contain document text and leaves the computer only if the person attaches
   it), say what is built. How a tester finds a dump (Copy Diagnostics,

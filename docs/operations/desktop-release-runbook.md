@@ -18,7 +18,7 @@ batch. Steps that need a part that isn't built name it:
 | `SHA256SUMS` beside the release files | B3, #234 | in this batch |
 | Signing and notarization | P3.2 | not built: builds are unsigned (Gate 2 only), and testers accept the Gatekeeper and SmartScreen steps |
 | Update feed (`stable` and `beta`, `stagingPercentage`, halt, the macOS `zip` target, install on quit) | P3.3, #240 | in this batch; until it ships, testers install each build from a direct link |
-| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6, #456 | built: main starts it before `ready` (`desktop/main/crash-reports.ts`); minidumps stay in `app.getPath('crashDumps')` and are never uploaded. How a tester finds a dump is an owner decision (see [Crash triage](#crash-triage)) |
+| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6, #456 | built: main starts it before `ready` (`desktop/main/crash-reports.ts`); minidumps stay in `app.getPath('crashDumps')` (on Windows `%LOCALAPPDATA%\TinyDocy\Crashpad`), are never uploaded, and each start keeps the newest 10, none older than 30 days. How a tester finds a dump is an owner decision (see [Crash triage](#crash-triage)) |
 | Release notes script and the bundled What's New | P3.4 (Q14), #239 | in this batch |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
 
@@ -384,9 +384,18 @@ it was valid keep running. Put each date in a calendar with the lead time.
   macOS, `~/.config/TinyDocy/Crashpad` on Linux). On Windows they stay
   local beside the library, `%LOCALAPPDATA%\TinyDocy\Crashpad`, never in
   the roaming `%APPDATA%` profile a domain can copy to its server
-  (`localCrashDumpsDir()`). Nothing is ever uploaded. The
+  (`localCrashDumpsDir()`; the folder is made with its parents first, and
+  if it can't be, the dumps go to `userData`'s `Crashpad` and
+  `crash_dumps_dir_failed` is logged). Nothing is ever uploaded. The
   operating system's own crash reporting still follows the person's system
   settings (`ignoreSystemCrashHandler` stays off).
+- **Where the `.dmp` files are:** Crashpad writes each dump to
+  `Crashpad/pending/` or `Crashpad/completed/` (macOS and Linux, each with
+  a `.meta` beside it), or `Crashpad\reports\` on Windows.
+- **Retention:** each start keeps the newest 10 dumps and deletes any
+  older than 30 days (`pruneCrashDumps()`, best effort, logged as
+  `crash_dumps_pruned`). Crashpad's own limits would keep about 128 MB for
+  a year, and a dump outlives Delete Forever, Empty Trash and an uninstall.
 - **A dump can hold document text** (whatever the crashed process had in
   memory), so a tester attaches one to an email only by choice, never
   automatically.

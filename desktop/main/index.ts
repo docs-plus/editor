@@ -55,7 +55,12 @@ import { nodeBackupFs } from "./backup/node-backup-fs";
 import { offerReinstallRestore } from "./backup/reinstall";
 import { restoreFromBackup } from "./backup/restore";
 import { createAskConsent } from "./consent-window";
-import { localCrashDumpsDir, startCrashReporter } from "./crash-reports";
+import {
+  localCrashDumpsDir,
+  pruneCrashDumps,
+  setCrashDumpsDir,
+  startCrashReporter,
+} from "./crash-reports";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -187,10 +192,15 @@ function start(): void {
   const crashDumps = localCrashDumpsDir(
     process.platform,
     process.env,
-    Boolean(testHooks?.userData),
+    Boolean(testHooks?.userData) && !testHooks?.localCrashDumps,
   );
-  if (crashDumps) app.setPath("crashDumps", crashDumps);
-  startCrashReporter(crashReporter, (event) => diagnostics.log(event));
+  const logCrash = (event: string) => diagnostics.log(event);
+  if (crashDumps) setCrashDumpsDir(crashDumps, app, logCrash);
+  startCrashReporter(crashReporter, logCrash);
+  // Off the startup path: it only reads and deletes old dumps.
+  void pruneCrashDumps(app.getPath("crashDumps")).then((count) => {
+    if (count > 0) diagnostics.log("crash_dumps_pruned", { count });
+  });
   // #430: quits the exit watcher had to end since the last launch.
   const exitWatcherLog = join(app.getPath("userData"), EXIT_WATCHER_LOG);
   const forcedExits = takeForcedExits(exitWatcherLog);
