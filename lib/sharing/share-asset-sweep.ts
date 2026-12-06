@@ -224,8 +224,9 @@ export function sweepShareAssets(
       continue;
     }
     // A live share not stored yet keeps its links. Expiry ends a share
-    // only when someone next connects, so an abandoned one is judged here:
-    // past its expiry, nothing references its links.
+    // when someone next connects or in the purge's `runShareExpiry`, just
+    // before this sweep; one that expires in between is judged here: past
+    // its expiry, nothing references its links.
     const share = refs === "not stored" ? getShare(db, shareId) : null;
     if (
       share &&

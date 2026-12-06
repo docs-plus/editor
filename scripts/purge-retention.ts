@@ -35,6 +35,10 @@ import {
   ASSET_UNREFERENCED_GRACE_HOURS,
   SHARE_EXPIRY_DAYS,
 } from "../lib/sharing/share-config";
+import {
+  endExpiredShares,
+  findExpiredShareIds,
+} from "../lib/sharing/share-store";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { isSqliteBusyError, openSqlite } from "../lib/sqlite-open";
 
@@ -43,8 +47,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * `PURGE_MODE`: `off` does nothing; `dry-run` (the default) logs what a
  * purge would delete and changes nothing; `on` backs the database up, then
- * purges, then sweeps share assets no share references any more. PM2 runs this daily (editor-purge in ecosystem.config.cjs); a run
- * started by a deploy exits at once (see DEPLOY_MARKER_NAME).
+ * purges, then ends expired shares, then sweeps share assets no share
+ * references any more. PM2 runs this daily (editor-purge in
+ * ecosystem.config.cjs); a run started by a deploy exits at once (see
+ * DEPLOY_MARKER_NAME).
  */
 export type PurgeMode = "off" | "dry-run" | "on";
 
@@ -236,6 +242,30 @@ export function backupDatabase(
   return file;
 }
 
+const shareExpiryMs = () => SHARE_EXPIRY_DAYS * DAY_MS;
+
+/**
+ * Ends the shares past their expiry (`endExpiredShares`), as their next
+ * connection would; Hocus closes any still open within
+ * `SHARE_ENDED_POLL_SECONDS`. `expiredShareIds` are the ones ended, and
+ * `busyShareIds` the ones skipped because the write lock stayed taken (the
+ * next run ends them). `apply: false` (dry-run) only lists them. Does
+ * nothing where shares never ran (no `shares` table).
+ */
+export function runShareExpiry(
+  db: Database,
+  { apply, nowMs = Date.now() }: { apply: boolean; nowMs?: number },
+): { expiredShareIds: string[]; busyShareIds: string[] } {
+  if (!hasTable(db, "shares")) return { expiredShareIds: [], busyShareIds: [] };
+  if (!apply)
+    return {
+      expiredShareIds: findExpiredShareIds(db, nowMs, shareExpiryMs()),
+      busyShareIds: [],
+    };
+  const { endedIds, busyIds } = endExpiredShares(db, nowMs, shareExpiryMs());
+  return { expiredShareIds: endedIds, busyShareIds: busyIds };
+}
+
 /**
  * The share asset sweep (P4.4d-1b) over `dirname(dbPath)/assets`:
  * `apply: false` (dry-run) only counts. Does nothing where shares never
@@ -250,9 +280,30 @@ export function runAssetSweep(
     dir: path.join(path.dirname(path.resolve(dbPath)), "assets"),
     nowMs,
     graceMs: ASSET_UNREFERENCED_GRACE_HOURS * 60 * 60 * 1000,
-    shareExpiryMs: SHARE_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
+    shareExpiryMs: shareExpiryMs(),
     apply,
   });
+}
+
+function endShares(db: Database): void {
+  try {
+    const { expiredShareIds, busyShareIds } = runShareExpiry(db, {
+      apply: true,
+    });
+    logAbuseEvent("share_expiry_completed", {
+      endedCount: expiredShareIds.length,
+      endedIds: expiredShareIds,
+      busyCount: busyShareIds.length,
+      busyIds: busyShareIds,
+    });
+  } catch (error) {
+    // Each share ends in its own transaction; the next day's run ends the
+    // rest, and a connection ends an expired share on its own meanwhile.
+    logAbuseEvent("share_expiry_failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    process.exitCode = 1;
+  }
 }
 
 function sweepAssets(db: Database): void {
@@ -263,6 +314,21 @@ function sweepAssets(db: Database): void {
   } catch (error) {
     // Documents are purged already; the next day's run sweeps again.
     logAbuseEvent("share_asset_sweep_failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    process.exitCode = 1;
+  }
+}
+
+/**
+ * The document purge. A failure is logged and fails the run, but share
+ * expiry and the asset sweep still run after it: they don't depend on it.
+ */
+function purgeDocuments(db: Database): void {
+  try {
+    purgeWithBusyRetry(db);
+  } catch (error) {
+    logAbuseEvent("retention_purge_failed", {
       error: error instanceof Error ? error.message : String(error),
     });
     process.exitCode = 1;
@@ -307,6 +373,8 @@ function runCli(): void {
         closedRetentionDays: CLOSED_RETENTION_DAYS,
         tombstoneRetentionDays: TOMBSTONE_RETENTION_DAYS,
         ...previewRetentionPurge(db),
+        // The shares a run would end; it ends none.
+        shareExpiry: runShareExpiry(db, { apply: false }),
         // What the share asset sweep would remove; it changes nothing.
         assetSweep: runAssetSweep(db, getSqliteDbPath(), { apply: false }),
       });
@@ -324,7 +392,10 @@ function runCli(): void {
       return;
     }
     logAbuseEvent("retention_purge_backup_written", { backup });
-    purgeWithBusyRetry(db);
+    purgeDocuments(db);
+    // Before the sweep, so the images only expired shares held are swept
+    // the same way as every other unlinked image.
+    endShares(db);
     sweepAssets(db);
   } finally {
     db.close();
