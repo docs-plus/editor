@@ -262,6 +262,200 @@ test("the library and the last document come back after a relaunch", async () =>
   ).toHaveAttribute("aria-current", /.+/);
 });
 
+/**
+ * Watches the editor from before it mounts: when it first appears, when it
+ * first is editable (`performance.now()`), and whether the Trash notice
+ * shows (#480).
+ */
+async function watchEditor(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const seen: { mounted?: number; editable?: number } = {};
+    (window as unknown as { __editorSeen: typeof seen }).__editorSeen = seen;
+    const check = () => {
+      const editor = document.querySelector(".tiptap");
+      if (!editor) return;
+      seen.mounted ??= performance.now();
+      if (editor.getAttribute("contenteditable") === "true")
+        seen.editable ??= performance.now();
+    };
+    check();
+    new MutationObserver(check).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["contenteditable"],
+    });
+  });
+}
+
+const editorSeen = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __editorSeen: { mounted?: number; editable?: number };
+        }
+      ).__editorSeen,
+  );
+
+/**
+ * Relaunches with the library refused until the spec brings it up
+ * (`TINYDOCY_TEST_LIBRARY_DOWN`): the window's first library load fails,
+ * so it opens its document with no lists to tell it what is in Trash.
+ */
+async function relaunchWithoutLibrary(userData: string): Promise<Page> {
+  current = await launch({
+    userData,
+    env: { TINYDOCY_TEST_LIBRARY_DOWN: "1" },
+  });
+  const page = await firstPage(current.app);
+  await watchEditor(page);
+  return page;
+}
+
+test("a document in Trash reopened at launch never takes an edit, library or not (#480)", async () => {
+  current = await launch();
+  const first = await firstPage(current.app);
+  await first.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(first).click();
+  await first.keyboard.type("Binned");
+  const row = tree(first).getByRole("treeitem", { name: /Binned/ });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  // Trashed while open: the window keeps it, read-only, and reopens it.
+  await row.focus();
+  await first.keyboard.press("Delete");
+  await expect(first.getByText("is in Trash. Restore it")).toBeVisible();
+  const { userData } = current;
+  await current.app.close();
+  current = null;
+
+  const page = await relaunchWithoutLibrary(userData);
+  const editor = page.locator(".tiptap").first();
+  await editor.waitFor({ timeout: 60_000 });
+  await expect(
+    page.getByText("This document is in Trash. Restore it to keep editing."),
+  ).toBeVisible();
+  // No library: the sidebar lists nothing, so storage's answer decided.
+  await expect(tree(page).getByRole("treeitem")).toHaveCount(0);
+  await expect(editor).toHaveAttribute("contenteditable", "false");
+  await page.locator(".tiptap h1").first().click();
+  await page.keyboard.type("X");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("typed");
+  await expect(page.locator(".tiptap h1").first()).toHaveText("Binned");
+  await expect(editor).not.toContainText("typed");
+  expect((await editorSeen(page)).editable).toBeUndefined();
+});
+
+test("a document reopened at launch takes keystrokes at once, library or not (#480)", async () => {
+  current = await launch();
+  const first = await firstPage(current.app);
+  await first.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(first).click();
+  await first.keyboard.type("Kept");
+  await expect(tree(first).getByRole("treeitem", { name: /Kept/ })).toBeVisible(
+    { timeout: 15_000 },
+  );
+  const { userData } = current;
+  await current.app.close();
+  current = null;
+
+  const page = await relaunchWithoutLibrary(userData);
+  await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  // Typed the moment it is editable, before any library answer.
+  await titleHeading(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" again");
+  await expect(titleHeading(page)).toHaveText("Kept again");
+  await expect(page.getByText("is in Trash")).toHaveCount(0);
+  await expect(tree(page).getByRole("treeitem")).toHaveCount(0);
+  // Editable in the frame it mounted: nothing waits for the library.
+  const seen = await editorSeen(page);
+  if (seen.mounted === undefined || seen.editable === undefined)
+    throw new Error("the editor was never seen editable");
+  const delayMs = seen.editable - seen.mounted;
+  test.info().annotations.push({
+    type: "editable-after-mount-ms",
+    description: delayMs.toFixed(1),
+  });
+  console.log(`[#480] editable ${delayMs.toFixed(1)} ms after mount`);
+  expect(delayMs).toBeLessThan(50);
+});
+
+test("a window whose first library load failed loads it once storage answers, and Restore works (#516)", async () => {
+  current = await launch();
+  const first = await firstPage(current.app);
+  await first.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(first).click();
+  await first.keyboard.type("Kept");
+  await expect(tree(first).getByRole("treeitem", { name: /Kept/ })).toBeVisible(
+    { timeout: 15_000 },
+  );
+  await first.locator(EDITOR).first().click();
+  await first.keyboard.press("ControlOrMeta+n");
+  await expect(titleHeading(first)).toHaveText("", { timeout: 15_000 });
+  await titleHeading(first).click();
+  await first.keyboard.type("Binned");
+  const row = tree(first).getByRole("treeitem", { name: /Binned/ });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.focus();
+  await first.keyboard.press("Delete");
+  await expect(first.getByText("is in Trash. Restore it")).toBeVisible();
+  const { userData } = current;
+  await current.app.close();
+  current = null;
+
+  current = await launch({
+    userData,
+    env: { TINYDOCY_TEST_LIBRARY_DOWN: "1" },
+  });
+  const page = await firstPage(current.app);
+  // The first load's own retries are spent (about 3.75 s): the host is
+  // told once, and before #516 the window never loaded again.
+  const refused = page.waitForEvent("console", {
+    predicate: (message) =>
+      message.text().includes("[library] reload refused: library_unavailable"),
+    timeout: 60_000,
+  });
+  await page.locator(".tiptap").first().waitFor({ timeout: 60_000 });
+  await refused;
+  await expect(
+    page.getByText("This document is in Trash. Restore it to keep editing."),
+  ).toBeVisible();
+  await expect(tree(page).getByRole("treeitem")).toHaveCount(0);
+
+  await current.app.evaluate(() =>
+    (
+      globalThis as { __tinydocyLibraryUp?: () => void }
+    ).__tinydocyLibraryUp?.(),
+  );
+  // The next try (5 s after the failure) fills the sidebar, and the lists
+  // take over from the open-time flag: the notice names the document.
+  await expect(tree(page).getByRole("treeitem", { name: /Kept/ })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    page.getByText("“Binned” is in Trash. Restore it to keep editing."),
+  ).toBeVisible();
+
+  await files(page)
+    .getByRole("button", { name: /^Trash/ })
+    .click();
+  await page
+    .getByRole("grid")
+    .getByRole("row", { name: /^Binned/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Restore", exact: true }).click();
+  const restored = tree(page).getByRole("treeitem", { name: /Binned/ });
+  await expect(restored).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(async () => (await stored(page)).docs.map((doc) => doc.title).sort())
+    .toEqual(["Binned", "Kept"]);
+  await restored.click();
+  await expect(titleHeading(page)).toHaveText("Binned");
+  await expect(page.getByText("is in Trash")).toHaveCount(0);
+});
+
 test("a document open in another window is focused there, not opened twice", async () => {
   current = await launch();
   const { app } = current;

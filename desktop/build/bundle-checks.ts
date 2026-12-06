@@ -37,6 +37,8 @@ export const TEST_HOOK_MARKERS = [
   "TINYDOCY_TEST_LOCAL_CRASH_DUMPS",
   "WITH RECURSIVE c(x)",
   "__tinydocyJoinHold",
+  "TINYDOCY_TEST_LIBRARY_DOWN",
+  "__tinydocyLibraryUp",
 ] as const;
 
 /** The test-hook markers `code` still contains. */

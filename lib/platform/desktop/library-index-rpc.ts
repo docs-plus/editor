@@ -25,6 +25,11 @@
  * reloads the whole snapshot, once per burst. Patching by `changes` comes
  * later; at 10,000 documents a reload costs one sidebar read (T21).
  *
+ * **First load (#516).** A first load that fails (storage slow at launch,
+ * its retries spent) is tried again on {@link LOAD_RETRY_DELAYS_MS}, and
+ * at once when a change event shows storage answering; the host hears of
+ * the first failure only. Closing, quitting or loading ends the schedule.
+ *
  * **Title (G4).** The engine has no title rename: the title has one writer,
  * the content (offline data-model revision §4.2). `rename` applies the title
  * to the snapshot and calls the injected `renameTitle`, which the
@@ -177,8 +182,13 @@ export interface RpcLibraryIndexOptions {
    * {@link RETRY_DELAYS_MS}; `[]` turns retries off.
    */
   retryDelaysMs?: readonly number[];
-  /** Waits `ms` (tests pass their own). */
-  sleep?(ms: number): Promise<void>;
+  /**
+   * Waits after a failed first load before trying again, in ms. Default
+   * {@link LOAD_RETRY_DELAYS_MS}; `[]` turns them off.
+   */
+  loadRetryDelaysMs?: readonly number[];
+  /** Waits `ms`, or until `signal` aborts (tests pass their own). */
+  sleep?(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
 /**
@@ -187,6 +197,30 @@ export interface RpcLibraryIndexOptions {
  * budget's 10 s window turns, at worst after a reload.
  */
 export const RETRY_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000];
+
+/**
+ * Waits before trying a failed first load again (#516): 5 s, 15 s, 30 s,
+ * then every minute, 10 tries in about 9 minutes. Each try is one load
+ * (a sidebar read, at most 10,000 units, with its own retries), well
+ * inside the window's library budget.
+ */
+export const LOAD_RETRY_DELAYS_MS: readonly number[] = [
+  5_000, 15_000, 30_000, 60_000, 60_000, 60_000, 60_000, 60_000, 60_000, 60_000,
+];
+
+/** `setTimeout` as a promise; an abort clears the timer and resolves. */
+function sleepFor(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((done) => {
+    if (signal?.aborted) return done();
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      done();
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener("abort", finish);
+  });
+}
 
 function isRetryable(error: unknown): boolean {
   return (error as { retryable?: unknown } | null)?.retryable === true;
@@ -411,13 +445,17 @@ export class RpcLibraryIndex implements LibraryIndex {
   private retriesStopped = false;
   /** Wakes every backoff wait at once. */
   private readonly wakers = new Set<() => void>();
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** First-load retries scheduled so far (#516). */
+  private loadRetries = 0;
+  /** Aborts the wait before the next first-load retry, if one is scheduled. */
+  private loadRetry: AbortController | null = null;
 
   constructor(options: RpcLibraryIndexOptions) {
     this.options = options;
     const delays = options.retryDelaysMs ?? RETRY_DELAYS_MS;
-    const sleep =
-      options.sleep ??
-      ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+    const sleep = options.sleep ?? sleepFor;
+    this.sleep = sleep;
     this.call = (async (op: LibraryOp, args: unknown) => {
       for (let attempt = 0; ; attempt++) {
         try {
@@ -452,24 +490,27 @@ export class RpcLibraryIndex implements LibraryIndex {
     this.revs.loadedAt(load.sidebar.rev);
     this.confirmed = stateFromLoad(load);
     this.ready = true;
+    this.cancelLoadRetry();
     this.rebuild("load");
   }
 
   /**
    * The worker's `index_changed` for revs `[fromRev, rev]` (main merges a
    * burst): reloads unless every one of them is already reflected here.
+   * Before the first load succeeded it loads: storage is answering again.
    */
   indexChanged(
     rev: number,
     _changes: readonly unknown[] = [],
     fromRev = rev,
   ): void {
-    if (!this.ready || this.destroyed || this.revs.covers(fromRev, rev)) return;
+    if (this.destroyed || (this.ready && this.revs.covers(fromRev, rev)))
+      return;
     if (this.reloadQueued) return;
     this.reloadQueued = true;
     void this.run(async () => {
       this.reloadQueued = false;
-      await this.reload("change");
+      await this.reload(this.ready ? "change" : "load");
     });
   }
 
@@ -481,22 +522,53 @@ export class RpcLibraryIndex implements LibraryIndex {
    */
   stopRetries(): void {
     this.retriesStopped = true;
+    this.cancelLoadRetry();
     for (const wake of [...this.wakers]) wake();
   }
 
   /** `sleep(ms)`, cut short by {@link stopRetries}. */
   private backoff(
-    sleep: (ms: number) => Promise<void>,
+    sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
     ms: number,
   ): Promise<void> {
     return new Promise<void>((done) => {
+      const timer = new AbortController();
       const wake = () => {
         this.wakers.delete(wake);
+        timer.abort();
         done();
       };
       this.wakers.add(wake);
-      void sleep(ms).then(wake, wake);
+      void sleep(ms, timer.signal).then(wake, wake);
     });
+  }
+
+  /**
+   * After a failed first load: loads again after the next of
+   * {@link LOAD_RETRY_DELAYS_MS}, unless one is already scheduled, the
+   * tries are spent, or the window is going away.
+   */
+  private scheduleLoadRetry(): void {
+    if (this.ready || this.destroyed || this.retriesStopped) return;
+    if (this.loadRetry) return;
+    const delays = this.options.loadRetryDelaysMs ?? LOAD_RETRY_DELAYS_MS;
+    const ms = delays[this.loadRetries];
+    if (ms === undefined) return;
+    this.loadRetries += 1;
+    const retry = new AbortController();
+    this.loadRetry = retry;
+    const fire = () => {
+      if (this.loadRetry === retry) this.loadRetry = null;
+      if (retry.signal.aborted || this.ready || this.destroyed) return;
+      void this.run(() => this.reload("load"));
+    };
+    void this.sleep(ms, retry.signal).then(fire, fire);
+  }
+
+  /** Ends a scheduled first-load retry and clears its timer. */
+  private cancelLoadRetry(): void {
+    this.loadRetry?.abort();
+    this.loadRetry = null;
   }
 
   /**
@@ -742,6 +814,7 @@ export class RpcLibraryIndex implements LibraryIndex {
 
   destroy(): void {
     this.destroyed = true;
+    this.cancelLoadRetry();
     this.listeners.clear();
   }
 
@@ -1247,9 +1320,15 @@ export class RpcLibraryIndex implements LibraryIndex {
       if (this.destroyed) return;
       this.confirmed = stateFromLoad(load);
       this.ready = true;
+      this.cancelLoadRetry();
     } catch (error) {
+      if (!this.ready) {
+        // The host hears of the first failure only; the retries are quiet.
+        if (this.loadRetries === 0) this.report(error, "reload");
+        this.scheduleLoadRetry();
+        return;
+      }
       this.report(error, "reload");
-      if (!this.ready) return;
     }
     this.rebuild(type);
   }
