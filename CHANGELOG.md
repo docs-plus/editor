@@ -27,6 +27,9 @@ since the previous tag.
   first saved after the run listed it is never ended. A share that finds
   the write lock taken is retried (`withBusyRetry`, as the asset sweep
   does); one that stays busy is skipped (`busyIds`) and the rest still end.
+- A failed document purge no longer stops the run: it logs
+  `retention_purge_failed`, then share expiry and the asset sweep still run,
+  and the run exits 1. A failed backup still stops everything.
 - The privacy page now says a shared document is deleted 30 days after its
   last edit "(within a day)".
 
@@ -35,8 +38,9 @@ since the previous tag.
 - No host change. The first `on` run after this deploy ends every share
   already past its expiry and logs them as `share_expiry_completed`
   (`endedCount`, `endedIds`, `busyCount`, `busyIds`); a dry run lists them
-  under `shareExpiry`. `share_expiry_failed` means the run exits 1; the
-  next run retries.
+  under `shareExpiry`. `share_expiry_failed` or `retention_purge_failed`
+  means the run exits 1; the next run retries. The deploy runbook's
+  `PURGE_MODE` table lists every event.
 
 ### Deploy: My documents on in production, on tiny.docs.plus (#460)
 

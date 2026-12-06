@@ -606,6 +606,92 @@ describe("purge-retention CLI", () => {
     expect(namesIn(dbPath)).toContain(shareDocumentName(live));
   });
 
+  /** An image only `shareId` links, stored a week ago. */
+  const withImage = (dbPath: string, shareId: string) => {
+    const target = new Database(dbPath);
+    const hex = "cd".repeat(32);
+    const weekAgo = Date.now() - 7 * DAY;
+    target
+      .prepare(
+        "INSERT INTO assets (hash, mime, size, width, height, first_seen_at) VALUES (?, 'image/png', 3, 1, 1, ?)",
+      )
+      .run(hex, weekAgo);
+    target
+      .prepare(
+        "INSERT INTO share_assets (share_id, hash, size, uploaded_at, referenced_at) VALUES (?, ?, 3, ?, ?)",
+      )
+      .run(shareId, hex, weekAgo, weekAgo);
+    target.close();
+    const file = path.join(dir, "assets", "cd", hex);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "png");
+    utimesSync(file, weekAgo / 1000, weekAgo / 1000);
+    return { hex, file };
+  };
+
+  const eventsOf = (stderr: string) =>
+    stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+  it("an expired share's images go through the sweep: unlinked the day it ends, deleted the next", () => {
+    const dbPath = setup();
+    const { expired } = withShares(dbPath);
+    const { hex, file } = withImage(dbPath, expired);
+
+    const first = run(dbPath, "on");
+
+    expect(first.exitCode).toBe(0);
+    expect(statusOf(dbPath, expired)).toBe("ended");
+    expect(
+      eventsOf(first.stderr).find(
+        (entry) => entry.event === "share_asset_sweep_completed",
+      ),
+    ).toMatchObject({ newlyUnlinked: 1, unlinkedAssets: 0 });
+    expect(existsSync(file)).toBe(true);
+
+    // A day passes.
+    const target = new Database(dbPath);
+    target
+      .prepare("UPDATE assets SET unlinked_at = unlinked_at - ? WHERE hash = ?")
+      .run(DAY, hex);
+    target.close();
+    const second = run(dbPath, "on");
+
+    expect(
+      eventsOf(second.stderr).find(
+        (entry) => entry.event === "share_asset_sweep_completed",
+      ),
+    ).toMatchObject({ unlinkedAssets: 1 });
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("still ends expired shares and sweeps when the document purge fails", () => {
+    const dbPath = setup();
+    const { expired } = withShares(dbPath);
+    const file = withOldAsset(dbPath);
+    const target = new Database(dbPath);
+    target.exec(
+      `CREATE TRIGGER refuse_purge BEFORE DELETE ON documents WHEN OLD.name = '${STALE}' BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+    );
+    target.close();
+
+    const result = run(dbPath, "on");
+
+    expect(result.exitCode).toBe(1);
+    const order = eventsOf(result.stderr).map((entry) => entry.event);
+    expect(order).toEqual([
+      "retention_purge_backup_written",
+      "retention_purge_failed",
+      "share_expiry_completed",
+      "share_asset_sweep_completed",
+    ]);
+    expect(namesIn(dbPath)).toContain(STALE);
+    expect(statusOf(dbPath, expired)).toBe("ended");
+    expect(existsSync(file)).toBe(false);
+  });
+
   it("ends no share when PURGE_MODE is off", () => {
     const dbPath = setup();
     const { expired } = withShares(dbPath);
@@ -634,15 +720,21 @@ describe("purge-retention CLI", () => {
     expect(namesIn(dbPath)).not.toContain(STALE);
   });
 
-  it("deletes nothing when the backup fails", () => {
+  it("deletes, ends and sweeps nothing when the backup fails", () => {
     const dbPath = setup();
+    const { expired } = withShares(dbPath);
+    const file = withOldAsset(dbPath);
     writeFileSync(path.join(dir, "backups"), "not a directory");
 
     const result = run(dbPath, "on");
 
     expect(result.exitCode).toBe(1);
-    expect(result.stderr).toContain("retention_purge_backup_failed");
+    expect(eventsOf(result.stderr).map((entry) => entry.event)).toEqual([
+      "retention_purge_backup_failed",
+    ]);
     expect(namesIn(dbPath)).toContain(STALE);
+    expect(statusOf(dbPath, expired)).toBe("committed");
+    expect(existsSync(file)).toBe(true);
   });
 
   it("refuses an unknown PURGE_MODE", () => {

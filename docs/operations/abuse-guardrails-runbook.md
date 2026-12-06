@@ -135,6 +135,12 @@ Search logs for these JSON event names:
   run's backup; a failed backup deletes nothing)
 - `retention_purge_completed`
 - `retention_purge_completed_retry`
+- `retention_purge_failed` (the document purge threw; share expiry and the
+  asset sweep still ran, and the run exited 1)
+- `share_expiry_completed` / `share_expiry_failed` (expired shares ended
+  after an `on` purge; the dry run lists them in
+  `retention_purge_dry_run.shareExpiry`). `busyIds` are shares skipped
+  because the write lock stayed taken (ended by the next run)
 - `share_asset_sweep_completed` / `share_asset_sweep_failed` (the share asset
   sweep after an `on` purge; the dry run's counts are in
   `retention_purge_dry_run.assetSweep`). `skippedDeletes` counts writes that

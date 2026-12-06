@@ -208,7 +208,12 @@ says what a run may do:
 | --- | --- | --- |
 | `off` | nothing | `retention_purge_skipped` |
 | `dry-run` (the file's value, and the default) | lists what an `on` run would delete; changes nothing | `retention_purge_dry_run` |
-| `on` | backs the database up, then deletes, then ends expired shares | `retention_purge_backup_written`, then `retention_purge_completed`, then `share_expiry_completed` |
+| `on` | backs the database up, then deletes, then ends expired shares, then sweeps share images | `retention_purge_backup_written`, then `retention_purge_completed` (`_retry` after a busy first try), then `share_expiry_completed`, then `share_asset_sweep_completed` |
+| `on`, a step failing | a failed backup stops the run before anything is deleted or ended; any later step that fails is logged, the steps after it still run, and the run exits 1 | `retention_purge_backup_failed`, `retention_purge_failed`, `share_expiry_failed`, `share_asset_sweep_failed` |
+
+`share_expiry_completed` lists the shares ended (`endedIds`) and the ones
+skipped because the write lock stayed taken (`busyIds`, ended by the next
+run or connection). The sweep's `skippedDeletes` counts the same for images.
 
 - **Dry run.** `wouldDeleteNames` (`wouldDeleteCount`) is exactly what an
   `on` run would delete now: at most 100 documents, the longest idle first.

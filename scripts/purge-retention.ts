@@ -320,6 +320,21 @@ function sweepAssets(db: Database): void {
   }
 }
 
+/**
+ * The document purge. A failure is logged and fails the run, but share
+ * expiry and the asset sweep still run after it: they don't depend on it.
+ */
+function purgeDocuments(db: Database): void {
+  try {
+    purgeWithBusyRetry(db);
+  } catch (error) {
+    logAbuseEvent("retention_purge_failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    process.exitCode = 1;
+  }
+}
+
 function purgeWithBusyRetry(db: Database): void {
   try {
     const result = runRetentionPurge(db);
@@ -377,7 +392,7 @@ function runCli(): void {
       return;
     }
     logAbuseEvent("retention_purge_backup_written", { backup });
-    purgeWithBusyRetry(db);
+    purgeDocuments(db);
     // Before the sweep, so the images only expired shares held are swept
     // the same way as every other unlinked image.
     endShares(db);
