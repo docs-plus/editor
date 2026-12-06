@@ -12,7 +12,7 @@
  * - Served at `/library.webmanifest`: a dotted path, which the proxy never
  *   routes (`proxy.ts`), so the library's own host serves it too.
  */
-import type { MetadataRoute } from "next";
+import type { Metadata, MetadataRoute } from "next";
 
 import { LIBRARY_PATH } from "@/lib/library/surface";
 import { pwaManifestIcon } from "@/lib/pwa-icons";
@@ -22,6 +22,20 @@ export const LIBRARY_MANIFEST_PATH = "/library.webmanifest";
 /** Install identity: never change, or existing installs are orphaned. */
 export const LIBRARY_MANIFEST_ID = "/library";
 export const LIBRARY_APP_NAME = "My documents";
+
+/**
+ * My documents' tab and Apple touch icons, amber whatever the sandbox's
+ * are (brand design §2.3). Setting `icons` replaces the root's icon files
+ * in the page's head, except `favicon.ico`, which Next always lists first;
+ * the amber `.ico` follows it.
+ */
+export const LIBRARY_ICONS: NonNullable<Metadata["icons"]> = {
+  icon: [
+    { url: "/tab-icons/amber.ico", type: "image/x-icon", sizes: "16x16 32x32" },
+    { url: "/tab-icons/amber.svg", type: "image/svg+xml", sizes: "any" },
+  ],
+  apple: [{ url: "/pwa-icons/library-apple-180", sizes: "180x180" }],
+};
 
 export function libraryManifest(input: {
   /** The request is for the library's own origin (`LIBRARY_HOST`). */
@@ -42,9 +56,9 @@ export function libraryManifest(input: {
     theme_color: THEME_COLOR,
     categories: ["productivity", "utilities"],
     prefer_related_applications: false,
-    // Today's icons; the B1 mark replaces them when it lands (#337).
-    icons: (["any-192", "any-512", "maskable-512"] as const).map(
-      pwaManifestIcon,
-    ),
+    // Amber, a private place, even when the sandbox's icons are grey.
+    icons: (
+      ["library-any-192", "library-any-512", "library-maskable-512"] as const
+    ).map(pwaManifestIcon),
   };
 }

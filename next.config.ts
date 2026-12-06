@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { GA_MEASUREMENT_ID } from "./lib/analytics-config";
+import { SANDBOX_TAB_ICON_REWRITES } from "./lib/pwa-icons";
 import { buildContentSecurityPolicy } from "./lib/security/content-security-policy";
 import { hocusHttpOrigin } from "./lib/sharing/hocus-http-origin";
 
@@ -128,8 +129,30 @@ const nextConfig: NextConfig = {
   },
   // A static export has no server to send headers; the desktop shell sets
   // its own CSP (P2.5).
-  ...(isDesktop ? {} : { headers: webHeaders }),
+  ...(isDesktop ? {} : { headers: webHeaders, rewrites: webRewrites }),
 };
+
+/**
+ * With My documents on, the sandbox's tab icons turn grey (brand design
+ * §2.3, v8): the root's `favicon.ico` and `icon.svg` stay the amber files
+ * the desktop export serves, and the web answers those two paths with the
+ * grey ones, except on the library's own host (`LIBRARY_HOST`). The
+ * library page links its amber icons itself (`LIBRARY_ICONS`).
+ */
+async function webRewrites() {
+  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") return [];
+  const libraryHost = process.env.LIBRARY_HOST?.trim();
+  return {
+    beforeFiles: SANDBOX_TAB_ICON_REWRITES.map((rule) => ({
+      ...rule,
+      ...(libraryHost
+        ? { missing: [{ type: "host" as const, value: libraryHost }] }
+        : {}),
+    })),
+    afterFiles: [],
+    fallback: [],
+  };
+}
 
 const hocusUrl =
   process.env.NEXT_PUBLIC_HOCUS_URL?.trim() || "ws://127.0.0.1:1234";

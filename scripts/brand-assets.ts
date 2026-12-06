@@ -24,6 +24,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import { documentIconSvg } from "@/lib/brand/document-icon";
 import {
+  faviconArt,
   faviconSvg,
   type MarkArt,
   markSvg,
@@ -57,11 +58,6 @@ export type BrandAsset = {
 };
 
 const svg = (text: string) => async () => Buffer.from(text);
-
-/** The browser-tab favicon frames: hand-tuned 16, and 32 from the 48 grid. */
-export function faviconArt(size: 16 | 32): MarkArt {
-  return size === 16 ? unplatedMark("amber", 16) : unplatedMark("amber");
-}
 
 function platedMasters(): BrandAsset[] {
   const palettes: PlatedPaletteName[] = ["amber", "dark", "sandbox"];

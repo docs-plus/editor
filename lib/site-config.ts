@@ -99,6 +99,15 @@ export const RELEASES_DESCRIPTION =
   "What changed in each release of the TinyDocy desktop app for Mac, Windows and Linux, newest first.";
 
 export const SITE_NAME = "TinyDocy";
+/**
+ * The sandbox's install name (manifest, Home Screen title): "TinyDocy
+ * Sandbox" from the `NEXT_PUBLIC_LIBRARY` launch, so it reads apart from
+ * My documents (brand design §2.3, v8). The manifest `id` never changes.
+ */
+export const SANDBOX_APP_NAME =
+  process.env.NEXT_PUBLIC_LIBRARY?.trim() === "1"
+    ? "TinyDocy Sandbox"
+    : SITE_NAME;
 export const SITE_TITLE =
   "Open-Source Collaborative Editor on Tiptap + Yjs | TinyDocy";
 export const SITE_DESCRIPTION =

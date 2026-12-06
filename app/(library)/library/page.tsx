@@ -6,6 +6,7 @@ import { LIBRARY_PATH, LIBRARY_SURFACE_ID } from "@/lib/library/surface";
 import { LIBRARY_OFF_MESSAGE } from "@/lib/platform/web/library/library-flag";
 import {
   LIBRARY_APP_NAME,
+  LIBRARY_ICONS,
   LIBRARY_MANIFEST_PATH,
 } from "@/lib/pwa/library-manifest";
 
@@ -24,6 +25,7 @@ export const metadata: Metadata = {
   // The library installs as its own app (M23), never as the sandbox.
   manifest: LIBRARY_MANIFEST_PATH,
   appleWebApp: { title: LIBRARY_APP_NAME },
+  icons: LIBRARY_ICONS,
   openGraph: null,
   twitter: null,
 };
