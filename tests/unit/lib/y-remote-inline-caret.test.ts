@@ -1,15 +1,22 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import type { JSONContent } from "@tiptap/core";
-import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 
-import { DocChipNode } from "@/lib/links/doc-chip-node";
-
-import {
-  type CollabEditorFixture,
-  createCollabEditor,
-} from "../../helpers/collab-editor";
+import type { CollabEditorFixture } from "../../helpers/collab-editor";
 import { randInt, seededRng } from "../../helpers/comment-fuzz-ops";
+import {
+  BODY,
+  bodyShape,
+  CHIP,
+  closeAll,
+  expectConverged,
+  NODE,
+  paragraph,
+  readings,
+  type ShapeEdit,
+  shape,
+  twoWindows,
+} from "../../helpers/remote-inline-caret";
 
 /**
  * A collaborator's inline node earlier in your text block (#470). A hard
@@ -19,90 +26,19 @@ import { randInt, seededRng } from "../../helpers/comment-fuzz-ops";
  * wrong block (`isMisresolvedAfterStructuralChange`) and put it back at its
  * old offset, one place early: with the caret at the end of `quickbrown`
  * and a break added at offset 2, your next keystroke made `qu|ickbrow!n`.
- * The patch keeps the caret's offset in the block's text when the caret
- * is still in the block the recovery would pick, the text before it is
- * unchanged and the block's inline nodes changed (`placeByTextOffset`,
- * `patches/@tiptap%2Fy-tiptap@3.3.1.patch`).
+ * The patch maps the caret through the block's change when the caret is
+ * still in the block the recovery would pick and the block's inline nodes
+ * changed (`mapThroughEdit`, `patches/@tiptap%2Fy-tiptap@3.3.1.patch`):
+ * through the edits that add and remove the fewest letters, in as many
+ * places as the change has (#496), and the fewest nodes. A judge fuzz
+ * against where the collaborator really edited is in
+ * `y-remote-caret-judge.test.ts`.
  *
  * Both windows share one server, so every edit reaches the other window
  * at once: no concurrency is needed.
  */
 
-const CHIP = {
-  type: "docChip",
-  attrs: { href: "tinydocy://doc/other", label: "Other" },
-} as const;
-
-const SCHEMA = (() => {
-  const probe = createCollabEditor({ extensions: [DocChipNode] });
-  const { schema } = probe;
-  probe.destroy();
-  return schema;
-})();
-
-/** `quick|brown` → paragraph content: `|` a hard break, `@` a smart chip. */
-function inlineContent(text: string): JSONContent[] {
-  return text
-    .split(/([|@])/)
-    .filter(Boolean)
-    .map((part) =>
-      part === "|"
-        ? { type: "hardBreak" }
-        : part === "@"
-          ? { ...CHIP, attrs: { ...CHIP.attrs } }
-          : { type: "text", text: part },
-    );
-}
-
-const paragraph = (text: string): JSONContent => ({
-  type: "paragraph",
-  ...(text ? { content: inlineContent(text) } : {}),
-});
-
-const TITLE: JSONContent = {
-  type: "heading",
-  attrs: { level: 1 },
-  content: [{ type: "text", text: "T" }],
-};
-
-const open: CollabEditorFixture[] = [];
-
-afterEach(() => {
-  for (const site of open.splice(0)) site.destroy();
-});
-
-/** Two windows on one server, holding the title and `blocks`. */
-function twoWindows(blocks: JSONContent[]) {
-  const server = prosemirrorJSONToYDoc(
-    SCHEMA,
-    { type: "doc", content: [TITLE, ...blocks] },
-    "default",
-  );
-  const [a, b] = [0, 1].map(() =>
-    createCollabEditor({ server, extensions: [DocChipNode] }),
-  );
-  open.push(a, b);
-  return { a, b };
-}
-
-/** Where the body's first text block starts its content. */
-const BODY = 4;
-
-/** A text block's content as `quick|brown` (`|` break, `@` chip). */
-function shape(node: JSONContent): string {
-  return (node.content ?? [])
-    .map((child) =>
-      child.type === "hardBreak"
-        ? "|"
-        : child.type === "docChip"
-          ? "@"
-          : (child.text ?? ""),
-    )
-    .join("");
-}
-
-const bodyShape = (site: CollabEditorFixture, index = 1) =>
-  shape(site.editor.state.doc.child(index).toJSON() as JSONContent);
+afterEach(closeAll);
 
 /** One keystroke at the caret, as typing makes it. */
 const press = (site: CollabEditorFixture, char: string) =>
@@ -118,17 +54,6 @@ const insertAt = (site: CollabEditorFixture, pos: number, node: "|" | "@") => {
 const deleteAt = (site: CollabEditorFixture, pos: number) => {
   site.editor.commands.deleteRange({ from: pos, to: pos + 1 });
 };
-
-/** Both windows and the server hold the same document. */
-function expectConverged(a: CollabEditorFixture, b: CollabEditorFixture) {
-  expect(a.editor.state.doc.toJSON()).toEqual(b.editor.state.doc.toJSON());
-  expect(a.server.getXmlFragment("default").toString()).toBe(
-    a.fragment.toString(),
-  );
-  expect(b.fragment.toString()).toBe(a.fragment.toString());
-  expect(a.errors).toEqual([]);
-  expect(b.errors).toEqual([]);
-}
 
 /**
  * One remote transaction from `ops` (`|@3,a@10`): each op at its old block
@@ -154,66 +79,6 @@ function applyOps(site: CollabEditorFixture, ops: string) {
       return true;
     })
     .run();
-}
-
-/** One edit of a text block's shape (`quick|brown`): tokens added or removed. */
-type ShapeEdit = { insert: string } | { remove: string };
-
-const NODE = /[|@]/;
-
-/**
- * Every position the caret at `caret` in `start` can map to when `edits`
- * (in order) go anywhere, with any letters, that gives the same `end`:
- * Yjs sees the result, not what was typed, so in `abab` typing `ab` after
- * the first `ab` reads as typing `ba` after its `a`; in a run of one letter
- * an edit reads as before or after the caret alike, and an insert at the
- * caret as either side of it.
- */
-function readings(
-  start: string,
-  end: string,
-  caret: number,
-  edits: ShapeEdit[],
-): number[] {
-  const out = new Set<number>();
-  const walk = (text: string, carets: number[], index: number) => {
-    if (index === edits.length) {
-      if (text === end) for (const c of carets) out.add(c);
-      return;
-    }
-    const edit = edits[index];
-    const n = "insert" in edit ? edit.insert.length : edit.remove.length;
-    const letters = !NODE.test("insert" in edit ? edit.insert : edit.remove);
-    const typed = new Set<string>();
-    if ("insert" in edit && letters) {
-      for (let i = 0; i + n <= end.length; i += 1) {
-        if (!NODE.test(end.slice(i, i + n))) typed.add(end.slice(i, i + n));
-      }
-    } else if ("insert" in edit) typed.add(edit.insert);
-    for (let at = 0; at <= text.length; at += 1) {
-      for (const insert of typed) {
-        walk(
-          text.slice(0, at) + insert + text.slice(at),
-          carets.flatMap((c) => (c < at ? [c] : c > at ? [c + n] : [c, c + n])),
-          index + 1,
-        );
-      }
-      const removed = text.slice(at, at + n);
-      if (
-        "remove" in edit &&
-        removed.length === n &&
-        (letters ? !NODE.test(removed) : removed === edit.remove)
-      ) {
-        walk(
-          text.slice(0, at) + text.slice(at + n),
-          carets.map((c) => (c <= at ? c : c >= at + n ? c - n : at)),
-          index + 1,
-        );
-      }
-    }
-  };
-  walk(start, [caret], 0);
-  return [...out].sort((x, y) => x - y);
 }
 
 /**
@@ -259,7 +124,7 @@ describe("a collaborator's inline node before your caret", () => {
           text,
           ok: true,
         });
-        for (const site of open.splice(0)) site.destroy();
+        closeAll();
       }
     });
 
@@ -280,7 +145,7 @@ describe("a collaborator's inline node before your caret", () => {
           caret,
           text: expected,
         });
-        for (const site of open.splice(0)) site.destroy();
+        closeAll();
       }
     });
   }
@@ -333,7 +198,7 @@ describe("a collaborator's inline node before your caret", () => {
         edit,
         text: expected,
       });
-      for (const site of open.splice(0)) site.destroy();
+      closeAll();
     }
   });
 
@@ -364,23 +229,73 @@ describe("a collaborator's inline node before your caret", () => {
         ops,
         text: expected,
       });
-      for (const site of open.splice(0)) site.destroy();
+      closeAll();
     }
   });
 
-  it("known limits (#496): misplaces your caret where upstream did not", () => {
-    // Today's behaviour, pinned so that a fix flips it on purpose. Each is
-    // outside every reading of the change, and upstream's recovery got it
-    // right (in brackets). `relativePositionKept` reads Yjs's position as
-    // lost: a caret just before a node is anchored to that node, so
-    // deleting it reads as lost; a caret at a text's start checks the
-    // text's first item ever, which an emptied text deletes. With Yjs's
-    // offset ignored, `mapTextOffset` puts an insert at exactly the
-    // caret's offset after the caret instead of leaving it to upstream.
-    for (const [start, caret, ops, today, upstream] of [
-      ["|ba|b", 1, "del@3,aa@0", "!aa|bab", "aa|!bab"],
-      ["ba@|aabba", 3, "del@3,ab@2", "ba!ab@aabba", "baab@!aabba"],
-      ["|aaab|aa", 1, "del@5,ab@0", "!ab|aaabaa", "ab|!aaabaa"],
+  it("keeps your next keystroke at the caret when the same change edits text on both sides of it (#496)", () => {
+    // A collaborator's offline edits arriving in one update: text typed
+    // before and after your caret, and a break. Their window writes the
+    // block's change as one span (`alignInlineChildren`), so Yjs loses your
+    // caret's letter; the patch finds both edits and keeps the caret between
+    // them. Before #496 these gave the result in the comment.
+    for (const [ops, expected] of [
+      ["|@2,XY@0,Z@8", "XYqu|ick!broZwn"], // XYqu|!ickbroZwn
+      ["|@2,X@1,Z@7", "qXu|ick!brZown"], // qXu|!ickbrZown
+      ["|@8,XY@1,Z@6", "qXYuick!bZro|wn"], // qXYuickbZro|!wn
+      ["@@2,del@0,del@9", "u@ick!brow"],
+    ] as const) {
+      const { a, b } = twoWindows([paragraph("quickbrown")]);
+      a.editor.commands.setTextSelection(BODY + 5);
+      applyOps(b, ops);
+      press(a, "!");
+      expectConverged(a, b);
+      expect({ ops, text: bodyShape(a) }).toEqual({ ops, text: expected });
+      closeAll();
+    }
+  });
+
+  it("follows the nodes next to your caret when its Yjs anchor was rewritten (#496)", () => {
+    // #493 got these wrong where upstream got them right (in the comment):
+    // Yjs's anchor reads as lost (the caret just before a deleted node, or
+    // at the start of a text the collaborator's window emptied), and the
+    // text alone can't tell which side of the caret `aa` was typed on.
+    // The node before the caret survives the change, so the caret stays
+    // after it.
+    for (const [start, caret, ops, expected] of [
+      ["|ba|b", 1, "del@3,aa@0", "aa|!bab"], // #493: !aa|bab
+      ["ba@|aabba", 3, "del@3,ab@2", "baab@!aabba"], // #493: ba!ab@aabba
+      ["|aaab|aa", 1, "del@5,ab@0", "ab|!aaabaa"], // #493: !ab|aaabaa
+    ] as const) {
+      const { a, b } = twoWindows([paragraph(start)]);
+      a.editor.commands.setTextSelection(BODY + caret);
+      applyOps(b, ops);
+      press(a, "!");
+      expectConverged(a, b);
+      expect({ start, caret, ops, text: bodyShape(a) }).toEqual({
+        start,
+        caret,
+        ops,
+        text: expected,
+      });
+      closeAll();
+    }
+  });
+
+  it("known limits (#496): follows the cheapest reading where the collaborator retyped a letter", () => {
+    // Pinned so that a fix flips it on purpose. The collaborator typed and
+    // deleted the same letter around your caret in one change, so what
+    // they did is not one of the change's cheapest readings, and the caret
+    // follows one of those. `main` before #496 guessed the old offset and
+    // happened to match (in the comment). This is every case the judge fuzz
+    // finds worse than before #496 (40 of 25,000, against 1,827 fixed).
+    for (const [start, caret, ops, today, before] of [
+      // Two `a`s deleted after the caret, one typed before it: reads as
+      // one deleted before it.
+      ["aa@aaa", 4, "del@2,del@4,a@0,del@5", "aa!aa", "aaaa!"],
+      // One `a` deleted before the caret, two typed after: reads as one
+      // typed after it.
+      ["aaaaaaaa", 4, "@@0,del@1,|@7,aa@8", "@aaaa!aa|aaa", "@aaa!aaa|aaa"],
     ] as const) {
       const { a, b } = twoWindows([paragraph(start)]);
       a.editor.commands.setTextSelection(BODY + caret);
@@ -393,8 +308,8 @@ describe("a collaborator's inline node before your caret", () => {
         ops,
         text: today,
       });
-      expect(upstream).not.toBe(today);
-      for (const site of open.splice(0)) site.destroy();
+      expect(before).not.toBe(today);
+      closeAll();
     }
   });
 
@@ -457,7 +372,7 @@ describe("a collaborator's inline node before your caret", () => {
         wrap: block.type,
         text: "qu|ickbrown!",
       });
-      for (const site of open.splice(0)) site.destroy();
+      closeAll();
     }
   });
 
@@ -599,7 +514,7 @@ describe("a collaborator's inline node before your caret", () => {
         });
       }
       expectConverged(a, b);
-      for (const site of open.splice(0)) site.destroy();
+      closeAll();
     }
     // Work-bound, not a time budget (about 1 s alone).
   }, 30_000);
@@ -612,10 +527,11 @@ describe("a collaborator's inline node before your caret", () => {
       // number of nodes at that offset, to a place some reading of the whole
       // change gives. Where repeated letters make a tie (in `aaaa` an edit
       // reads as before or after the caret alike), no client can tell which
-      // letter the collaborator meant: the caret goes where Yjs put it if
-      // its anchor survived, else to the reading the text alone gives or to
-      // upstream's recovery (the pinned cases and known limits above, and
-      // Limits in the upstream report).
+      // letter the collaborator meant: the caret goes to one of the
+      // change's cheapest readings, preferring the text's own, Yjs's while
+      // its anchor survived and upstream's recovery (the pinned cases and
+      // known limits above, `y-remote-caret-judge.test.ts`, and Limits in
+      // the upstream report).
       for (let seed = 1; seed <= FUZZ_SEEDS; seed += 1) {
         const rng = seededRng(seed);
         let start = "";
@@ -692,7 +608,7 @@ describe("a collaborator's inline node before your caret", () => {
           textEdits,
         );
         if (tie.length > 0) {
-          for (const site of open.splice(0)) site.destroy();
+          closeAll();
           continue;
         }
         const nodesAt = (shape: string, at: number) =>
@@ -711,7 +627,7 @@ describe("a collaborator's inline node before your caret", () => {
           offset: text(end.slice(0, Math.max(now, 0))).length,
           ok: !sameNodes || allowed.includes(now),
         }).toMatchObject({ offset, ok: true });
-        for (const site of open.splice(0)) site.destroy();
+        closeAll();
       }
       // Work-bound, not a time budget.
     }, 60_000);

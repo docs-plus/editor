@@ -41,6 +41,7 @@ import type { EditorView } from "@tiptap/pm/view";
 import { t } from "@/lib/i18n/t-core";
 import { isLargeFill, isRagged } from "@/lib/table-fill";
 
+import { setColumnFloor } from "./column-floor";
 import {
   changedDescendants,
   fromYjs,
@@ -304,6 +305,7 @@ function lockPlugins(plugins: Plugin[]): Plugin[] {
  * Tiptap's table view, with a note on a locked table: its layout can't
  * change until Hocus fills it on a later load. Out of the content, so it
  * never reaches the document, and read with the table (`role="note"`).
+ * It also keeps the table's column floor (`setColumnFloor`, #505).
  */
 export class LockedTableView extends TableView {
   private note: HTMLElement | null = null;
@@ -315,11 +317,13 @@ export class LockedTableView extends TableView {
     HTMLAttributes?: Record<string, unknown>,
   ) {
     super(node, cellMinWidth, view, HTMLAttributes);
+    setColumnFloor(this.table, node);
     this.showNote(node);
   }
 
   update(node: PMNode): boolean {
     if (!super.update(node)) return false;
+    setColumnFloor(this.table, node);
     this.showNote(node);
     return true;
   }
