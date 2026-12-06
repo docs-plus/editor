@@ -11,6 +11,11 @@ import {
   restoredClientId,
 } from "@/lib/sync/acknowledged-clocks";
 import {
+  CheckOvertake,
+  EMPTY_UPDATE,
+  queuedAnswers,
+} from "@/lib/sync/check-overtake";
+import {
   type ClockRuns,
   HOLD_RESYNCS,
   HOLD_TIMEOUT_MS,
@@ -515,17 +520,21 @@ class UpdateFrame {
 /** WebSocket's `readyState` while open. */
 const SOCKET_OPEN = 1;
 
+/** The provider's shared socket, if it has one to read (not a test double). */
+const websocketOf = (provider: HocuspocusProvider) =>
+  (
+    provider.configuration as
+      | Partial<HocuspocusProvider["configuration"]>
+      | undefined
+  )?.websocketProvider;
+
 /**
  * Whether `provider`'s frames go straight out: its socket is open. A
  * provider without a socket to read (a test double) counts as open from
  * an `open` to a `close` (`opened`).
  */
 function socketOpen(provider: HocuspocusProvider, opened: boolean): boolean {
-  const socket = (
-    provider.configuration as
-      | Partial<HocuspocusProvider["configuration"]>
-      | undefined
-  )?.websocketProvider?.webSocket;
+  const socket = websocketOf(provider)?.webSocket;
   return socket === undefined ? opened : socket?.readyState === SOCKET_OPEN;
 }
 
@@ -651,14 +660,24 @@ export type VerifyOptions = {
  * with frames still in flight.
  *
  * A Hocus older than #434 never echoes (a Hocus rolled back alone, #443).
- * Every check waits for its echo, held or not, so such a connection
- * re-syncs too; when the server has answered all {@link HOLD_RESYNCS}
- * re-syncs and no check of the connection was ever echoed, it read the
- * checks and ignored them (a current one echoes each before it answers any
- * later sync), so the session falls back to what it did before #434 for
- * the rest of the connection: it holds nothing and acknowledges by the
- * provider's count, and doesn't pause. One echo on the connection rules
- * this out, so a current Hocus that skips one echo still pauses.
+ * A current one echoes each check before it answers any later frame, so
+ * when an acknowledgement of a frame sent after a check comes before the
+ * check's echo, the server read the check and ignored it
+ * (`check-overtake.ts`, #464). Right after a check with no echo on the
+ * connection yet, the session sends an empty update, so the answer comes
+ * at once even while nobody types. Then the session falls back to what it
+ * did before #434 for the rest of the connection: it holds nothing and
+ * acknowledges by the provider's count, and doesn't pause. The count is
+ * kept only on a socket the session's provider was attached to as it opened
+ * (an earlier session of the document could be owed acknowledgements on a
+ * socket it joined open, #494 review), so after a Hocus-only rollback only
+ * sessions attached across the reconnect get the fast sign. The slower sign stays as a
+ * backstop, for when the count is unknown: every check waits
+ * for its echo, held or not, so such a connection re-syncs too, and when
+ * the server has answered all {@link HOLD_RESYNCS} re-syncs and no check
+ * of the connection was ever echoed, the session falls back the same way.
+ * One echo on the connection rules either out, so a current Hocus that
+ * skips one echo still pauses.
  *
  * A provider without `onMessage` (a test double) gets the checks against
  * squats, nothing is held, no check is sent, and acknowledgements follow
@@ -699,6 +718,21 @@ export function verifyOnSync(
    * read-only connection): the next echo doesn't prove its frames applied.
    */
   let refused = false;
+  /** Acknowledgements against the latest check, for the fallback (#464). */
+  const overtake = canHold ? new CheckOvertake() : null;
+  /**
+   * No socket open (the session starts, or its socket closed; a refusal's
+   * close leaves it open): the next one is counted from its first frame, if
+   * the provider is attached as it opens.
+   */
+  const awaitSocket = () => {
+    if (websocketOf(provider)?.webSocket?.readyState !== SOCKET_OPEN)
+      overtake?.awaitSocket();
+  };
+  awaitSocket();
+  /** A read-only connection: the server refuses every frame it answers. */
+  const readOnly = () =>
+    (provider as { authorizedScope?: string }).authorizedScope === "readonly";
   /** A frame the server will acknowledge went out. */
   const counted = () => {
     if (unacked !== null) unacked += 1;
@@ -724,7 +758,11 @@ export function verifyOnSync(
       sentAfter: 0,
     });
     if (checks.length > MAX_CHECKS) checks = checks.slice(-MAX_CHECKS);
+    const watched = !echoed && !fallback && overtake?.watch(nonce);
     provider.sendStateless(encodeSyncCheck(nonce));
+    // A frame the server answers right after the check, so the sign comes
+    // at once. A read-only connection refuses it (`refused`): not sent.
+    if (watched && !readOnly()) send(EMPTY_UPDATE);
     return nonce;
   };
   /**
@@ -753,13 +791,16 @@ export function verifyOnSync(
     waiting = null;
   };
   /**
-   * The server read the checks and answered every re-sync after them
-   * without an echo: it doesn't echo (#443). The re-sends were handled
-   * without a refusal, which would have closed the document first, so the
-   * next sync step 2 brings the deletes again and they apply as they come.
+   * The server read the checks and answered a later frame without an echo
+   * (#464), or every re-sync after them (#443): it doesn't echo. The
+   * re-sends were handled without a refusal, which would have closed the
+   * document first, so the next sync step 2 brings the deletes again and
+   * they apply as they come.
    */
   const fallBack = () => {
     fallback = true;
+    stopWaiting();
+    overtake?.stop();
     endHold(false);
     resync();
   };
@@ -804,6 +845,7 @@ export function verifyOnSync(
   const onStep1 = (payload: Uint8Array) => {
     // The provider answers with its sync step 2, acknowledged in turn.
     counted();
+    overtake?.replying();
     // A new sync: whatever was held comes again in its sync step 2.
     endHold(false);
     stopWaiting();
@@ -868,6 +910,7 @@ export function verifyOnSync(
     unanswered = 0;
     echoed = true;
     fallback = false;
+    overtake?.stop();
     if (waiting?.nonce === nonce) stopWaiting();
     if (relay?.nonce === nonce) {
       // The relayed text reached the server, and nothing else came first.
@@ -890,6 +933,8 @@ export function verifyOnSync(
     if (hold?.nonce === nonce) endHold(true);
   };
   const onStatus = (applied: boolean) => {
+    // A later frame's answer before the check's echo (#464).
+    if (overtake?.acknowledged() && !echoed && !fallback) fallBack();
     if (!applied) refused = true;
     // Not applied, or more acknowledgements than frames: stop counting
     // until the next echo.
@@ -967,6 +1012,7 @@ export function verifyOnSync(
   const onClose = () => {
     endHold(false);
     stopWaiting();
+    overtake?.stop();
     relay = null;
     checks = [];
     unacked = null;
@@ -982,7 +1028,24 @@ export function verifyOnSync(
     opened = true;
     unflushed = true;
     sent?.opened();
+    const socket = websocketOf(provider);
+    overtake?.opened(
+      socket?.webSocket,
+      () =>
+        queuedAnswers(
+          (socket as { messageQueue?: unknown } | undefined)?.messageQueue,
+          provider.effectiveName,
+        ),
+      // False while `attach()` joins a socket already open (#494 review).
+      provider.isAttached,
+    );
   };
+  /** Every frame the provider hands to the socket, for {@link overtake}. */
+  const onOutgoing = ({
+    message,
+  }: {
+    message: { encoder?: encoding.Encoder };
+  }) => overtake?.sent(message, provider.effectiveName);
   /**
    * The socket is about to flush what it queued offline: on its own first
    * message, which can be another document's, so this one may get none
@@ -997,10 +1060,12 @@ export function verifyOnSync(
     onClose();
     opened = false;
     unflushed = false;
+    awaitSocket();
   };
   const own = Object.getOwnPropertyDescriptor(provider, "onMessage");
   if (canHold) {
     provider.onMessage = wrapped;
+    provider.on("outgoingMessage", onOutgoing);
     doc.on("update", onLocalUpdate);
     doc.on("afterTransactionCleanup", onCleanup);
   } else provider.on("message", onMessage);
@@ -1009,6 +1074,8 @@ export function verifyOnSync(
   provider.on("open", onOpen);
   provider.on("connect", onConnect);
   provider.on("close", onDisconnect);
+  // A forced close (no message for too long) emits `disconnect` only.
+  provider.on("disconnect", onDisconnect);
   provider.on("destroy", onDisconnect);
   return () => {
     active = false;
@@ -1016,6 +1083,7 @@ export function verifyOnSync(
     provider.off("unsyncedChanges", onCount);
     if (!canHold) provider.off("message", onMessage);
     else {
+      provider.off("outgoingMessage", onOutgoing);
       doc.off("update", onLocalUpdate);
       doc.off("afterTransactionCleanup", onCleanup);
       const current = provider as { onMessage?: FrameHandler };
@@ -1028,6 +1096,7 @@ export function verifyOnSync(
     provider.off("open", onOpen);
     provider.off("connect", onConnect);
     provider.off("close", onDisconnect);
+    provider.off("disconnect", onDisconnect);
     provider.off("destroy", onDisconnect);
   };
 }
