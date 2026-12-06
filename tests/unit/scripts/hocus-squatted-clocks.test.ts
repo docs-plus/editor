@@ -21,6 +21,8 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import * as offline from "@/lib/offline";
+import { forgetSentClocks } from "@/lib/offline/sent-record";
 import { withClientVersion } from "@/lib/schema-version";
 import { HOLD_TIMEOUT_MS } from "@/lib/sync/held-deletes";
 import { parseSyncChecked } from "@/lib/sync/sync-check";
@@ -32,6 +34,8 @@ import {
   spawnHocus,
   spawnHocusAt,
 } from "@/tests/helpers/spawn-hocus";
+import { interceptStorageWrites } from "@/tests/helpers/storage-writes";
+import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 type ProviderModule = typeof import("@hocuspocus/provider");
 type HocuspocusModule = typeof import("@/lib/hocuspocus");
@@ -56,6 +60,17 @@ const realProvider = await importUnmocked<ProviderModule>(
   "@hocuspocus/provider",
 );
 mock.module("@hocuspocus/provider", () => realProvider);
+/**
+ * The device copy, for the cases that reload: the browser's store is null
+ * here (no IndexedDB), and `mock.module` patches the real namespace in
+ * place, so it is copied first.
+ */
+let deviceStore: offline.LocalDocStore | null = null;
+const realOffline = { ...offline };
+mock.module("@/lib/offline", () => ({
+  ...realOffline,
+  getLocalDocStore: () => deviceStore ?? realOffline.getLocalDocStore(),
+}));
 const { HocuspocusProvider, WebSocketStatus } = realProvider;
 
 async function waitFor(check: () => boolean, what: string): Promise<void> {
@@ -83,6 +98,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  mock.module("@/lib/offline", () => realOffline);
   mock.module("@hocuspocus/provider", () => previousProvider);
   mock.module("@/lib/hocuspocus", () => previousHocuspocus);
 });
@@ -177,7 +193,7 @@ async function bobSession(env: Record<string, string> = {}) {
   paragraph.insert(0, [new Y.XmlText("some text")]);
   bob.getXmlFragment("default").insert(0, [paragraph]);
   await waitFor(() => !session.provider.hasUnsyncedChanges, "Bob's text");
-  return { name, session, socket, bob };
+  return { name, session, socket, bob, sessions };
 }
 
 describe("a struct planted at Bob's next clock (#414)", () => {
@@ -649,6 +665,665 @@ describe("deleted text planted at Bob's next clocks (#428)", () => {
       paragraphText(bob).insert(9, "!");
       await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
       expect(await stored(name)).toBe("some text!");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("deleted content at Bob's offline clocks with his predicted placement (#442)", () => {
+  it(
+    "his offline text survives: re-issued at the sync, with no refusal",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      // Offline, Bob types on at the end of his text, where his last caret
+      // in awareness says he will.
+      paragraphText(bob).insert(9, "b");
+      paragraphText(bob).insert(10, "c");
+      // Deleted content at his next clocks with that placement: the server
+      // can't tell it from his own repeat.
+      const attacker = await client(name);
+      sendRaw(
+        attacker,
+        encodeUpdate([
+          {
+            client: before,
+            clock: next,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next - 1 },
+                content: { k: "deleted", len: 2 },
+              },
+            ],
+          },
+        ]),
+      );
+      await waitFor(
+        () => Y.getState(attacker.document.store, before) === next + 2,
+        "plant applied",
+      );
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("some textbc");
+      expect(await stored(name)).toBe("some textbc");
+      await waitFor(() => text(attacker.document) === "some textbc", "peer");
+      expect(session.rejectedReason).toBeNull();
+      expect((hocus as SpawnedHocus).logs()).not.toContain(
+        '"ws_update_overlap"',
+      );
+
+      paragraphText(bob).insert(11, "d");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("some textbcd");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/** The document name a frame is addressed to, or null. */
+function frameName(data: unknown): string | null {
+  try {
+    const bytes =
+      data instanceof Uint8Array ? data : new Uint8Array(data as ArrayBuffer);
+    if (bytes.length === 1) return null; // connection-level ping
+    return decoding.readVarString(decoding.createDecoder(bytes));
+  } catch {
+    return null;
+  }
+}
+
+describe("the unsent-clock check against a real Hocus (#457 review)", () => {
+  for (const peerDeletes of [false, true])
+    it(
+      `the queue goes out on another document's frame and the socket drops before Bob's gets one: nothing re-issued (${peerDeletes ? "a peer deletes his text" : "no peer"})`,
+      async () => {
+        const { name, session, socket, bob, sessions } = await bobSession();
+        // Another document on the shared socket (the tab list, another tab).
+        const other = sessions.acquireCollabSession(crypto.randomUUID());
+        await waitFor(() => other.provider.isSynced, "other synced");
+        const before = bob.clientID;
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        // Offline, honest typing: queued on the socket.
+        paragraphText(bob).insert(9, "bc");
+        // Bob's document opens, the other document's first frame flushes
+        // the queue, and the socket drops before Bob's document gets one.
+        const map = socket.configuration.providerMap;
+        const hide = () => map.delete(session.provider.effectiveName);
+        socket.on("open", hide);
+        void socket.connect();
+        const peer = await client(name);
+        await waitFor(() => text(peer.document) === "some textbc", "landed");
+        socket.off("open", hide);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "dropped",
+        );
+        map.set(session.provider.effectiveName, session.provider);
+        if (peerDeletes) {
+          paragraphText(peer.document).delete(9, 2);
+          await waitFor(() => !peer.hasUnsyncedChanges, "peer acked");
+        }
+        void socket.connect();
+        const expected = peerDeletes ? "some text" : "some textbc";
+        await waitFor(
+          () =>
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges &&
+            text(bob) === expected,
+          "Bob synced",
+        );
+        expect(bob.clientID).toBe(before);
+        expect(await stored(name)).toBe(expected);
+      },
+      TIMEOUT_MS,
+    );
+
+  it(
+    "text anchored on the re-issued clocks still reaches Bob after the re-issue",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      paragraphText(bob).insert(9, "b");
+      paragraphText(bob).insert(10, "c");
+      const attacker = await client(name);
+      sendRaw(
+        attacker,
+        encodeUpdate([
+          {
+            client: before,
+            clock: next,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next - 1 },
+                content: { k: "deleted", len: 2 },
+              },
+            ],
+          },
+          {
+            client: 4242,
+            clock: 0,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next + 1 },
+                content: { k: "string", s: "ZZ" },
+              },
+            ],
+          },
+        ]),
+      );
+      await waitFor(() => text(attacker.document).includes("ZZ"), "plant");
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges &&
+          text(bob).includes("ZZ"),
+        "Bob recovered",
+      );
+      expect(bob.store.pendingStructs).toBeNull();
+      expect(text(bob)).toBe(await stored(name));
+      // Their order follows the fresh id, which is random.
+      expect(["some textbcZZ", "some textZZbc"]).toContain(text(bob));
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "the re-sync after a re-issue keeps the provider's count: never saved before the re-issued text lands (#458)",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      paragraphText(bob).insert(9, "b");
+      paragraphText(bob).insert(10, "c");
+      const mallory = await client(name);
+      sendRaw(
+        mallory,
+        encodeUpdate([
+          {
+            client: before,
+            clock: next,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next - 1 },
+                content: { k: "deleted", len: 2 },
+              },
+            ],
+          },
+        ]),
+      );
+      await waitFor(
+        () => Y.getState(mallory.document.store, before) === next + 2,
+        "plant",
+      );
+      // From the server's sync step 1 on, Bob's uplink stalls: the frames
+      // the re-issue sends wait; the queued offline frames already went.
+      const realSend = socket.send.bind(socket);
+      const stalled: unknown[] = [];
+      let stall = false;
+      socket.send = (message: unknown) =>
+        stall ? void stalled.push(message) : realSend(message);
+      const incoming = socket as unknown as {
+        emit: (event: string, ...args: unknown[]) => unknown;
+      };
+      const emit = incoming.emit.bind(socket);
+      incoming.emit = (event: string, ...args: unknown[]) => {
+        if (event === "message" && !stall) {
+          const data = (args[0] as { data?: unknown } | undefined)?.data;
+          if (frameName(data) === name) {
+            const decoder = decoding.createDecoder(
+              new Uint8Array(data as ArrayBuffer),
+            );
+            decoding.readVarString(decoder);
+            if (
+              decoding.readVarUint(decoder) === 0 &&
+              decoding.readVarUint(decoder) === 0
+            )
+              stall = true;
+          }
+        }
+        return emit(event, ...args);
+      };
+      let savedEarly = false;
+      session.provider.on(
+        "unsyncedChanges",
+        ({ number }: { number: number }) => {
+          if (stall && stalled.length > 0 && number === 0) savedEarly = true;
+        },
+      );
+      void socket.connect();
+      await waitFor(() => bob.clientID !== before && stall, "re-issued");
+      // Every acknowledgement of what went before the stall arrives.
+      await Bun.sleep(1_500);
+      expect(await stored(name)).toBe("some text");
+      expect(savedEarly).toBe(false);
+      expect(session.provider.hasUnsyncedChanges).toBe(true);
+      socket.send = realSend;
+      incoming.emit = emit;
+      for (const message of stalled.splice(0)) realSend(message);
+      await waitFor(
+        () =>
+          !session.provider.hasUnsyncedChanges && text(bob) === "some textbc",
+        "Bob saved",
+      );
+      expect(await stored(name)).toBe("some textbc");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("a tab discarded while offline, against a real Hocus (#442)", () => {
+  /** This browser's Web Locks: a discarded page's locks go with it. */
+  const setLocks = (locks: unknown) =>
+    Object.defineProperty(navigator, "locks", {
+      value: locks,
+      configurable: true,
+    });
+
+  /**
+   * One tab's view of the device's Web Locks: its locks go when the tab
+   * dies (`kill`), as a discarded or crashed page's do.
+   */
+  function tabLocks(shared: FakeLocks) {
+    let kill = () => {};
+    const killed = new Promise<void>((resolve) => {
+      kill = resolve;
+    });
+    const view = {
+      request(name: string, options: unknown, callback?: unknown) {
+        const cb = (typeof options === "function" ? options : callback) as (
+          lock: unknown,
+        ) => unknown;
+        const opts = typeof options === "function" ? {} : options;
+        return shared.request(name, opts as LockOptions, (lock) =>
+          lock === null ? cb(lock) : Promise.race([cb(lock), killed]),
+        );
+      },
+    };
+    return { view, kill };
+  }
+
+  /** A session of its own on `name`: another tab, or a page load. */
+  async function tab(name: string) {
+    const hocuspocus =
+      await importUnmocked<HocuspocusModule>("@/lib/hocuspocus");
+    mock.module("@/lib/hocuspocus", () => hocuspocus);
+    const sessions = await importFresh<typeof import("@/lib/collab-session")>(
+      "@/lib/collab-session",
+    );
+    const session = sessions.acquireCollabSession(name);
+    const socket = hocuspocus.getSharedHocuspocusSocket();
+    cleanups.push(() => {
+      session.provider.destroy();
+      socket.destroy();
+    });
+    return { session, sessions };
+  }
+
+  it(
+    "text another tab saved in the copy, sent live by a tab that died before its own save, stays deleted after a reload (#472 review)",
+    async () => {
+      const backend = offline.createMemoryBackend();
+      const shared = new FakeLocks();
+      const lockA = tabLocks(shared);
+      const storeA = new offline.LocalDocStore(backend, "ws.test");
+      deviceStore = storeA;
+      setLocks(lockA.view);
+      // The dead tab writes nothing more from its death on.
+      let deadPrefix: string | null = null;
+      const restoreStorage = interceptStorageWrites((real, key, value) => {
+        if (!deadPrefix || !key.startsWith(deadPrefix))
+          real.setItem(key, value);
+      });
+      try {
+        // Tab A: Bob's session, synced and saved.
+        const { name, socket, bob, sessions } = await bobSession();
+        await sessions.flushAllLocalCopies(true);
+
+        // Tab B: the same document and device copy.
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const b = await tab(name);
+        await waitFor(
+          () =>
+            b.session.provider.isSynced && text(b.session.doc) === "some text",
+          "tab B synced",
+        );
+
+        // Tab A types live, and dies before its debounced save (750 ms).
+        storeA.save = (async () => undefined) as typeof storeA.save;
+        paragraphText(bob).insert(9, "hello");
+        deadPrefix = `tinydocy-sent/${bob.clientID}/`;
+        await waitFor(
+          () => text(b.session.doc) === "some texthello",
+          "B has A's text",
+        );
+        lockA.kill();
+        socket.destroy();
+        // B saves the copy, which holds A's live text under A's id.
+        await b.sessions.flushAllLocalCopies(true);
+        deadPrefix = null;
+
+        // A peer deletes A's text, for everyone.
+        const peer = await client(name);
+        await waitFor(() => text(peer.document) === "some texthello", "peer");
+        paragraphText(peer.document).delete(9, 5);
+        await waitFor(() => !peer.hasUnsyncedChanges, "peer acked");
+        await waitFor(
+          () => text(b.session.doc) === "some text",
+          "B has the delete",
+        );
+
+        // Tab A reloads and takes its id in from the copy.
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const reload = await tab(name);
+        await waitFor(
+          () =>
+            reload.session.provider.isSynced &&
+            !reload.session.provider.hasUnsyncedChanges,
+          "reload synced",
+        );
+        await Bun.sleep(500);
+        expect(text(reload.session.doc)).toBe("some text");
+        expect(await stored(name)).toBe("some text");
+      } finally {
+        restoreStorage();
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  /**
+   * Tab A goes offline, types "hello" and saves it in the copy; tab B opens
+   * the document, restores the copy (A holds its id's lock) and sends A's
+   * text in its sync step 2; a peer deletes it.
+   */
+  async function relayedThenDeleted() {
+    const backend = offline.createMemoryBackend();
+    const shared = new FakeLocks();
+    const lockA = tabLocks(shared);
+    const storeA = new offline.LocalDocStore(backend, "ws.test");
+    deviceStore = storeA;
+    setLocks(lockA.view);
+    const a = await bobSession();
+    await a.sessions.flushAllLocalCopies(true);
+    a.socket.disconnect();
+    await waitFor(
+      () => a.socket.status === WebSocketStatus.Disconnected,
+      "A offline",
+    );
+    paragraphText(a.bob).insert(9, "hello");
+    await a.sessions.flushAllLocalCopies(true);
+
+    const storeB = new offline.LocalDocStore(backend, "ws.test");
+    deviceStore = storeB;
+    setLocks(tabLocks(shared).view);
+    const b = await tab(a.name);
+    const peer = await client(a.name);
+    await waitFor(
+      () => text(peer.document) === "some texthello",
+      "B sent A's offline text",
+    );
+    return { a, b, peer, backend, shared, lockA, storeA, storeB };
+  }
+
+  /** The peer deletes A's text, and B gets the delete. */
+  async function peerDeletes(
+    peer: Provider,
+    b: Awaited<ReturnType<typeof tab>>,
+  ) {
+    paragraphText(peer.document).delete(9, 5);
+    await waitFor(() => !peer.hasUnsyncedChanges, "peer acked");
+    await waitFor(
+      () => text(b.session.doc) === "some text",
+      "B has the delete",
+    );
+  }
+
+  it(
+    "offline text another tab sent from the copy, from a tab that died offline, stays deleted after a reload (#472 review)",
+    async () => {
+      try {
+        const { a, b, peer, backend, shared, lockA, storeA, storeB } =
+          await relayedThenDeleted();
+        // A dies without ever reconnecting; B saves once more, then never.
+        storeA.save = (async () => undefined) as typeof storeA.save;
+        lockA.kill();
+        a.socket.destroy();
+        await b.sessions.flushAllLocalCopies(true);
+        storeB.save = (async () => undefined) as typeof storeB.save;
+        await peerDeletes(peer, b);
+
+        // The next page load takes A's id in from the copy.
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const reload = await tab(a.name);
+        await waitFor(
+          () =>
+            reload.session.provider.isSynced &&
+            !reload.session.provider.hasUnsyncedChanges,
+          "reload synced",
+        );
+        await Bun.sleep(500);
+        expect(text(reload.session.doc)).toBe("some text");
+        expect(text(peer.document)).toBe("some text");
+        expect(await stored(a.name)).toBe("some text");
+      } finally {
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "offline text another tab sent from the copy stays deleted when its own tab reconnects (#457's relay gap)",
+    async () => {
+      try {
+        const { a, b, peer } = await relayedThenDeleted();
+        await peerDeletes(peer, b);
+        const before = a.bob.clientID;
+        a.socket.connect();
+        await waitFor(
+          () =>
+            a.session.provider.isSynced &&
+            !a.session.provider.hasUnsyncedChanges &&
+            text(a.bob) === "some text",
+          "A rejoined",
+        );
+        await Bun.sleep(500);
+        // Not re-issued: the peer's delete stays.
+        expect(a.bob.clientID).toBe(before);
+        expect(text(peer.document)).toBe("some text");
+        expect(await stored(a.name)).toBe("some text");
+      } finally {
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "a plant at A's offline clocks is re-issued when a second tab restored A's copy and connected first (#472 review 3)",
+    async () => {
+      const backend = offline.createMemoryBackend();
+      const shared = new FakeLocks();
+      const lockA = tabLocks(shared);
+      deviceStore = new offline.LocalDocStore(backend, "ws.test");
+      setLocks(lockA.view);
+      try {
+        const a = await bobSession();
+        const before = a.bob.clientID;
+        const next = Y.getState(a.bob.store, before);
+        await a.sessions.flushAllLocalCopies(true);
+        a.socket.disconnect();
+        await waitFor(
+          () => a.socket.status === WebSocketStatus.Disconnected,
+          "A offline",
+        );
+        paragraphText(a.bob).insert(9, "b");
+        paragraphText(a.bob).insert(10, "c");
+        await a.sessions.flushAllLocalCopies(true);
+        // The plant, while A is offline.
+        const attacker = await client(a.name);
+        sendRaw(
+          attacker,
+          encodeUpdate([
+            {
+              client: before,
+              clock: next,
+              structs: [
+                {
+                  kind: "item",
+                  origin: { client: before, clock: next - 1 },
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        );
+        await waitFor(
+          () => Y.getState(attacker.document.store, before) === next + 2,
+          "plant applied",
+        );
+        // Tab B: opens the document from the copy (A holds its id) and
+        // connects first. Its step 2 carries nothing of A's id: the server
+        // already holds those clocks (the plant).
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const b = await tab(a.name);
+        await waitFor(
+          () =>
+            b.session.provider.isSynced &&
+            !b.session.provider.hasUnsyncedChanges,
+          "B synced",
+        );
+        await Bun.sleep(200);
+        // A reconnects.
+        void a.socket.connect();
+        await waitFor(
+          () =>
+            a.session.provider.isSynced &&
+            !a.session.provider.hasUnsyncedChanges,
+          "A rejoined",
+        );
+        await Bun.sleep(1500);
+        expect(a.bob.clientID).not.toBe(before);
+        expect(text(a.bob)).toBe("some textbc");
+        expect(await stored(a.name)).toBe("some textbc");
+      } finally {
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "the next page load re-issues the earlier load's offline text at its first sync",
+    async () => {
+      deviceStore = new offline.LocalDocStore(
+        offline.createMemoryBackend(),
+        "ws.test",
+      );
+      setLocks(new FakeLocks());
+      try {
+        const { name, socket, bob, sessions } = await bobSession();
+        const before = bob.clientID;
+        const next = Y.getState(bob.store, before);
+        await sessions.flushAllLocalCopies(true);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        paragraphText(bob).insert(9, "b");
+        paragraphText(bob).insert(10, "c");
+        await sessions.flushAllLocalCopies(true);
+        // The tab is discarded: it never reconnects, and its locks go.
+        setLocks(new FakeLocks());
+        const attacker = await client(name);
+        sendRaw(
+          attacker,
+          encodeUpdate([
+            {
+              client: before,
+              clock: next,
+              structs: [
+                {
+                  kind: "item",
+                  origin: { client: before, clock: next - 1 },
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        );
+        await waitFor(
+          () => Y.getState(attacker.document.store, before) === next + 2,
+          "plant applied",
+        );
+
+        // The next page load: the device copy, and a socket of its own.
+        const { session } = await tab(name);
+        await waitFor(
+          () =>
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges &&
+            text(session.doc) === "some textbc",
+          "reload recovered",
+        );
+        expect(text(session.doc)).toBe("some textbc");
+        expect(await stored(name)).toBe("some textbc");
+        expect((hocus as SpawnedHocus).logs()).not.toContain(
+          '"ws_update_overlap"',
+        );
+      } finally {
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
     },
     TIMEOUT_MS,
   );

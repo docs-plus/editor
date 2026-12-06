@@ -91,6 +91,11 @@ export type ClientClocksBinding = {
   restore(clocks: ClientClocks): Promise<void>;
   /** Calls `save` when the clocks move without a document change. */
   watch(save: () => void): () => void;
+  /**
+   * Called synchronously as a save captures the document, before the copy
+   * can land: records what the session sent (`sent-record.ts`, #442).
+   */
+  captured?(): void;
 };
 
 /** Persistence backend: IndexedDB in browsers, a Map in tests. */
@@ -561,7 +566,9 @@ export function bindLocalCopy(
     if (disabled || destroyed) return writing;
     writing = (async () => {
       try {
-        await save(Y.encodeStateAsUpdate(doc));
+        const update = Y.encodeStateAsUpdate(doc);
+        clientClocks?.captured?.();
+        await save(update);
       } catch {
         disabled = true;
       }

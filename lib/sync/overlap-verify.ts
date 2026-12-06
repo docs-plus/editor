@@ -19,6 +19,11 @@ import {
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
+  registerSentClocks,
+  SentClocks,
+  unsentHeld,
+} from "@/lib/sync/sent-clocks";
+import {
   type Anchor,
   anchorAt,
   encodedParent,
@@ -71,6 +76,14 @@ import {
  * structs under an id it wrote, at clocks it holds, must be its own
  * ({@link squattedClock}). If they aren't, it re-issues its clocks from
  * there at once and sends the server a delete over the squatted ones.
+ *
+ * A squat at clocks the session never sent needs no refusal (#442): when
+ * the server's sync step 1 holds an id's clocks past anything the session
+ * handed to an open socket before that connection (`sent-clocks.ts`), no
+ * peer could have seen them, so the session re-issues that id from its
+ * last acknowledged clock before answering, and nothing there is re-sent
+ * or held. A plant with the person's exact placement and deleted content
+ * passes the re-send as a repeat, so it is caught only this way.
  */
 
 /** y-protocols' message type and sync steps; Hocuspocus's other types. */
@@ -499,6 +512,23 @@ class UpdateFrame {
   }
 }
 
+/** WebSocket's `readyState` while open. */
+const SOCKET_OPEN = 1;
+
+/**
+ * Whether `provider`'s frames go straight out: its socket is open. A
+ * provider without a socket to read (a test double) counts as open from
+ * an `open` to a `close` (`opened`).
+ */
+function socketOpen(provider: HocuspocusProvider, opened: boolean): boolean {
+  const socket = (
+    provider.configuration as
+      | Partial<HocuspocusProvider["configuration"]>
+      | undefined
+  )?.websocketProvider?.webSocket;
+  return socket === undefined ? opened : socket?.readyState === SOCKET_OPEN;
+}
+
 /** A sync step 1, as the provider's `forceSync` sends it. */
 class Step1Frame {
   readonly encoder = encoding.createEncoder();
@@ -524,6 +554,48 @@ type Hold = {
   deletes: Uint8Array | null;
   /** The sync check sent right after the re-send. */
   nonce: string | null;
+};
+
+/**
+ * Drops from `relay` every id `update` writes under, past what the server
+ * held when the relay began, with items other than this session's: someone
+ * else's frame over the relay's clocks reached the server before the relay
+ * did. The server broadcasts the relay back to its sender too, which
+ * matches item for item.
+ */
+function dropRelayed(doc: Y.Doc, relay: Relay, update: Uint8Array): void {
+  let decoded: DecodedUpdate;
+  try {
+    decoded = Y.decodeUpdate(update);
+  } catch {
+    relay.clocks.clear();
+    return;
+  }
+  let built: Frame | null = null;
+  const frame = () => {
+    built ??= frameOf(decoded);
+    return built;
+  };
+  for (const struct of decoded.structs) {
+    if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
+    const { client, clock } = struct.id;
+    if (!relay.clocks.has(client)) continue;
+    if (clock + struct.length <= (relay.held.get(client) ?? 0)) continue;
+    if (firstForeign(doc, struct, false, frame) !== null)
+      relay.clocks.delete(client);
+  }
+}
+
+/**
+ * Ids this session doesn't own that its sync step 2 relays, until the
+ * check after it is echoed (`SentClocks.relaying`).
+ */
+type Relay = {
+  nonce: string | null;
+  /** The clock each id's relay reaches. */
+  clocks: Map<number, number>;
+  /** The server's sync step 1 the relay answers. */
+  held: ReadonlyMap<number, number>;
 };
 
 /** A sync check sent and not echoed yet (`sync-check.ts`). */
@@ -569,6 +641,9 @@ export type VerifyOptions = {
  *   `onStuck` pauses the session. Never applied without an echo, except
  *   on a server that doesn't echo (below).
  *
+ * Before that, the ids whose clocks the server holds past anything sent
+ * before the connection opened are re-issued (`sent-clocks.ts`, #442).
+ *
  * Acknowledged clocks move on echoes too: to the state the check covered,
  * then by counting the server's acknowledgements of the frames sent after
  * it. The provider's own count can't be used: it restarts at 1 on every
@@ -597,6 +672,13 @@ export function verifyOnSync(
 ): () => void {
   const original = (provider as { onMessage?: FrameHandler }).onMessage;
   const canHold = typeof original === "function";
+  /** What this session handed to an open socket (#442); needs the hold's wiring. */
+  const sent = canHold ? new SentClocks(doc) : null;
+  if (sent) registerSentClocks(clocks, sent);
+  /** Between an `open` and a `close`: the fallback for {@link socketOpen}. */
+  let opened = false;
+  /** Opened, and no frame received yet: the provider's queue is unsent. */
+  let unflushed = false;
   let hold: Hold | null = null;
   /** Checks sent on this connection and not echoed, oldest first. */
   let checks: Check[] = [];
@@ -607,6 +689,7 @@ export function verifyOnSync(
     null;
   /** Checks that timed out in a row on this connection, without an echo. */
   let unanswered = 0;
+  let relay: Relay | null = null;
   /** A check of this connection was echoed: its server answers checks. */
   let echoed = false;
   /** This connection's server ignores checks: as before #434 (#443). */
@@ -702,18 +785,48 @@ export function verifyOnSync(
     );
     waiting = { nonce, timer };
   };
+  /**
+   * Moves this session's clocks from `hint` on to a fresh id, and deletes
+   * what the server holds there: the re-issue's own update carries only
+   * the moved items.
+   */
+  const reissue = (hint: OverlapHint) => {
+    const end = Y.getState(doc.store, hint.client);
+    const moved = reissueClocks(doc, hint, {
+      awareness: provider.awareness,
+      acknowledged: clocks,
+    });
+    if (moved === null) return;
+    send(deleteUpdate(hint.client, hint.clock, end - hint.clock));
+    // The fresh id went out with the move.
+    if (socketOpen(provider, opened)) sent?.wrote();
+  };
   const onStep1 = (payload: Uint8Array) => {
     // The provider answers with its sync step 2, acknowledged in turn.
     counted();
     // A new sync: whatever was held comes again in its sync step 2.
     endHold(false);
     stopWaiting();
+    relay = null;
+    // One read of the device's records for the whole sync.
+    const records = sent?.recorded();
+    const bound = sent?.take(records);
     let server: Map<number, number>;
     try {
       server = Y.decodeStateVector(payload);
     } catch {
       return;
     }
+    // Clocks no peer could have seen (#442): re-issued before the provider
+    // answers, so its sync step 2 carries the moved items; never re-sent,
+    // and what the server sends over them hits only the given-up id.
+    const unsent = bound ? unsentHeld(doc, server, clocks, bound) : [];
+    for (const hint of unsent) reissue(hint);
+    const relayed = sent?.relaying(server, records);
+    relay = relayed?.size
+      ? { nonce: null, clocks: relayed, held: server }
+      : null;
+    const relaying = relay;
     const runs = unverifiedRuns(doc, server, clocks);
     const held: Hold | null =
       canHold && !fallback && runs
@@ -724,10 +837,15 @@ export function verifyOnSync(
     queueMicrotask(() => {
       if (runs && !send(encodeRuns(doc, runs))) {
         if (held && hold === held) endHold(false);
+        if (relay === relaying) relay = null;
         return;
       }
       if (!canHold) return;
       const nonce = sendCheck();
+      if (relaying && relay === relaying) {
+        if (nonce === null) relay = null;
+        else relaying.nonce = nonce;
+      }
       if (nonce === null) {
         if (held && hold === held) endHold(false);
         return;
@@ -737,6 +855,10 @@ export function verifyOnSync(
       // echoes is told apart (#443).
       if (!fallback) waitFor(nonce);
     });
+    // The server's sync step 2 answers the state vector sent before the
+    // re-issue, so what others anchored on the given-up clocks would stay
+    // pending here: sync again once the re-issue is out.
+    if (unsent.length > 0) queueMicrotask(resync);
   };
   const onEcho = (nonce: string) => {
     const index = checks.findIndex((check) => check.nonce === nonce);
@@ -747,6 +869,11 @@ export function verifyOnSync(
     echoed = true;
     fallback = false;
     if (waiting?.nonce === nonce) stopWaiting();
+    if (relay?.nonce === nonce) {
+      // The relayed text reached the server, and nothing else came first.
+      if (!refused) sent?.onRelayed(relay.clocks);
+      relay = null;
+    }
     if (refused) {
       // Handled, not all applied: acknowledge nothing until a clean echo.
       refused = false;
@@ -773,19 +900,12 @@ export function verifyOnSync(
   };
   const checkSquat = (payload: Uint8Array) => {
     const hint = squattedClock(doc, payload, clocks);
-    if (!hint) return;
-    const end = Y.getState(doc.store, hint.client);
-    const moved = reissueClocks(doc, hint, {
-      awareness: provider.awareness,
-      acknowledged: clocks,
-    });
-    // The re-issue's own update carries the moved items; the server still
-    // holds the squatter's at those clocks.
-    if (moved !== null)
-      send(deleteUpdate(hint.client, hint.clock, end - hint.clock));
+    if (hint) reissue(hint);
   };
   /** `data` as the provider should apply it. */
   const receive = (data: ArrayBuffer | Uint8Array): Uint8Array | null => {
+    // Attached to an already connected socket: no `connect` comes.
+    onConnect();
     const incoming = readIncoming(data);
     if (!incoming) return null;
     if (incoming.kind === "status") {
@@ -805,6 +925,7 @@ export function verifyOnSync(
     if (frame.step !== SYNC_STEP_2 && frame.step !== SYNC_UPDATE) return null;
     // Checked as the server sent it, before Yjs applies any of it.
     checkSquat(frame.payload);
+    if (relay) dropRelayed(doc, relay, frame.payload);
     if (!hold) return null;
     const split = splitDeletes(frame.payload, hold.runs);
     if (!split) return null;
@@ -829,6 +950,12 @@ export function verifyOnSync(
     // The provider sends every update but its own, while attached.
     if (origin !== provider && provider.isAttached) counted();
   };
+  /** Every transaction while frames go straight out, not to the queue. */
+  const onCleanup = (transaction: Y.Transaction) => {
+    if (!sent || !provider.isAttached || !socketOpen(provider, opened)) return;
+    if (transaction.origin === provider) sent.received(clocks.keys());
+    sent.wrote();
+  };
   /** The provider's count: a test double's, or a server that doesn't echo. */
   const onCount = ({ number }: { number: number }) => {
     if ((!canHold || fallback) && number === 0 && provider.isSynced)
@@ -840,6 +967,7 @@ export function verifyOnSync(
   const onClose = () => {
     endHold(false);
     stopWaiting();
+    relay = null;
     checks = [];
     unacked = null;
     refused = false;
@@ -847,15 +975,41 @@ export function verifyOnSync(
     echoed = false;
     fallback = false;
   };
+  // The flush comes after this document's sync step 1 only because
+  // `collab-session` passes a fixed token: an async `token` would break it.
+  const onOpen = () => {
+    onClose();
+    opened = true;
+    unflushed = true;
+    sent?.opened();
+  };
+  /**
+   * The socket is about to flush what it queued offline: on its own first
+   * message, which can be another document's, so this one may get none
+   * before a drop.
+   */
+  const onConnect = () => {
+    if (!unflushed) return;
+    unflushed = false;
+    sent?.flushed();
+  };
+  const onDisconnect = () => {
+    onClose();
+    opened = false;
+    unflushed = false;
+  };
   const own = Object.getOwnPropertyDescriptor(provider, "onMessage");
   if (canHold) {
     provider.onMessage = wrapped;
     doc.on("update", onLocalUpdate);
+    doc.on("afterTransactionCleanup", onCleanup);
   } else provider.on("message", onMessage);
+  // Unconditional: #458's fallback acknowledges on the provider's count.
   provider.on("unsyncedChanges", onCount);
-  provider.on("open", onClose);
-  provider.on("close", onClose);
-  provider.on("destroy", onClose);
+  provider.on("open", onOpen);
+  provider.on("connect", onConnect);
+  provider.on("close", onDisconnect);
+  provider.on("destroy", onDisconnect);
   return () => {
     active = false;
     onClose();
@@ -863,6 +1017,7 @@ export function verifyOnSync(
     if (!canHold) provider.off("message", onMessage);
     else {
       doc.off("update", onLocalUpdate);
+      doc.off("afterTransactionCleanup", onCleanup);
       const current = provider as { onMessage?: FrameHandler };
       // Restored only while on top; under another wrapper it passes through.
       if (current.onMessage === wrapped) {
@@ -870,8 +1025,9 @@ export function verifyOnSync(
         else delete current.onMessage;
       }
     }
-    provider.off("open", onClose);
-    provider.off("close", onClose);
-    provider.off("destroy", onClose);
+    provider.off("open", onOpen);
+    provider.off("connect", onConnect);
+    provider.off("close", onDisconnect);
+    provider.off("destroy", onDisconnect);
   };
 }

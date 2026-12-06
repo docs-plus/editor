@@ -2,6 +2,7 @@ import { getHocuspocusWsUrl } from "@/lib/hocuspocus";
 import { deleteShareAssetCache } from "@/lib/sharing/share-asset-db";
 
 import { createIndexedDbBackend, LocalDocStore } from "./local-doc-store";
+import { forgetSentClocks } from "./sent-record";
 
 /**
  * Build-time switch for offline copies of documents (default on). `0`
@@ -37,6 +38,7 @@ export function getLocalDocStore(): LocalDocStore | null {
       // Nothing stored, or storage blocked.
     }
     void deleteShareAssetCache();
+    forgetSentClocks();
     return store;
   }
   const backend = createIndexedDbBackend();
@@ -46,6 +48,7 @@ export function getLocalDocStore(): LocalDocStore | null {
 
 /** Deletes the local copy of one document (tab closed or deleted). */
 export function removeLocalCopy(name: string): void {
+  forgetSentClocks((document) => document !== name);
   void getLocalDocStore()
     ?.remove(name)
     .catch(() => {});
@@ -59,6 +62,7 @@ export function sweepLocalCopies(
   wanted: ReadonlySet<string>,
   keep: ReadonlySet<string>,
 ): void {
+  forgetSentClocks((document) => wanted.has(document) || keep.has(document));
   void getLocalDocStore()
     ?.prune({ keep, isWanted: (name) => wanted.has(name) })
     .catch(() => {});
@@ -81,6 +85,7 @@ export const OFFLINE_CLEARED_CHANNEL = "tinydocy-offline-cleared";
 export async function clearOfflineData(
   keep: ReadonlySet<string>,
 ): Promise<void> {
+  forgetSentClocks((document) => keep.has(document));
   await Promise.all([
     getLocalDocStore()?.clearExcept(keep),
     deleteShareAssetCache(),

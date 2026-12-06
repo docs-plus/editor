@@ -6,7 +6,15 @@ import {
   type ClientClocksBinding,
   GIVEN_UP,
 } from "@/lib/offline/local-doc-store";
+import {
+  absorbSentClocks,
+  forgetSentClocks,
+  readSentClocks,
+  sentClockWriters,
+  writeSentClock,
+} from "@/lib/offline/sent-record";
 import type { ClientLocks } from "@/lib/sync/client-locks";
+import { sentClocksOf } from "@/lib/sync/sent-clocks";
 
 /**
  * Clock the server last acknowledged, per client id this session owns: the
@@ -140,6 +148,16 @@ const OWN_LOCK_WAIT_MS = 500;
  *   the server holds of one is sent again, and a hint re-issues it unless
  *   awareness shows it), so a squat longer than its offline edits goes
  *   uncaught there.
+ * - Sent clocks (#442): what the session handed to an open socket is
+ *   recorded synchronously, under a writer of its own (`sent-record.ts`):
+ *   its own id on every send, the ids it owns when the socket flushes and
+ *   as each save captures the document (0 for the current id before
+ *   anything was sent), and another tab's id whose offline text it relayed
+ *   from the copy once the server echoed it (`SentClocks.relaying`). An id
+ *   taken in starts from the highest any session recorded, so offline
+ *   clocks no session sent are re-issued at the first sync
+ *   (`sent-clocks.ts`), and every sync counts what other tabs recorded
+ *   sending of this session's ids.
  */
 export function deviceClocks(
   doc: Y.Doc,
@@ -155,7 +173,84 @@ export function deviceClocks(
     changed: () => {},
   };
   sides.set(clocks, side);
+  const document = locks.documentName;
+  /** This session's records: a writer of its own (never 0, a tombstone's). */
+  const writer = ((Math.random() * 0xffff_ffff) >>> 0) + 1;
+  /**
+   * Whether its writer lock is held: until then (or ever, when it can't
+   * be) nothing is written, since a page load folding the keys of writers
+   * whose lock is free could race a live one.
+   */
+  let writing = false;
+  if (locks.supported)
+    void locks.holdWriter(writer).then((held) => {
+      writing = held;
+    });
+  /** What this session's keys hold, per id: they only ever rise. */
+  const written = new Map<number, number>();
+  /** What it took over from sessions that are gone, per id. */
+  const absorbed = new Map<number, number>();
+  const owns = (client: number) =>
+    client === doc.clientID || ownsClientId(clocks, client);
+  /** Writes `client`'s key at `clock` unless it holds that (`refresh`: anyway). */
+  const put = (client: number, clock: number, now: number, refresh = false) => {
+    const before = written.get(client);
+    if (clock < 0 || (before !== undefined && clock < before)) return;
+    if (clock === before && !refresh) return;
+    written.set(client, clock);
+    writeSentClock(document, client, writer, clock, now);
+  };
+  /**
+   * Records what this session sent under the ids it owns, `clients`
+   * (default: all of them, plus the ids it relayed, `refresh` rewriting
+   * unchanged ones to keep them from expiring), before anything can
+   * depend on it. Ids it doesn't own are recorded only once relayed
+   * (`SentClocks.relaying`).
+   */
+  const record = (clients?: readonly number[], refresh = false) => {
+    const sent = sentClocksOf(clocks);
+    if (!sent || !writing) return;
+    const now = Date.now();
+    for (const client of clients ?? [
+      doc.clientID,
+      ...clocks.keys(),
+      ...written.keys(),
+    ]) {
+      const before = written.get(client) ?? -1;
+      if (!owns(client)) {
+        if (refresh) put(client, before, now, true);
+        continue;
+      }
+      // Nothing sent yet still bounds the id: a load that never connected.
+      const clock = sent.get(client) ?? (client === doc.clientID ? 0 : -1);
+      put(client, Math.max(clock, before), now, refresh);
+    }
+  };
+  // `verifyOnSync` registers the session's sent clocks before the device
+  // copy binds (`collab-session.ts`), so every send is recorded.
+  const sent = sentClocksOf(clocks);
+  if (sent) {
+    sent.onSent = record;
+    sent.owns = owns;
+    sent.onRelayed = (relayed) => {
+      if (!writing) return;
+      const now = Date.now();
+      for (const [client, clock] of relayed) put(client, clock, now);
+    };
+    // Without Web Locks no page load takes an id in: nothing is recorded.
+    // Its own keys never count as others': they count this connection's
+    // flush; what it took over from sessions that are gone does.
+    sent.recorded = () => {
+      if (!locks.supported) return { all: new Map(), others: new Map() };
+      const records = readSentClocks(document, { except: writer });
+      for (const [client, clock] of absorbed)
+        if (clock > (records.others.get(client) ?? -1))
+          records.others.set(client, clock);
+      return records;
+    };
+  }
   return {
+    captured: () => record(undefined, true),
     async saved() {
       const own: [number, number][] = [];
       if (Y.getState(doc.store, doc.clientID) > 0) {
@@ -193,6 +288,8 @@ export function deviceClocks(
       );
       // A lock manager that rejected the claims: the no-locks rule.
       if (!locks.supported) return;
+      // What earlier page loads sent, read once for every id.
+      const recorded = readSentClocks(document).all;
       fresh.forEach(([client, clock], index) => {
         if (!claimed[index]) {
           side.elsewhere.add(client);
@@ -200,7 +297,30 @@ export function deviceClocks(
         }
         clocks.set(client, clock);
         side.restored.add(client);
+        // What the earlier page load sent under it, when it recorded that.
+        const sentUnder = recorded.get(client);
+        if (sentUnder !== undefined && clock !== GIVEN_UP)
+          sentClocksOf(clocks)?.seed(client, sentUnder);
       });
+      // Ids the copy no longer names are never taken in again.
+      forgetSentClocks(
+        (name, client) =>
+          name !== document ||
+          client === doc.clientID ||
+          side.stored.has(client),
+      );
+      // Sessions that are gone: their keys fold into this one's.
+      for (const other of sentClockWriters(document)) {
+        if (other === writer || !(await locks.writerGone(other))) continue;
+        for (const [client, clock] of absorbSentClocks(
+          document,
+          other,
+          writer,
+        )) {
+          written.set(client, Math.max(written.get(client) ?? -1, clock));
+          absorbed.set(client, Math.max(absorbed.get(client) ?? -1, clock));
+        }
+      }
     },
     watch(save) {
       side.changed = save;
