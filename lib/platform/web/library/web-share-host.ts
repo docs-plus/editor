@@ -14,7 +14,11 @@
  * - **One tab at a time:** only the document's writer tab runs a share
  *   (the UI passes the document only while it writes), and a pending share
  *   left by a closed tab is stopped by whichever tab next holds that
- *   document's lock ({@link WebShareHost.recoverPending}).
+ *   document's lock ({@link WebShareHost.recoverPending}), or by the tab
+ *   that became its writer when it shares (`share.start`).
+ * - **Other tabs hear a stop:** Stop a link with a key… in any tab tells
+ *   the others ({@link ShareBroadcast}), so the writer goes Local, not
+ *   Ended.
  * - **Images:** the web never uploads (HOCUS_ASSETS is `readonly` in
  *   production, and the web gets no upload path): `share.syncAssets`
  *   uploads nothing, and the consent dialog says the images stay in this
@@ -69,6 +73,12 @@ export type WebConsentDetails = ConsentDetails & {
 
 export type AskConsent = (details: WebConsentDetails) => Promise<boolean>;
 
+/** The library's tabs telling each other a share stopped (BroadcastChannel). */
+export type ShareBroadcast = {
+  post(docId: string): void;
+  listen(onStopped: (docId: string) => void): () => void;
+};
+
 const RETRYABLE: ReadonlySet<string> = new Set([
   "offline",
   "captive",
@@ -99,6 +109,8 @@ export type WebShareHostDeps = {
   /** A Local copy of a document's current state (the fork on downgrade). */
   forkCopy(docId: string, state: Uint8Array): Promise<string>;
   locks: LocksLike | null;
+  /** Null without BroadcastChannel: other tabs learn from the server. */
+  broadcast?: ShareBroadcast | null;
 };
 
 export type WebShareHost = ShareBridge & {
@@ -136,6 +148,8 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   /** Resets waiting for their commit, with whether the old key was saved. */
   const resetting = new Map<string, boolean>();
+  /** Shares this tab began and hasn't committed or cancelled. */
+  const uploading = new Set<string>();
 
   const emit = (channel: EventChannel, payload: unknown) => {
     for (const listener of listeners.get(channel) ?? []) listener(payload);
@@ -193,7 +207,15 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
     if (!askConsent || asking) return fail("forbidden");
     asking = true;
     try {
-      if (await secrets.getRemote(args.docId)) return fail("forbidden");
+      const held = await secrets.getRemote(args.docId);
+      if (held) {
+        if (held.status !== "pending" || uploading.has(args.docId))
+          return fail("forbidden");
+        // Begun by a tab that closed before its commit. Only the writer
+        // tab shares, so no other tab is uploading it: stop it, then share.
+        await client.cancel(args.docId);
+        if (await secrets.getRemote(args.docId)) return fail("forbidden");
+      }
       const server = await client.info();
       if (!server.ok) return fail(server.code);
       if (!server.value.shares) return fail("shares_off");
@@ -219,6 +241,7 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
       if (details.docBytes > details.maxDocBytes)
         return fail("document_too_large");
       const begun = await client.begin(args.docId);
+      if (begun.ok) uploading.add(args.docId);
       return fromShare(begun, (connection) => ({
         started: true,
         connection,
@@ -312,6 +335,7 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
         return start(args as CallArgs<"share.start">);
       case "share.commit": {
         const committed = await client.commit(docId);
+        uploading.delete(docId);
         const keyWasSaved = resetting.get(docId) === true;
         resetting.delete(docId);
         // The old key no longer works: Manage sharing offers the new one.
@@ -322,6 +346,7 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
         return fromShare(committed, (record) => ({ shareId: record.shareId }));
       }
       case "share.cancel":
+        uploading.delete(docId);
         resetting.delete(docId);
         await client.cancel(docId);
         return ok(null);
@@ -334,7 +359,10 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
       case "share.reset": {
         const saved = (await secrets.stopKeyState(docId)) !== null;
         const reset = await client.resetLink(docId);
-        if (reset.ok) resetting.set(docId, saved);
+        if (reset.ok) {
+          resetting.set(docId, saved);
+          uploading.add(docId);
+        }
         return fromShare(reset, (value) => value);
       }
       case "share.viewOnly":
@@ -367,6 +395,9 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
         return fail("forbidden");
     }
   }
+
+  // Another tab stopped a link with a key: its row is gone here too.
+  deps.broadcast?.listen((docId) => emit("share.stopped", { docId }));
 
   return {
     async invoke(channel, args) {
@@ -438,6 +469,7 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
             .deleteRemote({ docId: row.docId, shareId: key.shareId })
             .catch(() => undefined);
           emit("share.stopped", { docId: row.docId });
+          deps.broadcast?.post(row.docId);
         }
       }
       return done;

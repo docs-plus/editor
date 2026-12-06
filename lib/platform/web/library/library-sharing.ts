@@ -28,7 +28,14 @@ import { IdbSecretStore, idbShareLibrary } from "./idb-secret-store";
 import type { LibraryDb } from "./library-db";
 import { createLibraryLiveAssets } from "./library-live-assets";
 import type { WebDocSession } from "./web-doc-session";
-import { createWebShareHost, type WebShareHost } from "./web-share-host";
+import {
+  createWebShareHost,
+  type ShareBroadcast,
+  type WebShareHost,
+} from "./web-share-host";
+
+/** The library's tabs' channel for a share stopped elsewhere. */
+export const SHARE_BROADCAST_CHANNEL = "tinydocy-library-share";
 
 /**
  * The sync server shares use: the build's in production, where a script
@@ -38,6 +45,26 @@ export function shareServerUrl(): string {
   if (process.env.NODE_ENV === "production")
     return process.env.NEXT_PUBLIC_HOCUS_URL ?? "";
   return getHocuspocusWsUrl();
+}
+
+/** Null without BroadcastChannel. */
+export function shareBroadcast(): ShareBroadcast | null {
+  if (typeof BroadcastChannel === "undefined") return null;
+  const channel = new BroadcastChannel(SHARE_BROADCAST_CHANNEL);
+  return {
+    post(docId) {
+      channel.postMessage({ kind: "stopped", docId });
+    },
+    listen(onStopped) {
+      const onMessage = (event: MessageEvent) => {
+        const data = event.data as { kind?: unknown; docId?: unknown } | null;
+        if (data?.kind === "stopped" && typeof data.docId === "string")
+          onStopped(data.docId);
+      };
+      channel.addEventListener("message", onMessage);
+      return () => channel.removeEventListener("message", onMessage);
+    },
+  };
 }
 
 export type LibrarySharingDeps = {
@@ -107,6 +134,7 @@ export function createLibrarySharing(
     session,
     blobs: deps.blobs,
     locks: deps.locks,
+    broadcast: shareBroadcast(),
     async forkCopy(docId, state) {
       const title =
         index.snapshot().items.find((item) => item.id === docId)?.title ?? "";
