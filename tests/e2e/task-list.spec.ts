@@ -4,10 +4,10 @@ import { EditorPage } from "./helpers/editor-page";
 import { type Look, lookMarker } from "./helpers/look";
 
 /**
- * Task-list checkboxes (#500). Tiptap 3.35.1's node view visually hides
- * the span inside the checkbox label (it holds the accessible name), and
- * the input is invisible, so the box and tick are drawn on the label.
- * Runs on the chromium and firefox projects; passes on WebKit too.
+ * Task-list checkboxes (#500). Tiptap's node view (since 3.33.0) visually
+ * hides the span inside the checkbox label (it holds the accessible name),
+ * and the input is invisible, so the box and tick are drawn on the label.
+ * Runs on the chromium, firefox and (by hand) webkit projects.
  */
 
 const text = (value: string) => ({ type: "text", text: value });
@@ -82,6 +82,7 @@ async function checkbox(task: Locator) {
     const width = rect.right - px(style.paddingRight) - left;
     const height = rect.bottom - px(style.paddingBottom) - top;
     const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+    const lineHeight = px(getComputedStyle(para).lineHeight);
     return {
       drawn: box.content !== "none" && box.display !== "none",
       box: { left, top, width, height } satisfies Box,
@@ -95,6 +96,14 @@ async function checkbox(task: Locator) {
       tickOpacity: Number(tick.opacity),
       tickDrawn: tick.content !== "none",
       outline: box.outlineStyle,
+      outlineWidth: px(box.outlineWidth),
+      boxBackground: box.backgroundColor,
+      tickBackground: tick.backgroundColor,
+      cursor: getComputedStyle(label.querySelector("input") as HTMLElement)
+        .cursor,
+      // Box centre less the first line's centre.
+      drift:
+        top + height / 2 - (para.getBoundingClientRect().top + lineHeight / 2),
       text: para.getBoundingClientRect(),
       checked: li.getAttribute("data-checked"),
     };
@@ -127,6 +136,10 @@ for (const look of ["new", "classic"] as const) {
       );
       expect(state.tickDrawn).toBe(true);
       expect(state.hitsInput, `${value}: box hits the input`).toBe(true);
+      expect(
+        Math.abs(state.drift),
+        `${value}: centred on its line`,
+      ).toBeLessThanOrEqual(1);
     }
     expect((await checkbox(item(page, "Done task"))).tickOpacity).toBe(1);
     expect((await checkbox(item(page, "Open task"))).tickOpacity).toBe(0);
@@ -180,10 +193,50 @@ test("the checkbox sits on the inline-start side right to left", async ({
   await expect(rtl).toHaveAttribute("data-checked", "true");
 });
 
+test("the box stays 1em and centred on its line at text size 32", async ({
+  page,
+}) => {
+  await openTasks(page);
+  await page.evaluate(() => {
+    document.documentElement.dataset.textSize = "32";
+    document.documentElement.style.setProperty("--page-size", "2rem");
+  });
+  const state = await checkbox(item(page, "Open task"));
+  expect(state.fontSize).toBe(32);
+  expect(state.boxWidth).toBeCloseTo(32, 0);
+  expect(Math.abs(state.drift)).toBeLessThanOrEqual(1);
+  expect(state.hitsInput).toBe(true);
+});
+
+test("a press beside the box does not toggle the task", async ({ page }) => {
+  await openTasks(page);
+  const open = item(page, "Open task");
+  const { box } = await checkbox(open);
+  // The gap between box and text, and the strip above the box: only the
+  // box is a target (Gecko and WebKit moved the caret on the label too).
+  const points = [
+    { x: box.left + box.width + 4, y: box.top + box.height / 2 },
+    { x: box.left + box.width / 2, y: box.top - 1 },
+  ];
+  for (const point of points) {
+    const onLabel = await page.evaluate(
+      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest("label"),
+      point,
+    );
+    expect(onLabel, `${point.x},${point.y} is not on the label`).toBe(false);
+    await page.mouse.click(point.x, point.y);
+    await page.waitForTimeout(100);
+    await expect(open).toHaveAttribute("data-checked", "false");
+  }
+});
+
 test("a read-only editor does not toggle the task", async ({ page }) => {
   await openTasks(page);
-  await page.evaluate(() => window.__tiptap_editor?.setEditable(false));
   const open = item(page, "Open task");
+  expect((await checkbox(open)).cursor).toBe("pointer");
+  await page.evaluate(() => window.__tiptap_editor?.setEditable(false));
+  // Nothing to toggle, so no pointer.
+  await expect.poll(async () => (await checkbox(open)).cursor).toBe("default");
   await clickBox(page, open);
   // Give the change handler time to (not) run a transaction.
   await page.waitForTimeout(200);
@@ -198,3 +251,126 @@ test("a keyboard-focused checkbox shows a focus ring", async ({ page }) => {
   await open.getByRole("checkbox").first().focus();
   await expect.poll(async () => (await checkbox(open)).outline).toBe("solid");
 });
+
+/** The colour's red, green and blue, without its alpha. */
+const rgb = (color: string) =>
+  color
+    .match(/[\d.]+/g)
+    ?.slice(0, 3)
+    .map(Number);
+
+test("forced colours keep a done task apart from an open one", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "forced colours are emulated in Chromium",
+  );
+  await page.emulateMedia({ forcedColors: "active" });
+  await openTasks(page);
+  const done = await checkbox(item(page, "Done task"));
+  const canvas = await page.evaluate(
+    () => getComputedStyle(document.body).backgroundColor,
+  );
+  // The done box is filled with a system colour, not the canvas, and its
+  // tick shows on it (both were dropped to the canvas colour before).
+  expect(rgb(done.boxBackground)).not.toEqual(rgb(canvas));
+  expect(done.tickOpacity).toBe(1);
+  expect(rgb(done.tickBackground)).not.toEqual(rgb(done.boxBackground));
+});
+
+/** WCAG contrast of the open box's border against what's behind the list. */
+async function borderContrast(task: Locator): Promise<number> {
+  return task.evaluate((li) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("no canvas");
+    const rgba = (color: string) => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return [...context.getImageData(0, 0, 1, 1).data];
+    };
+    let element: Element | null = li;
+    let background = [255, 255, 255, 255];
+    while (element) {
+      const color = rgba(getComputedStyle(element).backgroundColor);
+      if (color[3] === 255) {
+        background = color;
+        break;
+      }
+      element = element.parentElement;
+    }
+    const label = li.querySelector(":scope > label") as Element;
+    const [r, g, b, a] = rgba(
+      getComputedStyle(label, "::before").borderTopColor,
+    );
+    const over = [r, g, b].map(
+      (value, i) => (value * a + background[i] * (255 - a)) / 255,
+    );
+    const luminance = (rgb: number[]) => {
+      const [lr, lg, lb] = rgb.map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+    };
+    const [hi, lo] = [luminance(over), luminance(background)].sort(
+      (x, y) => y - x,
+    );
+    return (hi + 0.05) / (lo + 0.05);
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`increased contrast gives the open box a 3:1 border (${theme})`, async ({
+    page,
+  }) => {
+    await page.addInitScript((value) => {
+      localStorage.setItem("tinydocy-theme", value);
+    }, theme);
+    // The OS setting, which the new look follows (`data-contrast`).
+    await page.emulateMedia({ contrast: "more" });
+    await openTasks(page);
+    await expect(page.locator("html")).toHaveAttribute("data-contrast", "more");
+    const open = item(page, "Open task");
+    expect(await borderContrast(open)).toBeGreaterThanOrEqual(3);
+
+    await page.keyboard.press("Shift");
+    await open.getByRole("checkbox").first().focus();
+    await expect.poll(async () => (await checkbox(open)).outlineWidth).toBe(3);
+  });
+}
+
+for (const look of ["new", "classic"] as const) {
+  test(`a touch target never reaches the next task (${look} look)`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 720 },
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await openTasks(page, look);
+    const coarse = await page.evaluate(
+      () => matchMedia("(pointer: coarse)").matches,
+    );
+    test.skip(!coarse, "this engine reports no coarse pointer with touch");
+    const targets = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '.tiptap > ul[data-type="taskList"]:first-of-type > li > label > input',
+        ),
+      ].map((input) => input.getBoundingClientRect().toJSON() as DOMRect),
+    );
+    expect(targets.length).toBe(2);
+    const [first, second] = targets;
+    expect(first.width).toBeGreaterThanOrEqual(24);
+    expect(first.height).toBeGreaterThanOrEqual(16);
+    expect(first.bottom).toBeLessThanOrEqual(second.top + 0.5);
+    await context.close();
+  });
+}
