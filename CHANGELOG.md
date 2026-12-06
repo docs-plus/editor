@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Docs: the submenu chevron follow-up is done (bubble design §17)
+
+#### Changed
+
+- **The bubble and quick insert design marks the submenu chevron
+  follow-up done** (§13.5 decision 7, §17). #353 and #373 already point
+  every submenu's chevron at the side it opened on, in both directions.
+  Before and after shots of ⋯ › Appearance (LTR and RTL, light and dark,
+  1400 and 900 px) are in `docs/design/t3-appearance-chevron-side/`. No
+  code changes.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed
