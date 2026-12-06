@@ -327,8 +327,13 @@ const hocuspocus: Hocuspocus = new Hocuspocus({
     // assumes this process is the document's only writer while it loads:
     // off by default with Redis (HOCUS_TABLE_FILL_ON_LOAD).
     // A throw is logged once per document and the document loads as stored.
+    // The editor's schema loads with the first document holding a table.
     if (!HOCUS_TABLE_FILL_ON_LOAD) return;
-    loadFill(document, documentName, guardrails.maxDocumentBytes(documentName));
+    await loadFill(
+      document,
+      documentName,
+      guardrails.maxDocumentBytes(documentName),
+    );
   },
 });
 

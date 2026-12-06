@@ -34,6 +34,7 @@ export const TEST_HOOK_MARKERS = [
   "__tinydocyDiagnostics",
   "TINYDOCY_TEST_STRANDED_THREAD",
   "TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS",
+  "TINYDOCY_TEST_LOCAL_CRASH_DUMPS",
   "WITH RECURSIVE c(x)",
   "__tinydocyJoinHold",
 ] as const;

@@ -13,6 +13,7 @@ import path from "node:path";
 import * as espree from "espree";
 import { parse } from "yaml";
 
+import { APP_ORIGIN } from "@/desktop/shared/app-identity";
 import { DEPLOY_MARKER_NAME } from "@/scripts/purge-retention";
 
 interface App {
@@ -100,6 +101,16 @@ describe("ecosystem.config.cjs share server", () => {
       expect(origin).toMatch(/^https:\/\/[a-z0-9.-]+$/);
       expect(list(hocus.HOCUS_ALLOWED_ORIGINS)).toContain(origin);
     }
+  });
+
+  // Desktop sharing is on in release builds: a live document's socket
+  // opens from the app's window, whose Origin is `app://tinydocy`.
+  it("lets the desktop app's window open a live document's socket", () => {
+    const origins = String(hocus.HOCUS_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((origin) => origin.trim());
+    expect(origins).toContain(APP_ORIGIN);
+    expect(origins).toContain("https://tiny.docs.plus");
   });
 
   // Hocus and the purge's asset sweep must agree on when a share expires.

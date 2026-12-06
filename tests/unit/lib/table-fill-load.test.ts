@@ -40,7 +40,7 @@ import { boundTableSpans, spanBudget } from "@/lib/table-span";
 const schema = getHeadlessSchema();
 const ROOMY = 64 * 1024 * 1024;
 /** Room to spare, and every fill large enough for Hocus. */
-const ANY = { maxDocBytes: ROOMY, minFillBytes: 0 };
+const ANY = { schema, maxDocBytes: ROOMY, minFillBytes: 0 };
 
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 
@@ -124,6 +124,78 @@ function recordUpdates(doc: Y.Doc, act: () => void) {
   doc.off("update", onUpdate);
   return updates;
 }
+
+/** A copy of `doc` as a window shows it: y-tiptap's projection deletes what it drops. */
+function windowCopy(doc: Y.Doc): { copy: Y.Doc; shown: PMNode } {
+  const copy = new Y.Doc();
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  return { copy, shown: read(copy) };
+}
+
+/**
+ * Each table's spans as a window's first pass bounds them, in order,
+ * read from y-tiptap's projection of a copy (projecting deletes what
+ * doesn't fit, and Hocus must load the document as stored).
+ */
+function windowSpans(doc: Y.Doc) {
+  const budget = spanBudget();
+  return tables(windowCopy(doc).shown).map((t) =>
+    boundTableSpans(
+      t.children.map((row) => row.children.map((cell) => cell.attrs)),
+      budget,
+    ),
+  );
+}
+
+const tail = (n: number) => Array.from({ length: n }, () => ["r"]);
+const big = { text: "a", colspan: 800, rowspan: 300 };
+/** B: 100 by 200 over 199 rows, a cell short in its first row. */
+const tableB = () =>
+  table([{ text: "b", colspan: 100, rowspan: 200 }], ...tail(199));
+
+/**
+ * A (top-level block 1) above B (the last): `change` edits them in Yjs.
+ * A whole, beside its 800 by 300 cell, spends most of the span budget
+ * when shown.
+ */
+function docOf(
+  a: JSONContent,
+  change?: (a: Y.XmlElement, b: Y.XmlElement, root: Y.XmlFragment) => void,
+) {
+  const doc = stored(docWith(a, tableB()));
+  const root = doc.getXmlFragment("default");
+  change?.(root.get(1) as Y.XmlElement, root.get(2) as Y.XmlElement, root);
+  return doc;
+}
+
+const row = (t: Y.XmlElement, r: number) => t.get(r) as Y.XmlElement;
+const yText = (value: string, attributes?: Record<string, unknown>) => {
+  const t = new Y.XmlText();
+  t.insert(0, value, attributes);
+  return t;
+};
+const paragraph = () => new Y.XmlElement("paragraph");
+/** A Yjs element named `name` holding `children`. */
+function el(
+  name: string,
+  attrs: Record<string, unknown> = {},
+  ...children: (Y.XmlElement | Y.XmlText)[]
+): Y.XmlElement {
+  const out = new Y.XmlElement(name);
+  for (const [key, value] of Object.entries(attrs))
+    out.setAttribute(key, value as string);
+  out.insert(0, children);
+  return out;
+}
+/** `parent`'s content replaced by `children`. */
+function hold(parent: Y.XmlElement, ...children: (Y.XmlElement | Y.XmlText)[]) {
+  parent.delete(0, parent.length);
+  parent.insert(0, children);
+}
+const lastTop = (doc: Y.Doc) => {
+  const root = doc.getXmlFragment("default");
+  return root.get(root.length - 1) as Y.XmlElement;
+};
 
 describe("fillRaggedTables", () => {
   const SHAPES: [string, JSONContent][] = [
@@ -290,48 +362,6 @@ describe("fillRaggedTables", () => {
   });
 
   it("spends the span budget on what windows show of a table it leaves (#435)", () => {
-    /**
-     * Each table's spans as a window's first pass bounds them, in order,
-     * read from y-tiptap's projection of a copy (projecting deletes what
-     * doesn't fit, and Hocus must load the document as stored).
-     */
-    const shownTables = (doc: Y.Doc) => {
-      const copy = new Y.Doc();
-      Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
-      return tables(read(copy));
-    };
-    const windowSpans = (doc: Y.Doc) => {
-      const budget = spanBudget();
-      return shownTables(doc).map((t) =>
-        boundTableSpans(
-          t.children.map((row) => row.children.map((cell) => cell.attrs)),
-          budget,
-        ),
-      );
-    };
-    const tail = (n: number) => Array.from({ length: n }, () => ["r"]);
-    const big = { text: "a", colspan: 800, rowspan: 300 };
-    /**
-     * A (whole, beside its 800 by 300 cell) spends most of the budget when
-     * shown; B, 100 by 200 over 199 rows, is a cell short in its first row.
-     */
-    const docOf = (a: JSONContent, change?: (a: Y.XmlElement) => void) => {
-      const doc = stored(
-        docWith(
-          a,
-          table([{ text: "b", colspan: 100, rowspan: 200 }], ...tail(199)),
-        ),
-      );
-      change?.(doc.getXmlFragment("default").get(1) as Y.XmlElement);
-      return doc;
-    };
-    const row = (a: Y.XmlElement, r: number) => a.get(r) as Y.XmlElement;
-    const yText = (value: string) => {
-      const t = new Y.XmlText();
-      t.insert(0, value);
-      return t;
-    };
-    const paragraph = () => new Y.XmlElement("paragraph");
     const nested = table(
       [{ text: "n", colspan: 800, rowspan: 300 }],
       ...tail(299),
@@ -430,6 +460,164 @@ describe("fillRaggedTables", () => {
     expect([...outcomes].sort()).toEqual([false, true]);
   });
 
+  it("fills B exactly when windows keep its spans and show it as stored (#450)", () => {
+    const bigCell = (a: Y.XmlElement) => row(a, 0).get(0) as Y.XmlElement;
+    const listItem = () => el("listItem", {}, paragraph());
+    const embed = () => {
+      const t = new Y.XmlText();
+      t.insertEmbed(0, { image: "x" });
+      return t;
+    };
+    /** A moved into a new `name` block that first holds `before`. */
+    const wrapA =
+      (name: string, ...before: Y.XmlText[]) =>
+      (a: Y.XmlElement, _b: Y.XmlElement, root: Y.XmlFragment) => {
+        const moved = a.clone();
+        root.delete(1, 1);
+        root.insert(1, [el(name, {}, ...before, moved)]);
+      };
+    const A = table([big, "z"], ...tail(299));
+    type Change = (
+      a: Y.XmlElement,
+      b: Y.XmlElement,
+      root: Y.XmlFragment,
+    ) => void;
+    /** Shapes from the issue where windows keep B and Hocus never filled it. */
+    const keptB: [string, Change][] = [
+      [
+        "A's big cell holds only a listItem",
+        (a) => hold(bigCell(a), listItem()),
+      ],
+      [
+        "A's big cell holds a paragraph inside a paragraph",
+        (a) => hold(bigCell(a), el("paragraph", {}, paragraph())),
+      ],
+      [
+        "A's big cell holds a paragraph and a listItem",
+        (a) => hold(bigCell(a), paragraph(), listItem()),
+      ],
+      [
+        "A's big cell holds a hardBreak",
+        (a) => hold(bigCell(a), el("hardBreak")),
+      ],
+      [
+        "A's big cell holds a heading holding a paragraph",
+        (a) => hold(bigCell(a), el("heading", { level: 2 }, paragraph())),
+      ],
+      [
+        "A's big cell holds only text with a mark the schema lacks",
+        (a) => hold(bigCell(a), yText("t", { mystery: true })),
+      ],
+      ["A inside a top-level paragraph", wrapA("paragraph")],
+      [
+        "A inside a blockquote that also holds stray text",
+        wrapA("blockquote", yText("t")),
+      ],
+      [
+        "an empty text in B's row, A's big cell dropped",
+        (a, b) => {
+          hold(bigCell(a), listItem());
+          row(b, 1).insert(0, [new Y.XmlText()]);
+        },
+      ],
+      [
+        "an empty text between B's rows, A's big cell dropped",
+        (a, b) => {
+          hold(bigCell(a), listItem());
+          b.insert(1, [new Y.XmlText()]);
+        },
+      ],
+    ];
+    /** Shapes where windows show A, so it narrows B, or drop part of B: left. */
+    const other: [string, Change][] = [
+      [
+        "an unknown element beside A's big cell",
+        (a) => row(a, 0).insert(1, [el("mystery")]),
+      ],
+      [
+        "text with a mark the schema lacks beside A's big cell",
+        (a) => row(a, 0).insert(1, [yText("t", { mystery: true })]),
+      ],
+      ["an embed beside A's big cell", (a) => row(a, 0).insert(1, [embed()])],
+      [
+        "an unknown element in A's row",
+        (a) => row(a, 1).insert(0, [el("mystery")]),
+      ],
+      [
+        "an unknown element between A's rows",
+        (a) => a.insert(1, [el("mystery")]),
+      ],
+      [
+        "an unknown element beside the big cell's paragraph",
+        (a) => bigCell(a).insert(1, [el("mystery")]),
+      ],
+      [
+        "text with a mark the schema lacks in A's row",
+        (a) => row(a, 1).insert(0, [yText("t", { mystery: true })]),
+      ],
+      ["an embed in A's row", (a) => row(a, 1).insert(0, [embed()])],
+      [
+        "A's big cell holds a paragraph and text with an unknown mark",
+        (a) => bigCell(a).insert(1, [yText("t", { mystery: true })]),
+      ],
+      [
+        "an unknown element in B's row, A's big cell dropped",
+        (a, b) => {
+          hold(bigCell(a), listItem());
+          row(b, 1).insert(0, [el("mystery")]);
+        },
+      ],
+    ];
+    /**
+     * What windows and Hocus decide about B: windows fill it (B kept and
+     * shown as stored), Hocus fills it, A as it was, B whole after.
+     */
+    const decide = ([name, change]: [string, Change]) => {
+      const doc = docOf(A, change);
+      const spans = windowSpans(doc);
+      const b = spans[spans.length - 1][0][0];
+      const keeps = b.colspan === 100 && b.rowspan === 200;
+      // A window shows B as stored when projecting drops nothing of it.
+      const asStored =
+        lastTop(windowCopy(doc).copy).toString() === lastTop(doc).toString();
+      const beforeA = doc.getXmlFragment("default").get(1).toString();
+      const filled = fillRaggedTables(doc, ANY).status === "done";
+      const shown = tables(windowCopy(doc).shown);
+      return {
+        name,
+        windows: keeps && asStored,
+        filled,
+        aAsStored: doc.getXmlFragment("default").get(1).toString() === beforeA,
+        bWhole: !filled || !TableMap.get(shown[shown.length - 1]).problems,
+      };
+    };
+    const expected =
+      (windows: boolean) =>
+      ([name]: [string, Change]) => ({
+        name,
+        windows,
+        filled: windows,
+        aAsStored: true,
+        bWhole: true,
+      });
+    expect(keptB.map(decide)).toEqual(keptB.map(expected(true)));
+    expect(other.map(decide)).toEqual(other.map(expected(false)));
+  });
+
+  it("leaves a table whose short rows come from a cell windows drop (#450)", () => {
+    // Cell b holds only a listItem: windows drop it, so the table is whole.
+    const doc = stored(docWith(table(["a", "b"], ...tail(1000))));
+    const t = doc.getXmlFragment("default").get(1) as Y.XmlElement;
+    hold(row(t, 0).get(1) as Y.XmlElement, el("listItem", {}, paragraph()));
+    const [shown] = tables(windowCopy(doc).shown);
+    expect(TableMap.get(shown).problems).toBeFalsy();
+    const bytes = Y.encodeStateAsUpdate(doc).byteLength;
+    expect(fillRaggedTables(doc, { schema, maxDocBytes: ROOMY })).toEqual({
+      status: "none",
+    });
+    expect(Y.encodeStateAsUpdate(doc).byteLength).toBe(bytes);
+  });
+
   it("skips a fill past its share of the room under the cap, writing nothing", () => {
     const doc = stored(docWith(ragged(2000)));
     const docBytes = Y.encodeStateAsUpdate(doc).byteLength;
@@ -437,7 +625,9 @@ describe("fillRaggedTables", () => {
     // Room for the fill, but not twice over.
     const maxDocBytes = docBytes + estimatedBytes * 2 - 2;
     const updates = recordUpdates(doc, () =>
-      expect(fillRaggedTables(doc, { maxDocBytes, minFillBytes: 0 })).toEqual({
+      expect(
+        fillRaggedTables(doc, { schema, maxDocBytes, minFillBytes: 0 }),
+      ).toEqual({
         status: "done",
         filled: { tables: 0, cells: 0, estimatedBytes: 0 },
         skipped: { tables: 1, cells: 2000, estimatedBytes },
@@ -447,7 +637,11 @@ describe("fillRaggedTables", () => {
     );
     expect(updates).toHaveLength(0);
     expect(
-      fillRaggedTables(doc, { maxDocBytes: maxDocBytes + 2, minFillBytes: 0 }),
+      fillRaggedTables(doc, {
+        schema,
+        maxDocBytes: maxDocBytes + 2,
+        minFillBytes: 0,
+      }),
     ).toMatchObject({ filled: { tables: 1 }, skipped: { tables: 0 } });
   });
 
@@ -456,7 +650,11 @@ describe("fillRaggedTables", () => {
     const doc = stored(docWith(ragged(3), ragged(2000), ragged(5)));
     const docBytes = Y.encodeStateAsUpdate(doc).byteLength;
     const maxDocBytes = docBytes + 2 * 1000 * TABLE_FILL_CELL_BYTES;
-    const outcome = fillRaggedTables(doc, { maxDocBytes, minFillBytes: 0 });
+    const outcome = fillRaggedTables(doc, {
+      schema,
+      maxDocBytes,
+      minFillBytes: 0,
+    });
     expect(outcome).toMatchObject({
       status: "done",
       filled: {
@@ -526,33 +724,33 @@ describe("Hocus's load fill (createLoadFill)", () => {
     return { load, infos, events };
   }
 
-  it("logs a fill, and a skip once per document", () => {
+  it("logs a fill, and a skip once per document", async () => {
     const { load, infos, events } = recorded();
     // 1,000 short rows: past the windows' 64 KiB, so Hocus's.
     const filled = stored(docWith(ragged(1000)));
-    load(filled, "filled", 1 << 26);
+    await load(filled, "filled", 1 << 26);
     expect(infos).toEqual([
       '[hocus] filled 1000 cell(s) in 1 ragged table(s) in "filled"',
     ]);
     for (let i = 0; i < 2; i += 1) {
       const doc = stored(docWith(ragged(1000)));
-      load(doc, "tight", Y.encodeStateAsUpdate(doc).byteLength + 1000);
+      await load(doc, "tight", Y.encodeStateAsUpdate(doc).byteLength + 1000);
     }
     expect(
       events.map(([name, payload]) => [name, payload.documentName]),
     ).toEqual([["table_fill_skipped", "tight"]]);
   });
 
-  it("loads the document as stored when the fill throws, logged once and without content", () => {
+  it("loads the document as stored when the fill throws, logged once and without content", async () => {
     const { load, infos, events } = recorded(() => {
       throw new RangeError("Index 1 out of range for <tableRow(secret)>");
     });
     const doc = stored(docWith(ragged(1000)));
     const before = doc.getXmlFragment("default").toString();
     // Every load of the document gets through; the first is logged.
-    expect(() => load(doc, "broken", 1 << 26)).not.toThrow();
-    expect(() => load(doc, "broken", 1 << 26)).not.toThrow();
-    load(doc, "other", 1 << 26);
+    await load(doc, "broken", 1 << 26);
+    await load(doc, "broken", 1 << 26);
+    await load(doc, "other", 1 << 26);
     expect(doc.getXmlFragment("default").toString()).toBe(before);
     expect(infos).toEqual([]);
     expect(events).toEqual([
@@ -566,6 +764,65 @@ describe("Hocus's load fill (createLoadFill)", () => {
       ],
     ]);
     expect(JSON.stringify(events)).not.toContain("secret");
+  });
+
+  it("loads the editor's schema once, and only for a document with a table", async () => {
+    let loads = 0;
+    const load = createLoadFill(
+      { info: () => {}, event: () => {} },
+      fillRaggedTables,
+      async () => {
+        loads += 1;
+        return schema;
+      },
+    );
+    await load(stored(docWith()), "no-table", 1 << 26);
+    await load(new Y.Doc(), "no-fragment", 1 << 26);
+    expect(loads).toBe(0);
+    await load(stored(docWith(ragged(1000))), "a", 1 << 26);
+    await load(stored(docWith(ragged(1000))), "b", 1 << 26);
+    expect(loads).toBe(1);
+  });
+
+  it("loads the document as stored when the schema fails to load", async () => {
+    const events: [string, Record<string, unknown>][] = [];
+    const load = createLoadFill(
+      {
+        info: () => {},
+        event: (name, payload) => events.push([name, payload]),
+      },
+      fillRaggedTables,
+      () => Promise.reject(new TypeError("no module")),
+    );
+    const doc = stored(docWith(ragged(1000)));
+    const before = doc.getXmlFragment("default").toString();
+    await load(doc, "a", 1 << 26);
+    expect(doc.getXmlFragment("default").toString()).toBe(before);
+    expect(events).toEqual([
+      [
+        "table_fill_failed",
+        { documentName: "a", maxDocBytes: 1 << 26, error: "TypeError" },
+      ],
+    ]);
+  });
+
+  it("tries the schema import again after it fails", async () => {
+    let loads = 0;
+    const load = createLoadFill(
+      { info: () => {}, event: () => {} },
+      fillRaggedTables,
+      async () => {
+        loads += 1;
+        if (loads === 1) throw new TypeError("no module");
+        return schema;
+      },
+    );
+    await load(stored(docWith(ragged(1000))), "a", 1 << 26);
+    const doc = stored(docWith(ragged(1000)));
+    const before = doc.getXmlFragment("default").toString();
+    await load(doc, "b", 1 << 26);
+    expect(loads).toBe(2);
+    expect(doc.getXmlFragment("default").toString()).not.toBe(before);
   });
 });
 
@@ -618,13 +875,15 @@ describe("the editor's share (#423)", () => {
       fillBytes(fillSize(tables(read(small))[0]) ?? { cells: 0, patched: 0 }),
     ).toBeLessThanOrEqual(TABLE_FILL_CLIENT_MAX_BYTES);
     const updates = recordUpdates(small, () =>
-      expect(fillRaggedTables(small, { maxDocBytes: ROOMY })).toEqual({
+      expect(fillRaggedTables(small, { schema, maxDocBytes: ROOMY })).toEqual({
         status: "none",
       }),
     );
     expect(updates).toHaveLength(0);
     const large = stored(docWith(ragged(most + 1)));
-    expect(fillRaggedTables(large, { maxDocBytes: ROOMY })).toMatchObject({
+    expect(
+      fillRaggedTables(large, { schema, maxDocBytes: ROOMY }),
+    ).toMatchObject({
       filled: { tables: 1, cells: most + 1 },
     });
   });
@@ -647,12 +906,14 @@ describe("the editor's share (#423)", () => {
         rows * TABLE_FILL_CELL_BYTES,
       );
       expect(fillTable(raw)).toMatchObject({ cells: rows, patched: rows });
-      expect(fillRaggedTables(doc, { maxDocBytes: ROOMY })).toEqual({
+      expect(fillRaggedTables(doc, { schema, maxDocBytes: ROOMY })).toEqual({
         status: "none",
       });
     }
     const large = stored(docWith(widths(683)));
-    expect(fillRaggedTables(large, { maxDocBytes: ROOMY })).toMatchObject({
+    expect(
+      fillRaggedTables(large, { schema, maxDocBytes: ROOMY }),
+    ).toMatchObject({
       filled: {
         tables: 1,
         cells: 683,
@@ -667,7 +928,11 @@ describe("the editor's share (#423)", () => {
     const shape = docWith(ragged(40));
     const bytes = 40 * TABLE_FILL_CELL_BYTES;
     const outcome = (minFillBytes: number) =>
-      fillRaggedTables(stored(shape), { maxDocBytes: ROOMY, minFillBytes });
+      fillRaggedTables(stored(shape), {
+        schema,
+        maxDocBytes: ROOMY,
+        minFillBytes,
+      });
     expect(outcome(bytes - 1)).toMatchObject({ filled: { tables: 1 } });
     expect(outcome(bytes)).toEqual({ status: "none" });
     expect(outcome(bytes + 1)).toEqual({ status: "none" });
@@ -700,6 +965,7 @@ describe("the editor's share (#423)", () => {
       const bytes = fillBytes(size);
       for (const limit of [bytes - 1, bytes, bytes + 1]) {
         const hocus = fillRaggedTables(stored(docWith(shape)), {
+          schema,
           maxDocBytes: ROOMY,
           minFillBytes: limit,
         });

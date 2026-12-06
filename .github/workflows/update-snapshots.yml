@@ -36,6 +36,7 @@ jobs:
       # the shards build the share view, and a flag that adds a control
       # moves pixels.
       NEXT_PUBLIC_SHARES: "1"
+      NEXT_PUBLIC_COMMENTS: "on"
       DOC_CREATION_RATE_LIMIT: "2000"
       WS_CONNECTION_LIMIT: "200"
       WS_SOCKETS_PER_IP: "600"
