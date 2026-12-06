@@ -9,6 +9,19 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a share-stop unit test that raced a loaded runner
+
+#### Fixed
+
+- **`web-share-host.test.ts` waited a fixed 10 ms for a cross-tab stop
+  message** and failed in a merge-queue run when the runner was busy (the
+  message hadn't been handled yet). The two waits that expect a message now
+  poll for it, up to 4 s; the waits that expect no message are unchanged.
+
+#### Deploy
+
+- Nothing to deploy: tests only.
+
 ### Added: bundle fences on the build production ships (#491)
 
 #### Added

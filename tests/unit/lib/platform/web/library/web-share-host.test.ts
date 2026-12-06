@@ -148,6 +148,13 @@ function broadcastHub() {
 
 const newDoc = async () => (await createLibraryDoc(library)).id;
 
+/** Waits up to 4 s for a cross-tab message to arrive (loaded CI runners). */
+const until = async (check: () => boolean) => {
+  for (let i = 0; i < 400 && !check(); i += 1)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(check()).toBe(true);
+};
+
 /** Consent that answers `accept` and records what it was shown. */
 function consent(accept: boolean, shown: WebConsentDetails[] = []): AskConsent {
   return async (details) => {
@@ -538,7 +545,7 @@ describe("web share host (W10)", () => {
     // Once the row is gone, the same message takes the tab to Local.
     await secrets.deleteRemote({ docId: id, shareId });
     liar.post({ docId: id, shareId });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => heard.length > 0);
     expect(heard).toEqual([{ docId: id }]);
 
     // A closed library listens no more.
@@ -585,7 +592,7 @@ describe("web share host (W10)", () => {
       value: "stopped",
     });
     // The writer checks its own row first.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => heard.length > 0);
     expect(heard).toEqual([{ docId: id }]);
     expect(told).toEqual([{ docId: id }]);
   });
