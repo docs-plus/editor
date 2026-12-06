@@ -9,7 +9,9 @@ This update checks every row against `main` at `dd1bf8f` (#435, 2026-12-05),
 with `git log`, the code and `gh issue list --state all`. Since the last
 update (`c57b825`, `v0.3.0`, 2026-11-30) these landed:
 - wave 3, batches A to D (2026-12-01): A to C (#252, #307) merged as one commit through #321, then D (#340);
-- wave 4, batches E and F (#379, #385, #388, 2026-12-01 and 2026-12-02);
+- batch #227 (2026-11-30, after the `v0.3.0` tag);
+- wave 4, batches E and F (#379, #385, #388, 2026-12-01 and 2026-12-02), and
+  the single PRs #377 and #384 (2026-12-01);
 - wave 5, batches A and B (#403, #406, 2026-12-02);
 - batches C and D (#416, #420, 2026-12-02 and 2026-12-03);
 - single PRs through the merge queue: #389, #390, #391, #393 (2026-12-02), #419 (2026-12-03) and #424 to #451 (2026-12-05).
@@ -64,7 +66,7 @@ The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 18,360 B.
 | P2.12 | Engines and print (#156), the paste hook (#179), the surfaces (#209) | Merged (batches #180, #184, #222) |
 | P2.13 | Right-to-left blocks (#220). Follow-ups: « » for quotes in Arabic-script text (#228); the heading drag grip on the start side (#231), the only heading gutter control in the editor | Merged (batches #222, #321) |
 | Markdown paste guard | Linear tokenizers and the cost backstop (#217), paste rules capped (#219), the paste worker (#221), Tiptap 3.35.1 (#225). Cost fixes: #232, #272, #280, #300, #305 | Merged (batches #222, #227, #321, #340) |
-| OF1, OF2 | Analytics compiled out of desktop (#194); embeds wait for a click (#204); remote images with the per-document consent (#242) | Merged (batches #214, #321) |
+| OF1, OF2 | Analytics compiled out of desktop (#194); embeds wait for a click (#204); remote images with the per-document consent (#242) | Merged (#194; batches #214, #321) |
 | LJ1 | `library.json` v1, strict reader and adapters (#236) | Merged (batch #340) |
 | B0 | The long-document spike and T20's marks (#269); LD1 outline and heading-size work from it (#310, #314, #317) | Merged (batch #340) |
 | Heading extensions | Portable fold, filter, drag and scale (#196) | Merged (batch #214) |
@@ -121,20 +123,21 @@ The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 18,360 B.
 
 Checked against `main` at `dd1bf8f`.
 
-**In progress (other PRs are on them now):**
-- #442: deletes over offline clocks no peer could have seen.
+**Open issues** (PRs as of 2026-12-06):
+- #442: deletes over offline clocks no peer could have seen (#457).
 - #443: a Hocus rolled back alone pauses every editor after #434.
 - #444: a lost concurrent title-id write taken for a squat.
 - #445: concurrent edits around an inline node in a paragraph holding two
   windows' texts.
-- #446: a just-joined document briefly shows "This document is in Trash".
-- #450: decide which table cells windows show from the schema.
+- #446: a just-joined document briefly shows "This document is in Trash"
+  (draft #452).
+- #450: decide which table cells windows show from the schema (#455).
 - #431: a stored table with thousands of rows in Firefox, and paste-and-clear
   growing a document past the cap (#433 and #437 landed parts).
 
 **Engineering:**
-- **W2's exit:** the `DocStore` contract suite in Chromium, Firefox and
-  WebKit, and the strict-commit typing comparison in `perf` (web library
+- **W2's exit:** the `DocStore` and `IdbDocumentIndex` contract suites in
+  Chromium, Firefox and WebKit (the index run stays with Q7), and the strict-commit typing comparison in `perf` (web library
   §2.2). The `browsers` job runs the library UI specs, not the suite.
 - **W10** (web sharing) and **M25** (share links on phones): not built.
 - **Linux spellcheck:** only the en-US dictionary is bundled, so Settings'
@@ -150,7 +153,10 @@ Checked against `main` at `dd1bf8f`.
   shows native undo changes the DOM). The phone Help page waits on a web
   Help surface (P3.4).
 - **The iPad O8b spike** (bubble design §13.2): the docked selection bar on a
-  real iPad.
+  real iPad, so it needs the owner's iPad (as M18 needs phones).
+- **Legal pages:** B4 (the `/privacy` restructure) and B5 (`/terms` and a
+  `#shared-documents` privacy section) are not built, though shares and
+  comments are on in production since #417.
 - **Not built:** Q4 `nightly-desktop.yml`, Q10 `security-scan.yml`, HTML,
   Notion and TextBundle import (Gate 5), and the web library's per-document
   width.
@@ -174,9 +180,9 @@ Checked against `main` at `dd1bf8f`.
 - The takedown runbook's placeholders: response target, evidence retention
   and who may run `share-admin`.
 - The beta program: the feedback alias, private vulnerability reporting
-  (off), the labels (`desktop`, `beta-feedback`, `desktop-release`, `S0`–`S3`
-  don't exist), the testers, approving the privacy and install-help drafts,
+  (off), the testers, approving the privacy and install-help drafts,
   and the `<owner>` signature in the onboarding email.
+- Legal advice for B5 (`/terms`), a Gate 4 item.
 - Filing the upstream Tiptap and marked issues drafted in #217 and #219.
 - Search-linking Q3: links never resolve for collaborators in v1 unless the
   owner reverses it.

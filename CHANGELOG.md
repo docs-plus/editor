@@ -21,7 +21,9 @@ Documentation only; no app or server change.
   (2026-12-06)" lists the work in progress (#431, #442–#446, #450), the
   engineering left (W2's exit, W10, M25, Linux spelling languages, P2.5b,
   awareness spoofing, T22, the comments typing gate, the phone undo
-  handler, the iPad O8b spike) and the owner's items.
+  handler, the iPad O8b spike, the phone Help page, Q4, Q10, HTML, Notion
+  and TextBundle import, the web per-document width, and the B4 and B5
+  legal pages) and the owner's items.
 - **Docs:** the desktop release runbook's status table says signing is
   built and waits on credentials, and the update feed waits on its host.
   It also says the `desktop-release` environment and the tag ruleset don't
@@ -33,7 +35,7 @@ Documentation only; no app or server change.
   UX spec's P2.9a notes list the menus as built: a Document menu (Save as
   Template…, Reset Playground…), no Format menu, and File's and Help's
   newer items.
-- **Docs:** every spec and `tests/TESTING.md` is at most 87% of
+- **Docs:** every spec and `tests/TESTING.md` is under 88% of
   `MARKDOWN_PASTE_MAX_COST` (the architecture spec is at 85%), so none
   needed splitting.
 
