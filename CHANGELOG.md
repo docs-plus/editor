@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: X posts in My documents show as link cards (#PR)
+
+#### Fixed
+
+- **An X post in My documents showed a blocked embed:** a bare link above
+  an empty box, with Content Security Policy errors. My documents' CSP
+  blocks X's `widgets.js` (web library §5.5), and the static link card was
+  desktop-only. Library documents (desktop and My documents) now draw X
+  posts as the card: who posted, the link, and Open on X. Nothing is loaded
+  from X. The sandbox keeps X's embed.
+- The card is an option of the asset kit (`xLinkCards`), which only library
+  documents load, and the image store host turns it on.
+
+#### Bundle
+
+- The sandbox's editor chunk group grows 5 B gz (410,208 → 410,213 B, clean
+  flag-off builds): the kit's desktop branch now `require`s the card, so
+  the web build drops it. The card ships in the asset kit's lazy chunk.
+  The library chunk group is 1 B smaller with production's flags. Ledger
+  22,502 → 22,507.
+
 ### Deploy: My documents on in production, on tiny.docs.plus (#460)
 
 #### Added
