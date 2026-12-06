@@ -2,13 +2,20 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import {
+  Fragment,
+  type Node as ProseMirrorNode,
+  Slice,
+} from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 
 import type { CollabEditorFixture } from "../../helpers/collab-editor";
 import { randInt, seededRng } from "../../helpers/comment-fuzz-ops";
 import {
   BODY,
+  bodyOffset,
   bodyShape,
+  bodyShapes,
   CHIP,
   closeAll,
   expectConverged,
@@ -31,11 +38,17 @@ import {
  * (`readings`): repeated letters can make the change read as another edit,
  * which no client can tell apart.
  *
+ * A second judge (`judgeBlocksCase`, #523) makes a change that splits,
+ * joins or re-makes the caret's text block: Enter, a paste of paragraphs,
+ * Backspace at a block's start, a deletion into a later block. It judges
+ * the body's blocks as one shape, `§` between them.
+ *
  * `REMOTE_CARET_JUDGE_SEEDS=n` runs seeds 1 to `n` per alphabet (60 by
- * default, where `MISSES` holds); `REMOTE_CARET_JUDGE_OUT=file` appends
- * one JSON line per case, to compare two builds of the patch (#496 ran
- * 5,000 per alphabet against `main`'s); `REMOTE_CARET_JUDGE_ONLY=a#114`
- * runs one case.
+ * default, where `MISSES` and `BLOCK_MISSES` hold);
+ * `REMOTE_CARET_JUDGE_OUT=file` appends one JSON line per case, to compare
+ * two builds of the patch (#496 ran 5,000 per alphabet against `main`'s,
+ * #523 2,000); `REMOTE_CARET_JUDGE_ONLY=a#114` (or `blocks:a#114`) runs
+ * one case.
  */
 const DEFAULT_SEEDS = 60;
 const SEEDS = Number(process.env.REMOTE_CARET_JUDGE_SEEDS) || DEFAULT_SEEDS;
@@ -273,6 +286,205 @@ describe("your caret through one remote change in its text block", () => {
         });
       }
       // Work-bound, not a time budget (about 1 s for all five alphabets).
+    }, 600_000);
+  }
+});
+
+/** A body block's content start and size in `doc`, for blocks 1 on. */
+function bodyBlocks(doc: ProseMirrorNode) {
+  const out: { start: number; size: number }[] = [];
+  doc.forEach((child, offset, index) => {
+    if (index > 0) out.push({ start: offset + 1, size: child.content.size });
+  });
+  return out;
+}
+
+/**
+ * One remote change across the body's blocks: a split (Enter), a join
+ * (Backspace at a block's start), a paste of two or three paragraphs, or a
+ * deletion from one block into a later one (#523), with up to two text
+ * edits, shuffled.
+ */
+function judgeBlocksCase(alphabet: string, seed: number): Judged {
+  const rng = seededRng(seed * 11 + ALPHABETS.indexOf(alphabet as never));
+  const blocks: string[] = [];
+  for (let i = randInt(rng, 2, 3); i > 0; i -= 1) {
+    let text = pick(rng, alphabet, randInt(rng, 2, 8));
+    if (randInt(rng, 0, 2) === 0) {
+      const at = randInt(rng, 0, text.length);
+      text = `${text.slice(0, at)}${randInt(rng, 0, 1) ? "|" : "@"}${text.slice(at)}`;
+    }
+    blocks.push(text);
+  }
+  const { a, b } = twoWindows(blocks.map(paragraph));
+  if (randInt(rng, 0, 2) === 0) {
+    for (let i = randInt(rng, 1, 3); i > 0; i -= 1) {
+      editFirst(rng, randInt(rng, 0, 1) ? a : b, alphabet);
+    }
+  }
+  const start = bodyShapes(a.editor.state.doc);
+  const anywhere = (doc: ProseMirrorNode) => {
+    const block = bodyBlocks(doc)[randInt(rng, 0, bodyBlocks(doc).length - 1)];
+    return block.start + randInt(rng, 0, block.size);
+  };
+  const anchor = anywhere(a.editor.state.doc);
+  const head = randInt(rng, 0, 2) === 0 ? anywhere(a.editor.state.doc) : anchor;
+  a.editor.commands.setTextSelection({ from: anchor, to: head });
+  const was = [anchor, head].map((pos) => bodyOffset(a.editor.state.doc, pos));
+
+  const structural = ["split", "join", "paste", "range"] as const;
+  const ops: string[] = [structural[randInt(rng, 0, 3)]];
+  if (randInt(rng, 0, 3) === 0) ops.push(structural[randInt(rng, 0, 3)]);
+  for (let i = randInt(rng, 0, 2); i > 0; i -= 1) ops.push("text");
+  for (let i = ops.length - 1; i > 0; i -= 1) {
+    const j = randInt(rng, 0, i);
+    [ops[i], ops[j]] = [ops[j], ops[i]];
+  }
+  const edits: ShapeEdit[] = [];
+  let truth: number[][] = [];
+  const startPositions = [anchor, head];
+  b.editor
+    .chain()
+    .command(({ tr }) => {
+      const { schema } = b.editor;
+      for (const op of ops) {
+        const now = bodyBlocks(tr.doc);
+        if (op === "split") {
+          tr.split(anywhere(tr.doc));
+          edits.push({ insert: "§" });
+        } else if (op === "join" && now.length > 1) {
+          const i = randInt(rng, 0, now.length - 2);
+          tr.delete(now[i].start + now[i].size, now[i + 1].start);
+          edits.push({ remove: "§" });
+        } else if (op === "paste") {
+          const parts = Array.from({ length: randInt(rng, 2, 3) }, () =>
+            pick(rng, alphabet, randInt(rng, 0, 2)),
+          );
+          tr.replace(
+            anywhere(tr.doc),
+            undefined,
+            new Slice(
+              Fragment.from(
+                parts.map((text) =>
+                  schema.nodes.paragraph.create(
+                    null,
+                    text ? schema.text(text) : null,
+                  ),
+                ),
+              ),
+              1,
+              1,
+            ),
+          );
+          edits.push({ insert: parts.join("§") });
+        } else if (op === "range" && now.length > 1) {
+          const i = randInt(rng, 0, now.length - 2);
+          const j = randInt(rng, i + 1, now.length - 1);
+          const from = now[i].start + randInt(rng, 0, now[i].size);
+          const to = now[j].start + randInt(rng, 0, now[j].size);
+          const shapes = bodyShapes(tr.doc);
+          edits.push({
+            remove: shapes.slice(
+              bodyOffset(tr.doc, from),
+              bodyOffset(tr.doc, to),
+            ),
+          });
+          tr.delete(from, to);
+        } else if (op === "text") {
+          const at = anywhere(tr.doc);
+          const $at = tr.doc.resolve(at);
+          if ($at.nodeBefore?.isText && randInt(rng, 0, 2) === 0) {
+            edits.push({ remove: $at.nodeBefore.text?.slice(-1) ?? "" });
+            tr.delete(at - 1, at);
+          } else {
+            const typed = pick(rng, alphabet, randInt(rng, 1, 2));
+            edits.push({ insert: typed });
+            tr.insertText(typed, at);
+          }
+        }
+      }
+      // Each insert at the caret can go on either side of it.
+      truth = startPositions.map((x) => {
+        let at = [x];
+        for (const map of tr.mapping.maps) {
+          at = [
+            ...new Set(
+              at.flatMap((pos) => [map.map(pos, -1), map.map(pos, 1)]),
+            ),
+          ];
+        }
+        return at.map((pos) => bodyOffset(tr.doc, pos)).sort((p, q) => p - q);
+      });
+      return true;
+    })
+    .run();
+
+  expectConverged(a, b);
+  const end = bodyShapes(a.editor.state.doc);
+  const { anchor: gotAnchor, head: gotHead } = a.editor.state.selection;
+  const got = [gotAnchor, gotHead].map((pos) =>
+    bodyOffset(a.editor.state.doc, pos),
+  );
+  const ok = got.every((pos, i) => truth[i].includes(pos));
+  const judged: Judged = {
+    key: `blocks:${nameOf(alphabet)}#${seed}`,
+    start,
+    end,
+    edits,
+    was,
+    got,
+    truth,
+    ok,
+  };
+  if (!ok) {
+    judged.inReadings = got.map(
+      (pos, i) =>
+        truth[i].includes(pos) ||
+        readings(start, end, was[i], edits).includes(pos),
+    );
+  }
+  return judged;
+}
+
+/**
+ * Misses at the default 60 seeds per alphabet for `judgeBlocksCase`, and
+ * those outside every reading: a ratchet, as `MISSES`. Before #523 the
+ * patch missed 26/16, 24/20, 29/22, 25/18 and 25/22. At 2,000 seeds per
+ * alphabet (10,000 cases) #523 fixes 2,413 cases the patch missed before
+ * and misses 119 it got right, 72 of them outside every reading: most where
+ * the collaborator deleted a span holding the caret (Yjs's deletion point
+ * was right; any letter's place in the span is as cheap) or repeated
+ * letters let another place fit and Yjs's guess was right (Limits in the
+ * upstream report).
+ */
+const BLOCK_MISSES: Record<string, { misses: number; outside: number }> = {
+  a: { misses: 19, outside: 6 },
+  ab: { misses: 10, outside: 5 },
+  aab: { misses: 18, outside: 7 },
+  space: { misses: 12, outside: 4 },
+  quickbrown: { misses: 4, outside: 1 },
+};
+
+describe("your caret through one remote change that splits or joins blocks", () => {
+  for (const alphabet of ALPHABETS) {
+    it(`goes where the collaborator edited, over the letters "${alphabet}"`, () => {
+      let misses = 0;
+      let outside = 0;
+      for (let seed = 1; seed <= SEEDS; seed += 1) {
+        if (ONLY && ONLY !== `blocks:${nameOf(alphabet)}#${seed}`) continue;
+        const judged = judgeBlocksCase(alphabet, seed);
+        if (OUT) appendFileSync(OUT, `${JSON.stringify(judged)}\n`);
+        if (!judged.ok) misses += 1;
+        if (judged.inReadings?.includes(false)) outside += 1;
+        closeAll();
+      }
+      if (SEEDS === DEFAULT_SEEDS && !ONLY) {
+        const pinned = BLOCK_MISSES[nameOf(alphabet)];
+        expect({ misses, outside }).toEqual({
+          misses: Math.min(misses, pinned.misses),
+          outside: Math.min(outside, pinned.outside),
+        });
+      }
     }, 600_000);
   }
 });

@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 
 import type { JSONContent } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 
 import { DocChipNode } from "@/lib/links/doc-chip-node";
@@ -104,14 +105,45 @@ export function expectConverged(
   expect(b.errors).toEqual([]);
 }
 
-/** One edit of a text block's shape (`quick|brown`): tokens added or removed. */
+/**
+ * One edit of a text block's shape (`quick|brown`), or of the body's
+ * blocks joined by `§` (`quick§brown`): tokens added or removed.
+ */
 export type ShapeEdit = { insert: string } | { remove: string };
 
-export const NODE = /[|@]/;
+/** The tokens that are not letters: a break, a chip, a block boundary. */
+export const NODE = /[|@§]/;
+
+/** The body's blocks as one shape, `§` between blocks (`quick§br|own`). */
+export function bodyShapes(doc: ProseMirrorNode): string {
+  const out: string[] = [];
+  for (let i = 1; i < doc.childCount; i += 1) {
+    out.push(shape(doc.child(i).toJSON() as JSONContent));
+  }
+  return out.join("§");
+}
+
+/**
+ * A document position as an offset in `bodyShapes`, -1 outside the body's
+ * text.
+ */
+export function bodyOffset(doc: ProseMirrorNode, pos: number): number {
+  const $pos = doc.resolve(pos);
+  if ($pos.depth !== 1 || $pos.index(0) === 0) return -1;
+  let offset = $pos.parentOffset;
+  for (let i = 1; i < $pos.index(0); i += 1) {
+    offset += doc.child(i).content.size + 1;
+  }
+  return offset;
+}
+
+/** A shape's tokens that are not letters, in order. */
+const nodesOf = (tokens: string) => tokens.replace(/[^|@§]/g, "");
 
 /**
  * Every position the caret at `caret` in `start` can map to when `edits`
- * (in order) go anywhere, with any letters, that gives the same `end`:
+ * (in order) go anywhere, with any letters around the same nodes and block
+ * boundaries, that gives the same `end`:
  * Yjs sees the result, not what was typed, so in `abab` typing `ab` after
  * the first `ab` reads as typing `ba` after its `a`; in a run of one letter
  * an edit reads as before or after the caret alike, and an insert at the
@@ -145,14 +177,18 @@ export function readings(
     if (seen.has(key) || indelDistance(text, end) > left[index]) return;
     seen.add(key);
     const edit = edits[index];
-    const n = "insert" in edit ? edit.insert.length : edit.remove.length;
-    const letters = !NODE.test("insert" in edit ? edit.insert : edit.remove);
+    const tokens = "insert" in edit ? edit.insert : edit.remove;
+    const n = tokens.length;
+    const nodes = nodesOf(tokens);
     const typed = new Set<string>();
-    if ("insert" in edit && letters) {
+    if ("insert" in edit) {
+      typed.add(edit.insert);
       for (let i = 0; i + n <= end.length; i += 1) {
-        if (!NODE.test(end.slice(i, i + n))) typed.add(end.slice(i, i + n));
+        if (nodesOf(end.slice(i, i + n)) === nodes) {
+          typed.add(end.slice(i, i + n));
+        }
       }
-    } else if ("insert" in edit) typed.add(edit.insert);
+    }
     for (let at = 0; at <= text.length; at += 1) {
       for (const insert of typed) {
         walk(
@@ -165,7 +201,7 @@ export function readings(
       if (
         "remove" in edit &&
         removed.length === n &&
-        (letters ? !NODE.test(removed) : removed === edit.remove)
+        nodesOf(removed) === nodes
       ) {
         walk(
           text.slice(0, at) + text.slice(at + n),
