@@ -65,7 +65,8 @@ const MARKERS: Record<
       "const moveBefore = split && a - starts[left] < starts[left] + ySegs[left].length - yEnd;",
       "const target = mapTextOffset(before.text, after.text, before.textOffset, kept() ? after.textOffset : -1);",
       "anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, () => relativePositionKept(binding.doc, relSel.anchor));",
-      "head = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () => relativePositionKept(binding.doc, relSel.head));",
+      "const collapsed = relSel.absAnchor === relSel.absHead && anchor === head;",
+      "head = collapsed ? anchor : recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () => relativePositionKept(binding.doc, relSel.head));",
       "if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) return placeByTextOffset(moved, resolved);",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
