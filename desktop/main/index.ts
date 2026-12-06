@@ -55,7 +55,7 @@ import { nodeBackupFs } from "./backup/node-backup-fs";
 import { offerReinstallRestore } from "./backup/reinstall";
 import { restoreFromBackup } from "./backup/restore";
 import { createAskConsent } from "./consent-window";
-import { startCrashReporter } from "./crash-reports";
+import { localCrashDumpsDir, startCrashReporter } from "./crash-reports";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -182,7 +182,14 @@ if (!isPrimary) {
 
 function start(): void {
   diagnostics.log("main_start");
-  // Before `ready` and after `userData` is set: dumps go to its folder.
+  // Before `ready` and after `userData` is set: dumps go to its folder,
+  // except on Windows, where they stay local beside the library.
+  const crashDumps = localCrashDumpsDir(
+    process.platform,
+    process.env,
+    Boolean(testHooks?.userData),
+  );
+  if (crashDumps) app.setPath("crashDumps", crashDumps);
   startCrashReporter(crashReporter, (event) => diagnostics.log(event));
   // #430: quits the exit watcher had to end since the last launch.
   const exitWatcherLog = join(app.getPath("userData"), EXIT_WATCHER_LOG);

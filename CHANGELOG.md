@@ -18,7 +18,9 @@ since the previous tag.
   (`desktop/main/crash-reports.ts`) with `uploadToServer: false` and no
   `submitURL`. A crash of main, a window or a helper process writes a
   minidump to `app.getPath('crashDumps')`, the `Crashpad` folder in the
-  app's `userData` folder. The operating system's own crash reporting still
+  app's `userData` folder; on Windows it stays local in
+  `%LOCALAPPDATA%\TinyDocy\Crashpad`, beside the library, never in the
+  roaming profile. The operating system's own crash reporting still
   follows the person's system settings. A reporter that won't start is
   logged (`crash_reporter_failed`) and the app runs on.
 - `tests/electron/crash-reports.spec.ts` crashes a window and finds the

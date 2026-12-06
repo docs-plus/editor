@@ -381,8 +381,10 @@ it was valid keep running. Put each date in a calendar with the lead time.
   a window or a helper process writes a minidump under
   `app.getPath('crashDumps')`, the `Crashpad` folder in the app's
   `userData` folder (`~/Library/Application Support/TinyDocy/Crashpad` on
-  macOS, `%APPDATA%\TinyDocy\Crashpad` on Windows,
-  `~/.config/TinyDocy/Crashpad` on Linux). Nothing is ever uploaded. The
+  macOS, `~/.config/TinyDocy/Crashpad` on Linux). On Windows they stay
+  local beside the library, `%LOCALAPPDATA%\TinyDocy\Crashpad`, never in
+  the roaming `%APPDATA%` profile a domain can copy to its server
+  (`localCrashDumpsDir()`). Nothing is ever uploaded. The
   operating system's own crash reporting still follows the person's system
   settings (`ignoreSystemCrashHandler` stays off).
 - **A dump can hold document text** (whatever the crashed process had in
@@ -393,11 +395,6 @@ it was valid keep running. Put each date in a calendar with the lead time.
   consent (architecture §9, strategy §4.5), and Copy Diagnostics comes with
   P2.9a. Until then, ask the tester for the newest `.dmp` file in the
   folder above.
-- **Windows folder: owner decision.** Electron's default puts the dumps in
-  the roaming `%APPDATA%` profile, while the library stays in
-  `%LOCALAPPDATA%` (`libraryDir()`). On a domain with roaming profiles a
-  dump could be copied to the profile server. Moving the dumps beside the
-  library (`app.setPath('crashDumps', …)` before `start`) is one line.
 - **Symbolicate** with `bunx --bun electron-minidump <dump>`, which fetches
   Electron's symbols from `symbols.electronjs.org`. The app ships no native
   modules of its own (`node:sqlite` is part of Electron). If one is ever
