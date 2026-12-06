@@ -39,6 +39,38 @@ What the sandbox can't show yet, and what the command does instead:
 | Smart chips (`docChip`) | Library-only: the sandbox's Hocus refuses them. Each chip becomes its label as linked text pointing at the same target. The summary counts them. |
 | Comment threads | Sandbox documents may hold only the editor's content (`ALLOWED_ROOTS.sandbox`), and the sandbox doesn't mount comments. Threads are built and anchored on a copy to check the content, and are not written. |
 
+## Media
+
+Every embed and media file the showcase shows is listed, with its
+licence, in `lib/showcase/content/media.ts`. The content test refuses any
+other src. Each embed was checked against the platform's public oEmbed
+endpoint on 2026-12-06.
+
+| Where | Kind | Media | Licence |
+| --- | --- | --- | --- |
+| Launch plan, Launch film | YouTube | [Sintel](https://www.youtube.com/watch?v=eRsGyueVLvQ), Blender Foundation | CC BY 3.0 |
+| Launch plan, Launch film | Vimeo | [Big Buck Bunny](https://vimeo.com/1084537), Blender Foundation | CC BY 3.0 |
+| Launch plan, Launch film | Spotify | [“Somewhere Sunny”](https://open.spotify.com/track/0LrHzQHk5gYGbMsoVbKDuS), Kevin MacLeod | CC BY 4.0 |
+| Weekly sync, Community | SoundCloud | [“Ocean Waves Crashing”](https://soundcloud.com/luftrum-1/ocean-waves-crashing), Luftrum | CC BY 3.0 |
+| Roadmap, How people find a walk | X | [The post X's developer docs embed](https://x.com/Interior/status/463440424141459456), U.S. Department of the Interior | U.S. government work |
+| Product spec, During a walk | Video | `/showcase/dawn-to-dusk.mp4`, generated, wrapped right | CC0 |
+| Product spec, During a walk | Audio | `/showcase/arrival-chime.mp3`, generated | CC0 |
+
+- **Captions credit each work** (title, author, licence), as CC BY asks.
+- **Loom is left out.** Loom has no licence field, and its own public
+  videos are product promotion.
+- **Bundled files** live in `public/showcase/` and are written as
+  root-relative paths. They load from whichever site opens the document
+  (same origin, allowed by `media-src 'self'`), so the server must run a
+  build that includes them. `bun scripts/showcase-media.ts` regenerates
+  both with ffmpeg from formulas, not recordings.
+- **Embeds load third-party players** in the visitor's browser, from the
+  hosts the sandbox CSP already allows (`frame-src`). If a platform takes
+  an item down, its player shows the platform's own error. Replace the
+  entry in `media.ts` and re-seed.
+- **Screenshots:** Vimeo serves a bot check to headless Chromium, so take
+  screenshots in a headed browser.
+
 ## Local use
 
 Start the servers (`make dev`), then:
