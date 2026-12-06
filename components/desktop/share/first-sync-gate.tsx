@@ -21,10 +21,13 @@
  *   that is just slow.
  * - A document the library doesn't list yet (joined or made a moment ago)
  *   also keeps the skeleton until it is listed (#446), rather than the
- *   shell calling it trashed.
+ *   shell calling it trashed; at most {@link UNLISTED_WAIT_MS}, since
+ *   `doc.open` already found it: a library reload that failed must not
+ *   leave the window on a skeleton with nothing to say.
  */
 import {
   type PropsWithChildren,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
@@ -145,20 +148,36 @@ function JoinWaitBanner({ join }: { join?: JoinWait }) {
   );
 }
 
+/** How long an unlisted document waits for the library at most (#446). */
+export const UNLISTED_WAIT_MS = 2_000;
+
 /**
  * `children` (the editor), or the skeleton while `docId` must wait: for
  * its first content, or while `unlisted`, until the library first lists
- * it (#446). Once listed it never waits for the library again.
+ * it or `unlistedWaitMs` pass (#446). Once past that it never waits for
+ * the library again.
  */
 export function FirstSyncGate({
   docId,
   join,
   unlisted = false,
+  unlistedWaitMs = UNLISTED_WAIT_MS,
   children,
-}: PropsWithChildren<{ docId: string; join?: JoinWait; unlisted?: boolean }>) {
+}: PropsWithChildren<{
+  docId: string;
+  join?: JoinWait;
+  unlisted?: boolean;
+  /** Tests shorten the wait. */
+  unlistedWaitMs?: number;
+}>) {
   const waiting = useAwaitsFirstContent(useDocSession(), docId);
   const [listed, setListed] = useState(!unlisted);
   if (!unlisted && !listed) setListed(true);
+  useEffect(() => {
+    if (listed) return;
+    const timer = setTimeout(() => setListed(true), unlistedWaitMs);
+    return () => clearTimeout(timer);
+  }, [listed, unlistedWaitMs]);
   // The skeleton never re-renders for a banner change.
   const skeleton = useMemo(
     () => (

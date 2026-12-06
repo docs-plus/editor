@@ -126,30 +126,43 @@ type TrashWatch = Window & {
 };
 
 /**
- * Records whether the Trash notice shows at any moment from now on (#446:
- * a joined document isn't listed at once, and must never be called
- * trashed meanwhile). The returned check stops watching and answers.
+ * Run in a page (or as an init script, before it has a body): records
+ * whether the Trash notice shows there at any moment from now on (#446: a
+ * joined document isn't listed at once, and must never be called trashed
+ * meanwhile).
  */
-async function watchTrashNotice(page: Page): Promise<() => Promise<boolean>> {
-  await page.evaluate(() => {
-    const scope = window as TrashWatch;
-    scope.__trashSeen = false;
-    scope.__trashWatch = new MutationObserver(() => {
-      if (document.body.textContent?.includes("is in Trash"))
-        scope.__trashSeen = true;
-    });
-    scope.__trashWatch.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
+function installTrashWatch() {
+  const scope = window as TrashWatch;
+  if (scope.__trashWatch) return;
+  scope.__trashSeen = false;
+  scope.__trashWatch = new MutationObserver(() => {
+    if (document.body?.textContent?.includes("is in Trash"))
+      scope.__trashSeen = true;
   });
-  return () =>
-    page.evaluate(() => {
-      const scope = window as TrashWatch;
-      scope.__trashWatch?.disconnect();
-      return scope.__trashSeen ?? false;
-    });
+  scope.__trashWatch.observe(document, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+}
+
+/**
+ * Whether the page showed the Trash notice (undefined if it was never
+ * watched, so a missed install can't pass); stops watching it.
+ */
+const sawTrashIn = (page: Page) =>
+  page.evaluate(() => {
+    const scope = window as TrashWatch;
+    scope.__trashWatch?.disconnect();
+    return scope.__trashSeen;
+  });
+
+/** Watches `page`; the returned check stops watching and answers. */
+async function watchTrashNotice(
+  page: Page,
+): Promise<() => Promise<boolean | undefined>> {
+  await page.evaluate(installTrashWatch);
+  return () => sawTrashIn(page);
 }
 
 const prompts = (app: ElectronApplication) =>
@@ -313,6 +326,9 @@ test("a tinydocy:// link from the OS joins too", async () => {
   const page = await firstPage(guest.app);
   await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
   await stubPrompts(guest.app, 0);
+  // Every window, this one and any the link opens, from its first frame.
+  await guest.app.context().addInitScript(installTrashWatch);
+  await page.evaluate(installTrashWatch);
   // What macOS delivers for a clicked link (argv elsewhere: same route).
   await guest.app.evaluate(({ app }, value) => {
     app.emit("open-url", { preventDefault: () => undefined }, value);
@@ -333,6 +349,9 @@ test("a tinydocy:// link from the OS joins too", async () => {
     )
     .toBe(true);
   expect(await prompts(guest.app)).toEqual(["Join this live document?"]);
+  // Never called trashed before the library listed it (#446).
+  for (const window of guest.app.windows())
+    expect(await sawTrashIn(window)).toBe(false);
 });
 
 test("a join that never connects says why, and Cancel joining leaves it", async () => {

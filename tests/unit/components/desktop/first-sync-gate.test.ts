@@ -94,7 +94,12 @@ afterEach(() => {
   host = null;
 });
 
-function render(session: DocSession, join?: JoinWait, unlisted = false) {
+function render(
+  session: DocSession,
+  join?: JoinWait,
+  unlisted = false,
+  unlistedWaitMs?: number,
+) {
   host = document.createElement("div");
   root = createRoot(host);
   const tree = (value?: JoinWait, hold = unlisted) =>
@@ -103,7 +108,7 @@ function render(session: DocSession, join?: JoinWait, unlisted = false) {
       { value: session },
       createElement(
         FirstSyncGate,
-        { docId: DOC, join: value, unlisted: hold },
+        { docId: DOC, join: value, unlisted: hold, unlistedWaitMs },
         createElement("p", { "data-testid": "editor" }),
       ),
     );
@@ -229,6 +234,24 @@ describe("a document the library doesn't list yet (#446)", () => {
     expect(view.editorShown()).toBe(false);
     view.rerender(undefined, false);
     expect(view.editorShown()).toBe(true);
+  });
+
+  test("a library that never lists it lets the editor in after the wait (review)", async () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    const view = render(fake.session, undefined, true, 20);
+    expect(view.editorShown()).toBe(false);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+    expect(view.editorShown()).toBe(true);
+    // Listed nowhere still: it never goes back to waiting.
+    view.rerender(undefined, true);
+    expect(view.editorShown()).toBe(true);
+  });
+
+  test("the wait's timer goes with the gate", () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    render(fake.session, undefined, true, 20);
+    act(() => root?.unmount());
+    root = null;
   });
 
   test("once listed, it never waits for the library again", () => {

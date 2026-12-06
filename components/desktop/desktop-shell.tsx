@@ -94,7 +94,7 @@ import {
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
-import { docListing } from "./doc-listing";
+import { trashedEntry, useDocListing } from "./doc-listing";
 import { DocPageFrame } from "./doc-page-frame";
 import { ExportPill } from "./export-pill";
 import type { ExportMeta } from "./file-actions";
@@ -1799,6 +1799,15 @@ function MainArea({
   join?: JoinWait;
 }): ReactNode {
   const { snapshot } = useLibrary();
+  const docId = view.kind === "doc" ? view.id : null;
+  // The Playground is never in the library's lists, nor in the Trash; a
+  // template is listed apart. A document joined or made a moment ago isn't
+  // listed yet: it waits on the skeleton, never called trashed (#446).
+  const listing = useDocListing(
+    snapshot,
+    docId,
+    docId !== null && (docId === playgroundId || templateIds.has(docId)),
+  );
   if (view.kind === "place") {
     return (
       <div
@@ -1815,17 +1824,9 @@ function MainArea({
   if (view.kind === "doc" && links === undefined) return null;
   if (view.kind === "doc") {
     // Trashed while open: still readable here, not editable (UX §5.3).
-    // The Playground is never in the library's lists, nor in the Trash.
     const template = templateIds.has(view.id);
-    // A document joined or made a moment ago isn't listed yet: it waits on
-    // the skeleton, never called trashed (#446).
-    const listing = docListing(
-      snapshot,
-      view.id,
-      view.id === playgroundId || template,
-    );
     const trashed = listing === "trashed";
-    const entry = snapshot.trashed?.find((doc) => doc.id === view.id);
+    const entry = trashed ? trashedEntry(snapshot, view.id) : undefined;
     return (
       <>
         {trashed ? (

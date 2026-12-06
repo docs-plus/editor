@@ -18,12 +18,20 @@ since the previous tag.
   before the library lists it, and the shell read any document missing
   from the lists as trashed. Now a document is trashed only when the
   library lists it in the Trash (`docListing` in
-  `components/desktop/doc-listing.ts`); one listed nowhere yet keeps the
-  loading skeleton (with the join's banner while it waits for its first
-  sync) until the library lists it, then never waits for the library
-  again. A document really in the Trash still shows the notice and is
-  read-only. `share-join.spec.ts` no longer waits for the notice to clear:
-  it watches the window and fails if the notice ever shows during a join.
+  `components/desktop/doc-listing.ts`):
+  - A document or template in the Trash (a template is a Trash row only)
+    still shows the notice and is read-only, also after a restart. It
+    stays trashed through Empty Trash's moment with no Trash rows, before
+    storage refuses to delete the open document.
+  - A document listed nowhere yet keeps the loading skeleton (with the
+    join's banner while it waits for its first sync) until the library
+    lists it, for at most 2 s (`UNLISTED_WAIT_MS`): `doc.open` already
+    found it, so a failed library reload never leaves the window waiting
+    with nothing to say. After that it never waits for the library again.
+  - `share-join.spec.ts` no longer waits for the notice to clear: both
+    join tests (Open Link… and a `tinydocy://` link from the OS) watch
+    every window and fail if the notice ever shows. `templates.spec.ts`
+    moves an open template to Trash and reloads it.
 
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
