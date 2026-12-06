@@ -104,7 +104,7 @@ export function productSpec(): ShowcaseDoc {
 
       h(2, ID.requirements, "Requirements"),
       p(
-        "Requirements are numbered across the three stages of a walk, so R4 always means the same thing in reviews.",
+        "Requirements are numbered straight through the three stages of a walk, so requirement 4 means the same thing in every review.",
       ),
       h(3, ID.planning, "Planning a walk"),
       ol(
@@ -190,7 +190,7 @@ export function productSpec(): ShowcaseDoc {
           td(
             [
               t("Later: ", bold),
-              "shared walks with friends and a seasonal photo journal (",
+              "seasonal walks and shared walks with friends (",
               t("roadmap", link(showcaseHref(SLUGS.roadmap))),
               ").",
             ],
@@ -208,7 +208,7 @@ export function productSpec(): ShowcaseDoc {
         t("2", sup),
         " and the CO",
         t("2", sub),
-        " it stores each year, both from the city’s open tree inventory",
+        " it absorbs each year, both from the city’s open tree inventory",
         t("1", sup),
         ".",
       ),

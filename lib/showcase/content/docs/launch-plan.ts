@@ -126,6 +126,11 @@ export function launchPlan(): ShowcaseDoc {
           td(docLink("Product spec: Walks", showcaseHref(SLUGS.productSpec))),
         ),
         tr(
+          td("Walk card design"),
+          td("Priya Raman"),
+          td(docLink("Product spec: Walks", showcaseHref(SLUGS.productSpec))),
+        ),
+        tr(
           td("Offline sync"),
           td("Tomás Herrera"),
           td(
@@ -148,7 +153,12 @@ export function launchPlan(): ShowcaseDoc {
         tr(
           td("Launch walks and press"),
           td("Ama Mensah"),
-          td(docLink("Roadmap 2027", showcaseHref(SLUGS.roadmap))),
+          td(
+            docLink(
+              "Key dates",
+              showcaseHref(SLUGS.launchPlan, IDS.launchPlan.keyDates),
+            ),
+          ),
         ),
       ),
 
@@ -179,7 +189,7 @@ export function launchPlan(): ShowcaseDoc {
         task(true, "Close the beta and export the feedback"),
         task(
           true,
-          "Agree the launch species list: 180 trees across three neighbourhoods",
+          "Agree the launch species list: 180 species across three neighbourhoods",
         ),
         task(
           false,
@@ -225,7 +235,7 @@ export function launchPlan(): ShowcaseDoc {
       h(3, ID.riskSpecies, "Species photos arrive late"),
       p(
         t("low", highlight("green")),
-        " Winter makes leaves scarce, but most launch species already have spring and summer photos from the beta.",
+        " Winter makes leaves scarce, but most launch species already have late-summer and autumn photos from the beta.",
       ),
       h(4, ID.riskSpeciesPlan, "Plan"),
       p(

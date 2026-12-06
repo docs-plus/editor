@@ -129,7 +129,7 @@ export function fieldGuideFa(): ShowcaseDoc {
       listWith(
         "taskList",
         RTL,
-        task(true, "ترجمهٔ نام ۱۸۰ درخت"),
+        task(true, "ترجمهٔ نام ۱۸۰ گونه درخت"),
         task(true, "بازبینی نخست، لیلا"),
         task(false, "بازخوانی با دو داوطلب از جمع کاربران"),
         task(false, "عکس تازه از گل انار در بهار"),

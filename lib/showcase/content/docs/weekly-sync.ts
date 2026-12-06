@@ -134,7 +134,7 @@ export function weeklySync(): ShowcaseDoc {
           p(t("Jonah", bold), " — draft the willow comparison table"),
           tasks(
             task(true, "Pick the four willows we’ll cover"),
-            task(false, "Photograph catkins in February"),
+            task(false, "Photograph catkins in early February"),
           ),
         ),
         task(

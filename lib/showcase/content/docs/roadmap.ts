@@ -42,8 +42,8 @@ const MILESTONES = `timeline
   title 2027 milestones
   Q1 : 1.0 launch walks : Persian guide
   Q2 : Seasonal walks : Spanish guide
-  Q3 : Shared walks : Arabic guide
-  Q4 : School walks : Access audit`;
+  Q3 : Shared walks : Arabic guide : Class walks
+  Q4 : Volunteer guides : Access audit`;
 
 const GROWTH = `xychart-beta
   title "Weekly walkers, target (thousands)"

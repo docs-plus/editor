@@ -38,8 +38,8 @@ const FOCUS = `quadrantChart
   y-axis Rarely asked for --> Often asked for
   quadrant-1 Plan it
   quadrant-2 Build now
-  quadrant-3 Skip
-  quadrant-4 Maybe later
+  quadrant-3 Maybe later
+  quadrant-4 Skip
   Offline walks: [0.35, 0.9]
   Weekly tree card: [0.2, 0.75]
   Step-free routes: [0.45, 0.62]
@@ -157,7 +157,7 @@ export function fieldResearch(): ShowcaseDoc {
         t("Offline walks", highlight("green")),
         " and the ",
         t("weekly tree card", highlight("blue")),
-        " are both cheap and wanted; ",
+        " are wanted and within reach; ",
         t("leaderboards", highlight("gray")),
         " are neither.",
       ),
@@ -165,7 +165,7 @@ export function fieldResearch(): ShowcaseDoc {
 
       h(2, ID.analysis, "How we counted"),
       p(
-        "The survey export is one row per answer. This is the whole analysis for the chart above, so anyone can re-run it:",
+        "The survey export has one row per walker who answered. This is the whole analysis behind the “why walkers opened Thimbleleaf” chart, so anyone can re-run it:",
       ),
       codeBlock("python", ANALYSIS),
 
