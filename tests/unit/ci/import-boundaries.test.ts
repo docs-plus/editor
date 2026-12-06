@@ -153,6 +153,9 @@ const LIB_ALLOWED = [
   // and the share asset wire contract main uploads and downloads with
   // (P4.4d): constants and path builders, no imports.
   /^lib\/sharing\/(deep-link|link|share-name|share-assets-contract)\.ts$/,
+  // The share client main and the web library share (W10): fetch, keys and
+  // the library port; no React, no Node or Bun APIs.
+  /^lib\/sharing\/(share-client|share-keys|share-web-tokens)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   // Its asset reader verifies an import's images (P2.8+).
   /^lib\/tinydoc\/(format|assets)\.ts$/,
