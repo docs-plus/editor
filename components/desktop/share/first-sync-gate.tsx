@@ -19,6 +19,9 @@
  *   (Joining, Offline, Paused and its reason), with Cancel: the chip is in
  *   the titlebar, and a join that never connects must not look like a page
  *   that is just slow.
+ * - A document the library doesn't list yet (joined or made a moment ago)
+ *   also keeps the skeleton until it is listed (#446), rather than the
+ *   shell calling it trashed.
  */
 import {
   type PropsWithChildren,
@@ -142,13 +145,20 @@ function JoinWaitBanner({ join }: { join?: JoinWait }) {
   );
 }
 
-/** `children` (the editor), or the skeleton while `docId` must wait. */
+/**
+ * `children` (the editor), or the skeleton while `docId` must wait: for
+ * its first content, or while `unlisted`, until the library first lists
+ * it (#446). Once listed it never waits for the library again.
+ */
 export function FirstSyncGate({
   docId,
   join,
+  unlisted = false,
   children,
-}: PropsWithChildren<{ docId: string; join?: JoinWait }>) {
+}: PropsWithChildren<{ docId: string; join?: JoinWait; unlisted?: boolean }>) {
   const waiting = useAwaitsFirstContent(useDocSession(), docId);
+  const [listed, setListed] = useState(!unlisted);
+  if (!unlisted && !listed) setListed(true);
   // The skeleton never re-renders for a banner change.
   const skeleton = useMemo(
     () => (
@@ -158,7 +168,7 @@ export function FirstSyncGate({
     ),
     [],
   );
-  if (waiting === false) return children;
+  if (waiting === false && listed) return children;
   return (
     <>
       {waiting ? <JoinWaitBanner join={join} /> : null}

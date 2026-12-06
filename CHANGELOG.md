@@ -9,6 +9,22 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a just-joined desktop document no longer flashes "in Trash" (#446)
+
+#### Fixed
+
+- **Desktop: right after joining a shared document, the window briefly said
+  "This document is in Trash".** Main stores the joined document a moment
+  before the library lists it, and the shell read any document missing
+  from the lists as trashed. Now a document is trashed only when the
+  library lists it in the Trash (`docListing` in
+  `components/desktop/doc-listing.ts`); one listed nowhere yet keeps the
+  loading skeleton (with the join's banner while it waits for its first
+  sync) until the library lists it, then never waits for the library
+  again. A document really in the Trash still shows the notice and is
+  read-only. `share-join.spec.ts` no longer waits for the notice to clear:
+  it watches the window and fails if the notice ever shows during a join.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed

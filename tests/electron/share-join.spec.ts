@@ -120,6 +120,38 @@ const setDark = (page: Page, dark: boolean) =>
     dark,
   );
 
+type TrashWatch = Window & {
+  __trashWatch?: MutationObserver;
+  __trashSeen?: boolean;
+};
+
+/**
+ * Records whether the Trash notice shows at any moment from now on (#446:
+ * a joined document isn't listed at once, and must never be called
+ * trashed meanwhile). The returned check stops watching and answers.
+ */
+async function watchTrashNotice(page: Page): Promise<() => Promise<boolean>> {
+  await page.evaluate(() => {
+    const scope = window as TrashWatch;
+    scope.__trashSeen = false;
+    scope.__trashWatch = new MutationObserver(() => {
+      if (document.body.textContent?.includes("is in Trash"))
+        scope.__trashSeen = true;
+    });
+    scope.__trashWatch.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
+  return () =>
+    page.evaluate(() => {
+      const scope = window as TrashWatch;
+      scope.__trashWatch?.disconnect();
+      return scope.__trashSeen ?? false;
+    });
+}
+
 const prompts = (app: ElectronApplication) =>
   app.evaluate(() => (globalThis as { __prompts?: string[] }).__prompts ?? []);
 
@@ -191,6 +223,7 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
   await expect(dialog).toBeVisible();
 
   const release = await holdFirstSync(guest.app);
+  const sawTrash = await watchTrashNotice(page);
   await dialog.getByRole("textbox").fill(link);
   await dialog.getByRole("button", { name: "Open" }).click();
   await expect(dialog).toBeHidden();
@@ -209,9 +242,6 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
   ).toBeVisible();
   await expect(page.locator(EDITOR)).toHaveCount(0);
   await expect(page.locator(".dk-chip")).toHaveText("Joining…");
-  // The library lists the new document a moment after main made it; until
-  // then the shell's Trash notice shows (not the gate's): wait it out.
-  await expect(page.getByText("is in Trash. Restore it")).toHaveCount(0);
   await page.screenshot({ path: join(RESULTS, "share-join-wait-light.png") });
   await setDark(page, true);
   await page.screenshot({ path: join(RESULTS, "share-join-wait-dark.png") });
@@ -229,6 +259,9 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
   await expect(
     page.locator(".dk-sidebar").getByText("Q4 plan").first(),
   ).toBeVisible();
+  // The library listed it a moment after main made it: never called
+  // trashed meanwhile (#446).
+  expect(await sawTrash()).toBe(false);
   await page.screenshot({ path: join(RESULTS, "share-join-live-light.png") });
 
   // Guest → owner.

@@ -94,16 +94,16 @@ afterEach(() => {
   host = null;
 });
 
-function render(session: DocSession, join?: JoinWait) {
+function render(session: DocSession, join?: JoinWait, unlisted = false) {
   host = document.createElement("div");
   root = createRoot(host);
-  const tree = (value?: JoinWait) =>
+  const tree = (value?: JoinWait, hold = unlisted) =>
     createElement(
       DocSessionProvider,
       { value: session },
       createElement(
         FirstSyncGate,
-        { docId: DOC, join: value },
+        { docId: DOC, join: value, unlisted: hold },
         createElement("p", { "data-testid": "editor" }),
       ),
     );
@@ -118,7 +118,8 @@ function render(session: DocSession, join?: JoinWait) {
       [...(host?.querySelectorAll("button") ?? [])].find(
         (button) => button.textContent === "Cancel joining",
       ) ?? null,
-    rerender: (value?: JoinWait) => act(() => root?.render(tree(value))),
+    rerender: (value?: JoinWait, hold = unlisted) =>
+      act(() => root?.render(tree(value, hold))),
   };
 }
 
@@ -207,6 +208,35 @@ describe("FirstSyncGate", () => {
     const fake = fakeSession({ ...JOINING, authoritative: true });
     render(fake.session);
     expect(fake.counts.listeners()).toBe(0);
+  });
+});
+
+describe("a document the library doesn't list yet (#446)", () => {
+  test("a Local document made a moment ago shows the skeleton until listed", () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    const view = render(fake.session, undefined, true);
+    expect(view.editorShown()).toBe(false);
+    expect(view.skeletonShown()).toBe(true);
+    expect(view.bannerText()).toBeNull();
+    view.rerender(undefined, false);
+    expect(view.editorShown()).toBe(true);
+  });
+
+  test("a join synced before it is listed keeps the skeleton until listed", () => {
+    const fake = fakeSession(JOINING);
+    const view = render(fake.session, undefined, true);
+    act(() => fake.setState({ authoritative: true }));
+    expect(view.editorShown()).toBe(false);
+    view.rerender(undefined, false);
+    expect(view.editorShown()).toBe(true);
+  });
+
+  test("once listed, it never waits for the library again", () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    const view = render(fake.session, undefined, true);
+    view.rerender(undefined, false);
+    view.rerender(undefined, true);
+    expect(view.editorShown()).toBe(true);
   });
 });
 
