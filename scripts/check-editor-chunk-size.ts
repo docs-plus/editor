@@ -594,8 +594,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   lines, rounding). Clean builds of the batch: production's flags
  *   +42,657 B (420,545 B gz), default +34,763 B (412,651 B gz), against
  *   `main`'s +41,018 and +33,802 B. 25,734 + 1,008 + 631 = 27,373.
+ * - Sankey width floor (#507): +60 B in both builds. CSS only: the
+ *   Mermaid preview scrolls sideways and a sankey's host keeps at least
+ *   420 px (`:has(> svg.pele-sankey)`), with a print reset. Clean builds
+ *   on `main` at 646240c, then the branch: production's flags 420,545 →
+ *   420,605 B gz, default 412,651 → 412,711 B gz; P = D, so
+ *   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 27,373 + 60 = 27,433.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 27_373;
+export const EDITOR_CHUNK_LEDGER_BYTES = 27_433;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
