@@ -1,5 +1,8 @@
 "use client";
 
+import type { Editor } from "@tiptap/core";
+import { isChangeOrigin } from "@tiptap/extension-collaboration";
+import type { Transaction } from "@tiptap/pm/state";
 import { useCurrentEditor } from "@tiptap/react";
 import { lazy, useEffect, useSyncExternalStore } from "react";
 
@@ -48,6 +51,35 @@ const loadPalette = () =>
 let CommandPalette = lazy(loadPalette);
 
 /**
+ * Mounted only while an open waits for the palette's chunks (the Suspense
+ * fallback). A local edit or selection move drops that open (#476): the
+ * writer has gone on typing, and a palette landing seconds later would
+ * take focus mid-word. Remote edits only remap the selection, so they
+ * keep it. Repeat pressed before the engine lands is dropped the same way
+ * (`runWithEngine`).
+ */
+function PendingOpen({ editor }: { editor: Editor }) {
+  useEffect(() => {
+    let { selection } = editor.state;
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (isChangeOrigin(transaction)) {
+        selection = editor.state.selection;
+      } else if (
+        transaction.docChanged ||
+        !editor.state.selection.eq(selection)
+      ) {
+        closePalette();
+      }
+    };
+    editor.on("transaction", onTransaction);
+    return () => {
+      editor.off("transaction", onTransaction);
+    };
+  }, [editor]);
+  return null;
+}
+
+/**
  * Alt+/ (fallback Alt+Shift+Z) palette host (spec §4.4). Mounted once per
  * editor by `EditorSurfaces`. It registers its editor with the page-wide
  * palette store, which owns the one capture-phase `keydown` listener, and
@@ -80,6 +112,7 @@ export function CommandPaletteHost({ editor: provided }: SurfaceProps) {
   if (!editor || state.editor !== editor) return null;
   return (
     <SurfaceBoundary
+      fallback={<PendingOpen editor={editor} />}
       onError={() => {
         // The chunk did not load (offline, or a deploy replaced it): close
         // the palette, so the next Alt+/ is a fresh open, and swap in a

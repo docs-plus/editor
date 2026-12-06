@@ -9,6 +9,17 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: typing before a slow palette load stays in the document (#476)
+
+#### Fixed
+
+- **A slow first Alt+/ no longer steals focus** (#476): while the palette's
+  chunks load, a local edit or selection move drops the pending open, so
+  the text goes into the document and the palette never lands later
+  mid-word; press Alt+/ again to open it. An untouched open still lands
+  with its search focused, and a collaborator's edit keeps it.
+- **Editor chunk ledger:** +76 B gz (`EDITOR_CHUNK_LEDGER_BYTES` 24,094).
+
 ### Added: W10's retry test and the first share's backup reminder (#486)
 
 #### Added

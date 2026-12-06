@@ -313,6 +313,76 @@ test.describe("action palette", () => {
     expect(early).toEqual([]);
   });
 
+  for (const typed of [true, false]) {
+    test(`a slow first open ${typed ? "is dropped when the writer types before it lands" : "still opens with focus in its search"} (#476)`, async ({
+      page,
+    }) => {
+      // A slow network: the palette's chunk is held until released.
+      const palette = await holdChunk(page, CHUNK_MARKERS.palette);
+      await openDoc(page);
+      const editor = page.locator(".tiptap");
+      await page.keyboard.press("Alt+Slash");
+      if (typed) await page.keyboard.type(" hello");
+      await page.waitForTimeout(500);
+      await expect(page.locator(PALETTE)).toHaveCount(0);
+
+      const served = page.waitForResponse(
+        async (response) =>
+          response.url().includes("/_next/static/chunks/") &&
+          (await response.text()).includes(CHUNK_MARKERS.palette),
+      );
+      palette.release();
+      await served;
+      await palette.restore();
+      if (!typed) {
+        await expect(page.getByPlaceholder("Search actions…")).toBeFocused({
+          timeout: PALETTE_FIRST_OPEN_MS,
+        });
+        return;
+      }
+      // Time for the palette's formatter and CSS, had it still been due.
+      await page.waitForTimeout(1500);
+      await expect(page.locator(PALETTE)).toHaveCount(0);
+      await expect(editor).toBeFocused();
+      await page.keyboard.type(" world");
+      expect(await html(page)).toContain("alpha beta gamma delta hello world");
+      // The next Alt+/ opens it, now loaded.
+      await openPalette(page);
+      await page.keyboard.press("Escape");
+      await expect(editor).toBeFocused();
+    });
+  }
+
+  test("a collaborator's edit while the palette loads keeps the open (#476)", async ({
+    page,
+    browser,
+  }) => {
+    const docId = `palette-remote-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const palette = await holdChunk(page, CHUNK_MARKERS.palette);
+    const mine = new EditorPage(page);
+    await mine.goto(docId);
+    await mine.waitForSync();
+    await typeInNewParagraphAtEnd(page, "alpha beta");
+
+    const context = await browser.newContext();
+    const other = await context.newPage();
+    const theirs = new EditorPage(other);
+    await theirs.goto(docId);
+    await theirs.waitForSync();
+    await expect(other.locator(".tiptap")).toContainText("alpha beta");
+
+    await page.keyboard.press("Alt+Slash");
+    await typeInNewParagraphAtEnd(other, "from a collaborator");
+    await expect(page.locator(".tiptap")).toContainText("from a collaborator");
+
+    palette.release();
+    await expect(page.getByPlaceholder("Search actions…")).toBeFocused({
+      timeout: PALETTE_FIRST_OPEN_MS,
+    });
+    await palette.restore();
+    await context.close();
+  });
+
   test("leaves Alt+/ to other text fields", async ({ page }) => {
     await openDoc(page);
     await page.evaluate(() => {
