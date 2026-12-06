@@ -171,8 +171,8 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   From here CI measures this fence with production's flags.
  * - #493 (a collaborator's hard break keeps your caret's text offset): no
  *   line. The y-tiptap patch's sync plugin is shared with the library's
- *   editor; an earlier take measured +1 B, the final one −2 B (clean
- *   production-flags builds on `main` at 1207a20: 122,799 → 122,797 B).
+ *   editor; an earlier take measured +1 B, the final one −1 B (clean
+ *   production-flags builds on `main` at 80fec89: 122,799 → 122,798 B).
  */
 export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
 
