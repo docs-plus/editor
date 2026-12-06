@@ -181,8 +181,13 @@ test.describe("English interface text in RTL", () => {
     );
     // FSI … PDI around the hint, so it takes its own direction. Chromium
     // serialises one string, Gecko the three parts.
-    const text = content.replace(/^"|"$/g, "").replace(/"\s+"/g, "");
-    expect(text).toBe("\u2068Type / for blocks\u2069");
+    expect(content.replace(/"\s+"/g, "")).toContain(
+      '"\u2068Type / for blocks\u2069"',
+    );
+    // The alternative text keeps the marks out of the accessibility tree.
+    const aria = await empty.ariaSnapshot();
+    expect(aria).toContain("Type / for blocks");
+    expect(aria).not.toMatch(/[\u2066-\u2069]/);
   });
 
   test("My documents' first run keeps its punctuation", async ({ page }) => {
