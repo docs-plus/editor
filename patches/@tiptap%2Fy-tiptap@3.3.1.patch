@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190bdc20938 100644
+index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..7c63e00627a9035c37a9083b19babc1afb021016 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -576,7 +576,7 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
@@ -11,7 +11,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  	if (resolvedAbs === null) return false;
  	const $old = oldDoc.resolve(oldAbs);
  	const $new = newDoc.resolve(resolvedAbs);
-@@ -587,17 +587,143 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -587,17 +587,255 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
  	const bothAtStart = $old.parentOffset === 0 && $new.parentOffset === 0;
  	const suspicious = $old.parentOffset !== $new.parentOffset || $old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs);
  	if (bothAtStart || suspicious) {
@@ -25,76 +25,199 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  //#region src/lib/utils/positions/restoreRelativeSelection.ts
 -const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
 +/**
-+ * A text block's text (text nodes only), its other inline nodes as text
-+ * offset and type, and the offset of block position `offset` in its text.
-+ * A hard break or a mention takes a position but no text.
++ * A text block's inline content, one token per position: a letter's code
++ * unit, or 0x10000 plus a number per inline node type (a hard break or a
++ * mention takes a position but no text). Null when an inline node holds
++ * content.
 + */
-+const inlineLayout = (block, offset) => {
++const inlineTokens = (block, types) => {
++	const tokens = new Int32Array(block.content.size);
 +	let pos = 0;
-+	let text = "";
-+	let textOffset = 0;
-+	const nodes = [];
-+	block.forEach((child) => {
-+		if (pos < offset) textOffset = text.length + (child.isText ? Math.min(child.nodeSize, offset - pos) : 0);
-+		if (child.isText) text += child.text;
-+		else nodes.push(`${text.length}:${child.type.name}`);
-+		pos += child.nodeSize;
-+	});
-+	return {
-+		text,
-+		textOffset,
-+		nodes: nodes.join(" ")
-+	};
-+};
-+/** The first and last block positions at `target` in a text block's text. */
-+const positionsAtTextOffset = (block, target) => {
-+	let first = target === 0 ? 0 : -1;
-+	let last = first;
-+	let pos = 0;
-+	let text = 0;
++	let leaves = true;
 +	block.forEach((child) => {
 +		if (child.isText) {
-+			if (text < target && target <= text + child.nodeSize) first = last = pos + target - text;
-+			text += child.nodeSize;
-+		}
++			const text = child.text;
++			for (let i = 0; i < text.length; i++) tokens[pos + i] = text.charCodeAt(i);
++		} else if (child.nodeSize === 1) {
++			let token = types.get(child.type);
++			if (token === void 0) types.set(child.type, token = 65536 + types.size);
++			tokens[pos] = token;
++		} else leaves = false;
 +		pos += child.nodeSize;
-+		if (!child.isText && text === target && first !== -1) last = pos;
 +	});
++	return leaves ? tokens : null;
++};
++/** Whether a text block holds an inline node other than text. */
++const hasInlineNodes = (block) => {
++	for (let i = 0; i < block.childCount; i++) if (!block.child(i).isText) return true;
++	return false;
++};
++/** Whether two blocks' tokens hold the same inline nodes at the same offsets in their text. */
++const sameInlineNodes = (prev, next) => {
++	let i = 0;
++	let j = 0;
++	for (;;) {
++		while (i < prev.length && prev[i] < 65536) i++;
++		while (j < next.length && next[j] < 65536) j++;
++		if (i === prev.length || j === next.length) return i === prev.length && j === next.length;
++		if (prev[i] !== next[j] || i !== j) return false;
++		i++;
++		j++;
++	}
++};
++/** Cells one edit comparison fills at most (about 0.2 ms); a larger changed span goes to upstream's recovery. */
++const MAX_EDIT_CELLS = 1 << 16;
++/**
++ * The least cost of turning `prev[from, to)` into each `next[nextFrom, j)`
++ * (or, `backward`, `prev[from, to)` into each `next[j, nextTo)`) by adding
++ * and removing tokens, indexed by `j - nextFrom`: a letter weighs `weight`,
++ * an inline node 1.
++ */
++const editCosts = (prev, from, to, next, nextFrom, nextTo, weight, backward) => {
++	const cols = nextTo - nextFrom;
++	const cost = (token) => token >= 65536 ? 1 : weight;
++	const at = (j) => next[backward ? nextTo - 1 - j : nextFrom + j];
++	const row = new Float64Array(cols + 1);
++	for (let j = 1; j <= cols; j++) row[j] = row[j - 1] + cost(at(j - 1));
++	for (let i = 0; i < to - from; i++) {
++		const token = prev[backward ? to - 1 - i : from + i];
++		const removed = cost(token);
++		let diagonal = row[0];
++		row[0] += removed;
++		for (let j = 1; j <= cols; j++) {
++			const above = row[j];
++			row[j] = Math.min(above + removed, row[j - 1] + cost(at(j - 1)), token === at(j - 1) ? diagonal : Infinity);
++			diagonal = above;
++		}
++	}
++	return backward ? row.reverse() : row;
++};
++/** The least cost of turning `prev[from, to)` into `next[nextFrom, nextTo)`; Infinity when too large to compare. */
++const editCost = (prev, from, to, next, nextFrom, nextTo, weight) => {
++	while (from < to && nextFrom < nextTo && prev[from] === next[nextFrom]) {
++		from++;
++		nextFrom++;
++	}
++	while (from < to && nextFrom < nextTo && prev[to - 1] === next[nextTo - 1]) {
++		to--;
++		nextTo--;
++	}
++	if ((to - from + 1) * (nextTo - nextFrom + 1) > MAX_EDIT_CELLS) return Infinity;
++	return editCosts(prev, from, to, next, nextFrom, nextTo, weight, false)[nextTo - nextFrom];
++};
++/** Letters two blocks' tokens share from the start (or, `back`, the end), at most `limit`; inline nodes are skipped. */
++const commonLetters = (prev, next, limit, back) => {
++	const step = back ? -1 : 1;
++	let i = back ? prev.length - 1 : 0;
++	let j = back ? next.length - 1 : 0;
++	let count = 0;
++	for (;;) {
++		while (prev[i] >= 65536) i += step;
++		while (next[j] >= 65536) j += step;
++		if (count === limit || prev[i] === void 0 || prev[i] !== next[j]) return count;
++		count++;
++		i += step;
++		j += step;
++	}
++};
++/** The positions in a block's tokens just after its `t`-th letter, and after the inline nodes there. */
++const afterLetters = (tokens, t) => {
++	let first = 0;
++	for (let letters = 0; letters < t; first++) if (tokens[first] < 65536) letters++;
++	let last = first;
++	while (last < tokens.length && tokens[last] >= 65536) last++;
 +	return [first, last];
 +};
 +/**
-+ * The offset in a text block's new text of offset `t` in its old text,
-+ * given Yjs's offset `y` (-1 when Yjs lost the position's item). The texts
-+ * differ by at most one edit, found from either end (repeated letters can
-+ * place it anywhere between): Yjs's offset when one placement agrees with
-+ * it, else the one every placement agrees on, else null.
++ * The reading of the text alone (inline nodes left out), as #470 placed a
++ * position: its offset in the text if the text is unchanged; else Yjs's
++ * offset in the text while its anchor survived (`kept`)
++ * when that reads as the edit before or after the position; else, when
++ * the text before it is unchanged, its offset in the text; else, when the
++ * text after it is unchanged, that moved with the text's length. There it
++ * keeps its side of the inline nodes, unless a node was added or deleted
++ * there: then Yjs's offset `y`. -1 when the text changed on both sides.
 + */
-+const mapTextOffset = (oldText, newText, t, y) => {
-+	if (oldText === newText) return t;
-+	const min = Math.min(oldText.length, newText.length);
-+	const same = (i, j) => oldText.charCodeAt(i) === newText.charCodeAt(j);
-+	let prefix = 0;
-+	while (prefix < min && same(prefix, prefix)) prefix++;
-+	let suffixAfterPrefix = 0;
-+	while (suffixAfterPrefix < min - prefix && same(oldText.length - 1 - suffixAfterPrefix, newText.length - 1 - suffixAfterPrefix)) suffixAfterPrefix++;
-+	let suffix = 0;
-+	while (suffix < min && same(oldText.length - 1 - suffix, newText.length - 1 - suffix)) suffix++;
-+	let prefixBeforeSuffix = 0;
-+	while (prefixBeforeSuffix < min - suffix && same(prefixBeforeSuffix, prefixBeforeSuffix)) prefixBeforeSuffix++;
-+	const shift = newText.length - oldText.length;
-+	if (y === t && t <= prefix || y === t + shift && t >= oldText.length - suffix) return y;
-+	if (t <= prefixBeforeSuffix) return t;
-+	if (t >= oldText.length - suffixAfterPrefix) return t + shift;
-+	return null;
++const textReading = (prev, next, at, y, kept) => {
++	let letters = 0;
++	let t = 0;
++	for (let i = 0; i < prev.length; i++) if (prev[i] < 65536) {
++		letters++;
++		if (i < at) t++;
++	}
++	let nextLetters = 0;
++	let yt = 0;
++	for (let j = 0; j < next.length; j++) if (next[j] < 65536) {
++		nextLetters++;
++		if (j < y) yt++;
++	}
++	const min = Math.min(letters, nextLetters);
++	const shift = nextLetters - letters;
++	const prefix = commonLetters(prev, next, min, false);
++	const suffix = commonLetters(prev, next, min, true);
++	// With the edit read as late (or as early) as the text allows.
++	const target = prefix === letters && shift === 0 ? t : (yt === t && t <= prefix || yt === t + shift && t >= letters - suffix) && kept ? yt : t <= Math.min(prefix, min - suffix) ? t : t >= letters - Math.min(suffix, min - prefix) ? t + shift : -1;
++	if (target < 0) return -1;
++	const [oldFirst, oldLast] = afterLetters(prev, t);
++	const [first, last] = afterLetters(next, target);
++	if (yt === target && last - first !== oldLast - oldFirst) return y;
++	return Math.min(first + at - oldFirst, last);
 +};
 +/**
-+ * Whether the item a relative position is anchored to survived the change,
-+ * so that Yjs's offset is exact: the letter before the position, else the
-+ * inline node after it, else the first item ever in its text (or in its
-+ * block, after a node at the block's end). A node added or deleted next to
-+ * it can split, merge or empty its text (#445) and re-create the letter
-+ * elsewhere. A deleted node or first item reads as lost although Yjs may
-+ * still be right (docs-plus/editor#496).
++ * Where offset `at` in `prev` (a text block's tokens before a remote
++ * change) goes in `next` (after it). Only the edits that add and remove
++ * the fewest letters and, among those, the fewest inline nodes count: the
++ * edits can be in several places, and where letters repeat (`aaaa`, `abab`)
++ * each can slide along them, so several offsets can fit and no client can
++ * tell which letter the collaborator typed or deleted. Of the offsets that
++ * fit, the first of these is taken: the text's own reading (#470's,
++ * `textReading`), Yjs's offset `y` while its anchor survived (`kept`),
++ * upstream's recovery (`recovered`, -1 for none), Yjs's offset. Otherwise
++ * the edits are kept between the longest common start and end, and of the
++ * offsets they give, the nearest the recovery's (else Yjs's). -1 when the
++ * edits are too large to compare.
++ */
++const mapThroughEdit = (prev, next, at, y, kept, recovered) => {
++	const n = prev.length;
++	const m = next.length;
++	// A letter weighs more than all inline nodes together.
++	let weight = 1;
++	for (let i = 0; i < n; i++) if (prev[i] >= 65536) weight++;
++	for (let j = 0; j < m; j++) if (next[j] >= 65536) weight++;
++	const least = editCost(prev, 0, n, next, 0, m, weight);
++	if (least === Infinity) return -1;
++	const fits = (y) => y >= 0 && y <= m && editCost(prev, 0, at, next, 0, y, weight) + editCost(prev, at, n, next, y, m, weight) === least;
++	const read = textReading(prev, next, at, y, kept);
++	if (fits(read)) return read;
++	if (kept && fits(y)) return y;
++	if (fits(recovered)) return recovered;
++	if (fits(y)) return y;
++	let prefix = 0;
++	while (prefix < n && prefix < m && prev[prefix] === next[prefix]) prefix++;
++	let suffix = 0;
++	while (suffix < n - prefix && suffix < m - prefix && prev[n - 1 - suffix] === next[m - 1 - suffix]) suffix++;
++	if (at < prefix) return at;
++	if (at > n - suffix) return at + m - n;
++	if ((n - prefix - suffix + 1) * (m - prefix - suffix + 1) > MAX_EDIT_CELLS) return -1;
++	const before = editCosts(prev, prefix, at, next, prefix, m - suffix, weight, false);
++	const after = editCosts(prev, at, n - suffix, next, prefix, m - suffix, weight, true);
++	const guess = (recovered >= 0 ? recovered : y) - prefix;
++	let found = 0;
++	for (let j = 1; j < before.length; j++) {
++		const cost = before[j] + after[j];
++		const best = before[found] + after[found];
++		if (cost < best || cost === best && Math.abs(j - guess) < Math.abs(found - guess)) found = j;
++	}
++	return prefix + found;
++};
++/**
++ * Whether the item a relative position is anchored to survived the change:
++ * the letter before the position, else the inline node after it, else the
++ * first item ever in its text (or in its block, after a node at the block's
++ * end). A node added or deleted next to it can split, merge or empty its
++ * text (#445) and re-create the letter elsewhere, one place off. A deleted
++ * node or first item reads as lost although Yjs may still be right; it only
++ * orders the offsets that fit (`mapThroughEdit`).
 + */
 +const relativePositionKept = (ydoc, relPos) => {
 +	try {
@@ -108,58 +231,47 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
 +	}
 +};
 +/**
-+ * The text block around a restored position changed its inline nodes (a
-+ * hard break or a mention added, deleted, or moved in the text by an edit
-+ * before it): its layouts before and after and the position's offset in the
-+ * new text, else null. A block no remote change touched is the same node,
++ * The old and new text block around a restored position, as tokens, when
++ * a remote change touched the block and added, deleted or moved in the
++ * text (by an edit before it) one of its inline nodes (a hard break or a
++ * mention), else null. A block no remote change touched is the same node,
 + * so the common case does no work.
 + */
-+const inlineNodesMoved = (newDoc, oldDoc, oldAbs, resolved, kept) => {
++const inlineNodesMoved = (newDoc, oldDoc, oldAbs, resolved) => {
 +	const $old = oldDoc.resolve(oldAbs);
 +	const $new = newDoc.resolve(resolved);
-+	if ($old.parent === $new.parent || !$old.parent.isTextblock || !$new.parent.isTextblock) return null;
-+	const before = inlineLayout($old.parent, $old.parentOffset);
-+	const after = inlineLayout($new.parent, $new.parentOffset);
-+	if (before.nodes === after.nodes) return null;
-+	const target = mapTextOffset(before.text, after.text, before.textOffset, kept() ? after.textOffset : -1);
-+	return target === null ? null : {
-+		$old,
-+		$new,
-+		before,
-+		after,
-+		target
-+	};
++	if ($old.parent === $new.parent || !$old.parent.isTextblock || !$new.parent.isTextblock || !hasInlineNodes($old.parent) && !hasInlineNodes($new.parent)) return null;
++	const types = /* @__PURE__ */ new Map();
++	const prev = inlineTokens($old.parent, types);
++	const next = inlineTokens($new.parent, types);
++	return prev === null || next === null || sameInlineNodes(prev, next) ? null : { $old, $new, prev, next };
 +};
 +/**
-+ * The position goes to its offset in the new text and, unless an inline
-+ * node was added or deleted at that offset, keeps its side of the inline
-+ * nodes there (the line it is on, for hard breaks). Where one was, either
-+ * side will do and Yjs's is kept. Upstream put it back at its old offset
-+ * in the block, one place off per inline node added or deleted before it.
++ * Upstream put such a position back at its old offset in the block, one
++ * place off per inline node added or deleted before it. It goes where the
++ * change's edit takes it instead (`mapThroughEdit`), unless upstream's
++ * recovery finds the block elsewhere (none found: upstream keeps Yjs's).
 + */
-+const placeByTextOffset = ({ $old, $new, before, after, target }, resolved) => {
-+	const [oldFirst, oldLast] = positionsAtTextOffset($old.parent, before.textOffset);
-+	const [first, last] = positionsAtTextOffset($new.parent, target);
-+	if (after.textOffset === target && last - first !== oldLast - oldFirst) return resolved;
-+	return $new.start() + Math.min(first + $old.parentOffset - oldFirst, last);
-+};
 +const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved, kept) => {
  	if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) return resolved;
 -	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
 -	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
 +	let expected;
-+	const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved, kept);
++	const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved);
 +	if (moved !== null) {
 +		expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
-+		// Unless the recovery finds the block elsewhere (none found: upstream keeps Yjs's).
-+		if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) return placeByTextOffset(moved, resolved);
++		const $expected = expected === null ? null : newDoc.resolve(expected);
++		if ($expected === null || $expected.start() === moved.$new.start()) {
++			const offset = mapThroughEdit(moved.prev, moved.next, moved.$old.parentOffset, moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset);
++			if (offset >= 0) return moved.$new.start() + offset;
++		}
 +	}
 +	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved, expected))) return resolved;
 +	const recovered = expected === void 0 ? findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs) : expected;
  	return recovered !== null ? recovered : resolved;
  };
  const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
-@@ -615,8 +741,9 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -615,8 +853,9 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
  			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
  			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
  			if (oldDoc != null) {
@@ -171,7 +283,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  			}
  			if (anchor === null) anchor = head;
  			if (head === null) head = anchor;
-@@ -758,22 +885,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
+@@ -758,22 +997,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
  	}
  };
  //#endregion
@@ -194,7 +306,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  //#region src/lib/utils/conversion/createNodeFromYElement.ts
  const isAbsentFromSnapshots = (type, snapshot, prevSnapshot) => snapshot !== void 0 && prevSnapshot !== void 0 && type._item !== null && !isVisible(type._item, snapshot) && !isVisible(type._item, prevSnapshot);
  const getSnapshotChildren = (el, snapshot, prevSnapshot, contentSnapshot) => {
-@@ -812,8 +923,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+@@ -812,8 +1035,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
  			return;
  		}
  		if (!(type instanceof yjs.XmlText)) return;
@@ -203,7 +315,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1119,6 +1228,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1119,6 +1340,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -462,7 +574,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1139,6 +1500,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1139,6 +1612,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  	const pChildren = normalizePNodeContent(pNode);
  	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
@@ -470,7 +582,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  	const yChildCnt = yChildren.length;
  	const minCnt = lib0_math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1250,7 +1612,6 @@ var ProsemirrorBinding = class {
+@@ -1250,7 +1724,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -478,7 +590,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1260,9 +1621,6 @@ var ProsemirrorBinding = class {
+@@ -1260,9 +1733,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -488,7 +600,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1321,7 +1679,6 @@ var ProsemirrorBinding = class {
+@@ -1321,7 +1791,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -496,7 +608,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof yjs.XmlElement)) throw lib0_error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1331,7 +1688,6 @@ var ProsemirrorBinding = class {
+@@ -1331,7 +1800,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -504,7 +616,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1430,8 +1786,7 @@ var ProsemirrorBinding = class {
+@@ -1430,8 +1898,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -514,7 +626,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1549,7 +1904,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1549,7 +2016,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
@@ -524,7 +636,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..db08fe4c6096ea52ded7648fcebcb190
  				pluginState.isUndoRedoOperation = change !== void 0 && !!change.isChangeOrigin && !!change.isUndoRedoOperation;
  				if (binding.prosemirrorView === null || change === void 0 || change.snapshot == null && change.prevSnapshot == null) return pluginState;
 diff --git a/dist/index.js b/dist/index.js
-index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195bca2e8f74 100644
+index 186b363b7d87eb2e935882ca3b72919378df1041..d3f7bae6b01fb5c3ac46c21952390128a5382a4f 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -543,7 +543,7 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
@@ -536,7 +648,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  	if (resolvedAbs === null) return false;
  	const $old = oldDoc.resolve(oldAbs);
  	const $new = newDoc.resolve(resolvedAbs);
-@@ -554,17 +554,143 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -554,17 +554,255 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
  	const bothAtStart = $old.parentOffset === 0 && $new.parentOffset === 0;
  	const suspicious = $old.parentOffset !== $new.parentOffset || $old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs);
  	if (bothAtStart || suspicious) {
@@ -550,76 +662,199 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  //#region src/lib/utils/positions/restoreRelativeSelection.ts
 -const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
 +/**
-+ * A text block's text (text nodes only), its other inline nodes as text
-+ * offset and type, and the offset of block position `offset` in its text.
-+ * A hard break or a mention takes a position but no text.
++ * A text block's inline content, one token per position: a letter's code
++ * unit, or 0x10000 plus a number per inline node type (a hard break or a
++ * mention takes a position but no text). Null when an inline node holds
++ * content.
 + */
-+const inlineLayout = (block, offset) => {
++const inlineTokens = (block, types) => {
++	const tokens = new Int32Array(block.content.size);
 +	let pos = 0;
-+	let text = "";
-+	let textOffset = 0;
-+	const nodes = [];
-+	block.forEach((child) => {
-+		if (pos < offset) textOffset = text.length + (child.isText ? Math.min(child.nodeSize, offset - pos) : 0);
-+		if (child.isText) text += child.text;
-+		else nodes.push(`${text.length}:${child.type.name}`);
-+		pos += child.nodeSize;
-+	});
-+	return {
-+		text,
-+		textOffset,
-+		nodes: nodes.join(" ")
-+	};
-+};
-+/** The first and last block positions at `target` in a text block's text. */
-+const positionsAtTextOffset = (block, target) => {
-+	let first = target === 0 ? 0 : -1;
-+	let last = first;
-+	let pos = 0;
-+	let text = 0;
++	let leaves = true;
 +	block.forEach((child) => {
 +		if (child.isText) {
-+			if (text < target && target <= text + child.nodeSize) first = last = pos + target - text;
-+			text += child.nodeSize;
-+		}
++			const text = child.text;
++			for (let i = 0; i < text.length; i++) tokens[pos + i] = text.charCodeAt(i);
++		} else if (child.nodeSize === 1) {
++			let token = types.get(child.type);
++			if (token === void 0) types.set(child.type, token = 65536 + types.size);
++			tokens[pos] = token;
++		} else leaves = false;
 +		pos += child.nodeSize;
-+		if (!child.isText && text === target && first !== -1) last = pos;
 +	});
++	return leaves ? tokens : null;
++};
++/** Whether a text block holds an inline node other than text. */
++const hasInlineNodes = (block) => {
++	for (let i = 0; i < block.childCount; i++) if (!block.child(i).isText) return true;
++	return false;
++};
++/** Whether two blocks' tokens hold the same inline nodes at the same offsets in their text. */
++const sameInlineNodes = (prev, next) => {
++	let i = 0;
++	let j = 0;
++	for (;;) {
++		while (i < prev.length && prev[i] < 65536) i++;
++		while (j < next.length && next[j] < 65536) j++;
++		if (i === prev.length || j === next.length) return i === prev.length && j === next.length;
++		if (prev[i] !== next[j] || i !== j) return false;
++		i++;
++		j++;
++	}
++};
++/** Cells one edit comparison fills at most (about 0.2 ms); a larger changed span goes to upstream's recovery. */
++const MAX_EDIT_CELLS = 1 << 16;
++/**
++ * The least cost of turning `prev[from, to)` into each `next[nextFrom, j)`
++ * (or, `backward`, `prev[from, to)` into each `next[j, nextTo)`) by adding
++ * and removing tokens, indexed by `j - nextFrom`: a letter weighs `weight`,
++ * an inline node 1.
++ */
++const editCosts = (prev, from, to, next, nextFrom, nextTo, weight, backward) => {
++	const cols = nextTo - nextFrom;
++	const cost = (token) => token >= 65536 ? 1 : weight;
++	const at = (j) => next[backward ? nextTo - 1 - j : nextFrom + j];
++	const row = new Float64Array(cols + 1);
++	for (let j = 1; j <= cols; j++) row[j] = row[j - 1] + cost(at(j - 1));
++	for (let i = 0; i < to - from; i++) {
++		const token = prev[backward ? to - 1 - i : from + i];
++		const removed = cost(token);
++		let diagonal = row[0];
++		row[0] += removed;
++		for (let j = 1; j <= cols; j++) {
++			const above = row[j];
++			row[j] = Math.min(above + removed, row[j - 1] + cost(at(j - 1)), token === at(j - 1) ? diagonal : Infinity);
++			diagonal = above;
++		}
++	}
++	return backward ? row.reverse() : row;
++};
++/** The least cost of turning `prev[from, to)` into `next[nextFrom, nextTo)`; Infinity when too large to compare. */
++const editCost = (prev, from, to, next, nextFrom, nextTo, weight) => {
++	while (from < to && nextFrom < nextTo && prev[from] === next[nextFrom]) {
++		from++;
++		nextFrom++;
++	}
++	while (from < to && nextFrom < nextTo && prev[to - 1] === next[nextTo - 1]) {
++		to--;
++		nextTo--;
++	}
++	if ((to - from + 1) * (nextTo - nextFrom + 1) > MAX_EDIT_CELLS) return Infinity;
++	return editCosts(prev, from, to, next, nextFrom, nextTo, weight, false)[nextTo - nextFrom];
++};
++/** Letters two blocks' tokens share from the start (or, `back`, the end), at most `limit`; inline nodes are skipped. */
++const commonLetters = (prev, next, limit, back) => {
++	const step = back ? -1 : 1;
++	let i = back ? prev.length - 1 : 0;
++	let j = back ? next.length - 1 : 0;
++	let count = 0;
++	for (;;) {
++		while (prev[i] >= 65536) i += step;
++		while (next[j] >= 65536) j += step;
++		if (count === limit || prev[i] === void 0 || prev[i] !== next[j]) return count;
++		count++;
++		i += step;
++		j += step;
++	}
++};
++/** The positions in a block's tokens just after its `t`-th letter, and after the inline nodes there. */
++const afterLetters = (tokens, t) => {
++	let first = 0;
++	for (let letters = 0; letters < t; first++) if (tokens[first] < 65536) letters++;
++	let last = first;
++	while (last < tokens.length && tokens[last] >= 65536) last++;
 +	return [first, last];
 +};
 +/**
-+ * The offset in a text block's new text of offset `t` in its old text,
-+ * given Yjs's offset `y` (-1 when Yjs lost the position's item). The texts
-+ * differ by at most one edit, found from either end (repeated letters can
-+ * place it anywhere between): Yjs's offset when one placement agrees with
-+ * it, else the one every placement agrees on, else null.
++ * The reading of the text alone (inline nodes left out), as #470 placed a
++ * position: its offset in the text if the text is unchanged; else Yjs's
++ * offset in the text while its anchor survived (`kept`)
++ * when that reads as the edit before or after the position; else, when
++ * the text before it is unchanged, its offset in the text; else, when the
++ * text after it is unchanged, that moved with the text's length. There it
++ * keeps its side of the inline nodes, unless a node was added or deleted
++ * there: then Yjs's offset `y`. -1 when the text changed on both sides.
 + */
-+const mapTextOffset = (oldText, newText, t, y) => {
-+	if (oldText === newText) return t;
-+	const min = Math.min(oldText.length, newText.length);
-+	const same = (i, j) => oldText.charCodeAt(i) === newText.charCodeAt(j);
-+	let prefix = 0;
-+	while (prefix < min && same(prefix, prefix)) prefix++;
-+	let suffixAfterPrefix = 0;
-+	while (suffixAfterPrefix < min - prefix && same(oldText.length - 1 - suffixAfterPrefix, newText.length - 1 - suffixAfterPrefix)) suffixAfterPrefix++;
-+	let suffix = 0;
-+	while (suffix < min && same(oldText.length - 1 - suffix, newText.length - 1 - suffix)) suffix++;
-+	let prefixBeforeSuffix = 0;
-+	while (prefixBeforeSuffix < min - suffix && same(prefixBeforeSuffix, prefixBeforeSuffix)) prefixBeforeSuffix++;
-+	const shift = newText.length - oldText.length;
-+	if (y === t && t <= prefix || y === t + shift && t >= oldText.length - suffix) return y;
-+	if (t <= prefixBeforeSuffix) return t;
-+	if (t >= oldText.length - suffixAfterPrefix) return t + shift;
-+	return null;
++const textReading = (prev, next, at, y, kept) => {
++	let letters = 0;
++	let t = 0;
++	for (let i = 0; i < prev.length; i++) if (prev[i] < 65536) {
++		letters++;
++		if (i < at) t++;
++	}
++	let nextLetters = 0;
++	let yt = 0;
++	for (let j = 0; j < next.length; j++) if (next[j] < 65536) {
++		nextLetters++;
++		if (j < y) yt++;
++	}
++	const min = Math.min(letters, nextLetters);
++	const shift = nextLetters - letters;
++	const prefix = commonLetters(prev, next, min, false);
++	const suffix = commonLetters(prev, next, min, true);
++	// With the edit read as late (or as early) as the text allows.
++	const target = prefix === letters && shift === 0 ? t : (yt === t && t <= prefix || yt === t + shift && t >= letters - suffix) && kept ? yt : t <= Math.min(prefix, min - suffix) ? t : t >= letters - Math.min(suffix, min - prefix) ? t + shift : -1;
++	if (target < 0) return -1;
++	const [oldFirst, oldLast] = afterLetters(prev, t);
++	const [first, last] = afterLetters(next, target);
++	if (yt === target && last - first !== oldLast - oldFirst) return y;
++	return Math.min(first + at - oldFirst, last);
 +};
 +/**
-+ * Whether the item a relative position is anchored to survived the change,
-+ * so that Yjs's offset is exact: the letter before the position, else the
-+ * inline node after it, else the first item ever in its text (or in its
-+ * block, after a node at the block's end). A node added or deleted next to
-+ * it can split, merge or empty its text (#445) and re-create the letter
-+ * elsewhere. A deleted node or first item reads as lost although Yjs may
-+ * still be right (docs-plus/editor#496).
++ * Where offset `at` in `prev` (a text block's tokens before a remote
++ * change) goes in `next` (after it). Only the edits that add and remove
++ * the fewest letters and, among those, the fewest inline nodes count: the
++ * edits can be in several places, and where letters repeat (`aaaa`, `abab`)
++ * each can slide along them, so several offsets can fit and no client can
++ * tell which letter the collaborator typed or deleted. Of the offsets that
++ * fit, the first of these is taken: the text's own reading (#470's,
++ * `textReading`), Yjs's offset `y` while its anchor survived (`kept`),
++ * upstream's recovery (`recovered`, -1 for none), Yjs's offset. Otherwise
++ * the edits are kept between the longest common start and end, and of the
++ * offsets they give, the nearest the recovery's (else Yjs's). -1 when the
++ * edits are too large to compare.
++ */
++const mapThroughEdit = (prev, next, at, y, kept, recovered) => {
++	const n = prev.length;
++	const m = next.length;
++	// A letter weighs more than all inline nodes together.
++	let weight = 1;
++	for (let i = 0; i < n; i++) if (prev[i] >= 65536) weight++;
++	for (let j = 0; j < m; j++) if (next[j] >= 65536) weight++;
++	const least = editCost(prev, 0, n, next, 0, m, weight);
++	if (least === Infinity) return -1;
++	const fits = (y) => y >= 0 && y <= m && editCost(prev, 0, at, next, 0, y, weight) + editCost(prev, at, n, next, y, m, weight) === least;
++	const read = textReading(prev, next, at, y, kept);
++	if (fits(read)) return read;
++	if (kept && fits(y)) return y;
++	if (fits(recovered)) return recovered;
++	if (fits(y)) return y;
++	let prefix = 0;
++	while (prefix < n && prefix < m && prev[prefix] === next[prefix]) prefix++;
++	let suffix = 0;
++	while (suffix < n - prefix && suffix < m - prefix && prev[n - 1 - suffix] === next[m - 1 - suffix]) suffix++;
++	if (at < prefix) return at;
++	if (at > n - suffix) return at + m - n;
++	if ((n - prefix - suffix + 1) * (m - prefix - suffix + 1) > MAX_EDIT_CELLS) return -1;
++	const before = editCosts(prev, prefix, at, next, prefix, m - suffix, weight, false);
++	const after = editCosts(prev, at, n - suffix, next, prefix, m - suffix, weight, true);
++	const guess = (recovered >= 0 ? recovered : y) - prefix;
++	let found = 0;
++	for (let j = 1; j < before.length; j++) {
++		const cost = before[j] + after[j];
++		const best = before[found] + after[found];
++		if (cost < best || cost === best && Math.abs(j - guess) < Math.abs(found - guess)) found = j;
++	}
++	return prefix + found;
++};
++/**
++ * Whether the item a relative position is anchored to survived the change:
++ * the letter before the position, else the inline node after it, else the
++ * first item ever in its text (or in its block, after a node at the block's
++ * end). A node added or deleted next to it can split, merge or empty its
++ * text (#445) and re-create the letter elsewhere, one place off. A deleted
++ * node or first item reads as lost although Yjs may still be right; it only
++ * orders the offsets that fit (`mapThroughEdit`).
 + */
 +const relativePositionKept = (ydoc, relPos) => {
 +	try {
@@ -633,58 +868,47 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
 +	}
 +};
 +/**
-+ * The text block around a restored position changed its inline nodes (a
-+ * hard break or a mention added, deleted, or moved in the text by an edit
-+ * before it): its layouts before and after and the position's offset in the
-+ * new text, else null. A block no remote change touched is the same node,
++ * The old and new text block around a restored position, as tokens, when
++ * a remote change touched the block and added, deleted or moved in the
++ * text (by an edit before it) one of its inline nodes (a hard break or a
++ * mention), else null. A block no remote change touched is the same node,
 + * so the common case does no work.
 + */
-+const inlineNodesMoved = (newDoc, oldDoc, oldAbs, resolved, kept) => {
++const inlineNodesMoved = (newDoc, oldDoc, oldAbs, resolved) => {
 +	const $old = oldDoc.resolve(oldAbs);
 +	const $new = newDoc.resolve(resolved);
-+	if ($old.parent === $new.parent || !$old.parent.isTextblock || !$new.parent.isTextblock) return null;
-+	const before = inlineLayout($old.parent, $old.parentOffset);
-+	const after = inlineLayout($new.parent, $new.parentOffset);
-+	if (before.nodes === after.nodes) return null;
-+	const target = mapTextOffset(before.text, after.text, before.textOffset, kept() ? after.textOffset : -1);
-+	return target === null ? null : {
-+		$old,
-+		$new,
-+		before,
-+		after,
-+		target
-+	};
++	if ($old.parent === $new.parent || !$old.parent.isTextblock || !$new.parent.isTextblock || !hasInlineNodes($old.parent) && !hasInlineNodes($new.parent)) return null;
++	const types = /* @__PURE__ */ new Map();
++	const prev = inlineTokens($old.parent, types);
++	const next = inlineTokens($new.parent, types);
++	return prev === null || next === null || sameInlineNodes(prev, next) ? null : { $old, $new, prev, next };
 +};
 +/**
-+ * The position goes to its offset in the new text and, unless an inline
-+ * node was added or deleted at that offset, keeps its side of the inline
-+ * nodes there (the line it is on, for hard breaks). Where one was, either
-+ * side will do and Yjs's is kept. Upstream put it back at its old offset
-+ * in the block, one place off per inline node added or deleted before it.
++ * Upstream put such a position back at its old offset in the block, one
++ * place off per inline node added or deleted before it. It goes where the
++ * change's edit takes it instead (`mapThroughEdit`), unless upstream's
++ * recovery finds the block elsewhere (none found: upstream keeps Yjs's).
 + */
-+const placeByTextOffset = ({ $old, $new, before, after, target }, resolved) => {
-+	const [oldFirst, oldLast] = positionsAtTextOffset($old.parent, before.textOffset);
-+	const [first, last] = positionsAtTextOffset($new.parent, target);
-+	if (after.textOffset === target && last - first !== oldLast - oldFirst) return resolved;
-+	return $new.start() + Math.min(first + $old.parentOffset - oldFirst, last);
-+};
 +const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved, kept) => {
  	if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) return resolved;
 -	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
 -	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
 +	let expected;
-+	const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved, kept);
++	const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved);
 +	if (moved !== null) {
 +		expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
-+		// Unless the recovery finds the block elsewhere (none found: upstream keeps Yjs's).
-+		if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) return placeByTextOffset(moved, resolved);
++		const $expected = expected === null ? null : newDoc.resolve(expected);
++		if ($expected === null || $expected.start() === moved.$new.start()) {
++			const offset = mapThroughEdit(moved.prev, moved.next, moved.$old.parentOffset, moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset);
++			if (offset >= 0) return moved.$new.start() + offset;
++		}
 +	}
 +	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved, expected))) return resolved;
 +	const recovered = expected === void 0 ? findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs) : expected;
  	return recovered !== null ? recovered : resolved;
  };
  const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
-@@ -582,8 +708,9 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -582,8 +820,9 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
  			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
  			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
  			if (oldDoc != null) {
@@ -696,7 +920,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  			}
  			if (anchor === null) anchor = head;
  			if (head === null) head = anchor;
-@@ -725,22 +852,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
+@@ -725,22 +964,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
  	}
  };
  //#endregion
@@ -719,7 +943,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  //#region src/lib/utils/conversion/createNodeFromYElement.ts
  const isAbsentFromSnapshots = (type, snapshot, prevSnapshot) => snapshot !== void 0 && prevSnapshot !== void 0 && type._item !== null && !isVisible(type._item, snapshot) && !isVisible(type._item, prevSnapshot);
  const getSnapshotChildren = (el, snapshot, prevSnapshot, contentSnapshot) => {
-@@ -779,8 +890,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+@@ -779,8 +1002,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
  			return;
  		}
  		if (!(type instanceof Y.XmlText)) return;
@@ -728,7 +952,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1086,6 +1195,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1086,6 +1307,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -987,7 +1211,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1106,6 +1467,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1106,6 +1579,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  	const pChildren = normalizePNodeContent(pNode);
  	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
@@ -995,7 +1219,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  	const yChildCnt = yChildren.length;
  	const minCnt = math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1217,7 +1579,6 @@ var ProsemirrorBinding = class {
+@@ -1217,7 +1691,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -1003,7 +1227,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1227,9 +1588,6 @@ var ProsemirrorBinding = class {
+@@ -1227,9 +1700,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -1013,7 +1237,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1288,7 +1646,6 @@ var ProsemirrorBinding = class {
+@@ -1288,7 +1758,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -1021,7 +1245,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof Y.XmlElement)) throw error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1298,7 +1655,6 @@ var ProsemirrorBinding = class {
+@@ -1298,7 +1767,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -1029,7 +1253,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1397,8 +1753,7 @@ var ProsemirrorBinding = class {
+@@ -1397,8 +1865,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -1039,7 +1263,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..98c0a9b3f76119b02472b08adc87195b
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1516,7 +1871,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1516,7 +1983,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);

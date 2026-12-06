@@ -20,13 +20,14 @@ import { join } from "node:path";
  *   inline node goes between the texts, and one inside a text splits only
  *   that text, moving its shorter side; and a caret or selection end
  *   whose text block had a collaborator add, delete or move (by a text
- *   edit before it) an inline node (a hard break, a smart chip) keeps its
- *   offset in that text, mapped through one text edit in the same change,
- *   and its side of the nodes there (`placeByTextOffset`, #470): upstream's
- *   recovery put it back at its old offset in the block, one place early
- *   per node before it. Where repeated letters let the edit read as before
- *   or after the caret, Yjs's offset decides only while the letter the
- *   caret follows survived (`relativePositionKept`), else upstream's does.
+ *   edit before it) an inline node (a hard break, a smart chip) is mapped
+ *   through the block's change (`mapThroughEdit`, #470, #496): through the
+ *   edits, in as many places as the change has, that add and remove the
+ *   fewest letters and then the fewest nodes; upstream's recovery put it
+ *   back at its old offset in the block, one place early per node before
+ *   it. Where repeated letters let several places fit, the text's own
+ *   reading, Yjs's offset while its anchor survived
+ *   (`relativePositionKept`) and upstream's recovery go first.
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -63,22 +64,26 @@ const MARKERS: Record<
       'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
       "if (alignInlineChildren(y, yDomFragment, pNode, pChildren, yChildren, meta)) return;",
       "const moveBefore = split && a - starts[left] < starts[left] + ySegs[left].length - yEnd;",
-      "const target = mapTextOffset(before.text, after.text, before.textOffset, kept() ? after.textOffset : -1);",
+      "const offset = mapThroughEdit(moved.prev, moved.next, moved.$old.parentOffset, moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset);",
+      "const least = editCost(prev, 0, n, next, 0, m, weight);",
       "anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, () => relativePositionKept(binding.doc, relSel.anchor));",
       "const collapsed = relSel.absAnchor === relSel.absHead && anchor === head;",
       "head = collapsed ? anchor : recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () => relativePositionKept(binding.doc, relSel.head));",
-      "if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) return placeByTextOffset(moved, resolved);",
+      "if ($expected === null || $expected.start() === moved.$new.start()) {",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
     // or deferred through `pendingTextMerges`), deleting one another window
     // still types into (#436). The patch removes the calls and the helper.
     // #441's first take (`alignTextRuns`) is replaced by
-    // `alignInlineChildren`.
+    // `alignInlineChildren`, and #493's one-edit mapping
+    // (`mapTextOffset`, `placeByTextOffset`) by `mapThroughEdit` (#496).
     absent: [
       "mergeNextYText(",
       "pendingTextMerges",
       "deferTextMerge",
       "alignTextRuns",
+      "mapTextOffset",
+      "placeByTextOffset",
     ],
   },
 };
