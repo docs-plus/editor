@@ -75,7 +75,7 @@ import {
   paragraphText,
   syncFrame,
 } from "@/tests/helpers/pending-overlap-fuzz";
-import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { type Content, encodeUpdate } from "@/tests/helpers/raw-yjs-update";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 const BOB = 3001;
@@ -2329,6 +2329,154 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
     } finally {
       done();
     }
+  });
+});
+
+describe("a concurrent attribute write that wins over the session's (#444)", () => {
+  /** A higher and a lower client id than Bob's. */
+  const WINNER = BOB + 100;
+  const LOSER = BOB - 100;
+
+  const heading = (doc: Y.Doc) =>
+    doc.getXmlFragment("default").get(0) as Y.XmlElement;
+
+  /**
+   * Bob and someone else set the title's `id` at once, each from the base
+   * state. The server takes the other's write first, so it collects Bob's
+   * as it lands, and Hocus merges what one turn broadcasts into one frame.
+   */
+  function race(bob = clientOf(BOB, fuzzBase()), other = WINNER) {
+    const server = clientOf(NOBODY, fuzzBase());
+    const peer = clientOf(other, fuzzBase());
+    const own = captured(bob, () => heading(bob).setAttribute("id", "bob"));
+    const theirs = captured(peer, () =>
+      heading(peer).setAttribute("id", "peer"),
+    );
+    const frame = captured(server, () => {
+      Y.applyUpdate(server, theirs);
+      Y.applyUpdate(server, own);
+    });
+    return { server, bob, frame };
+  }
+
+  /** Bob's `id` entry: the item at his first clock. */
+  const bobEntry = (bob: Y.Doc) => bob.store.clients.get(BOB)?.[0] as Y.Item;
+
+  /** A map entry at the heading's `key`, from the base state. */
+  const entry = (
+    client: number,
+    parent: Y.ID,
+    content: Content,
+    key = "id",
+  ) => ({
+    client,
+    clock: 0,
+    structs: [
+      {
+        kind: "item" as const,
+        parent: { client: parent.client, clock: parent.clock },
+        parentSub: key,
+        content,
+      },
+    ],
+  });
+
+  it("is no squat: Bob's collected entry comes in the frame that overwrites it", () => {
+    const { server, bob, frame } = race();
+    // The server collected Bob's entry as it landed.
+    expect(bobEntry(server).content).toBeInstanceOf(Y.ContentDeleted);
+    expect(bobEntry(bob).deleted).toBe(false);
+    expect(squattedClock(bob, frame, new Map())).toBeNull();
+    Y.applyUpdate(bob, frame);
+    expect(bobEntry(bob).deleted).toBe(true);
+    for (const doc of [bob, server])
+      expect(heading(doc).getAttribute("id")).toBe("peer");
+    expect(Y.encodeStateVector(bob)).toEqual(Y.encodeStateVector(server));
+  });
+
+  it("is no squat through verifyOnSync: Bob keeps his id and nothing is re-issued", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      // His own write is still on its way to the server.
+      const { frame } = race(bob);
+      tab.provider.onMessage({ data: hocusSync(2, frame) });
+      expect(bob.clientID).toBe(BOB);
+      expect(heading(bob).getAttribute("id")).toBe("peer");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("still a squat without an entry that wins: collected, deleted, nothing over it", () => {
+    const { bob } = race();
+    const parent = (bobEntry(bob).parent as Y.XmlElement)._item?.id as Y.ID;
+    const plant = encodeUpdate(
+      [entry(BOB, parent, { k: "deleted", len: 1 })],
+      [{ client: BOB, ranges: [[0, 1]] }],
+    );
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+
+  it("still a squat when the other entry sorts before Bob's, or sits at another key", () => {
+    const { bob } = race();
+    const parent = (bobEntry(bob).parent as Y.XmlElement)._item?.id as Y.ID;
+    const collected = entry(BOB, parent, { k: "deleted", len: 1 });
+    const ds = [{ client: BOB, ranges: [[0, 1]] as [number, number][] }];
+    for (const other of [
+      entry(LOSER, parent, { k: "any", vals: ["x"] }),
+      entry(WINNER, parent, { k: "any", vals: ["x"] }, "data-toc-id"),
+    ])
+      expect(
+        squattedClock(bob, encodeUpdate([collected, other], ds), new Map()),
+      ).toEqual({ client: BOB, clock: 0 });
+  });
+
+  it("still a squat when the frame doesn't delete Bob's entry", () => {
+    const { bob } = race();
+    const parent = (bobEntry(bob).parent as Y.XmlElement)._item?.id as Y.ID;
+    const plant = encodeUpdate([
+      entry(BOB, parent, { k: "deleted", len: 1 }),
+      entry(WINNER, parent, { k: "any", vals: ["x"] }),
+    ]);
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+
+  it("still a squat for text: only a map entry is overwritten", () => {
+    const bob = clientOf(BOB, fuzzBase());
+    paragraphText(bob).insert(0, "x");
+    const own = bobEntry(bob);
+    const origin = own.origin;
+    const right = own.rightOrigin;
+    const at = (client: number, content: Content) => ({
+      client,
+      clock: 0,
+      structs: [
+        {
+          kind: "item" as const,
+          ...(origin ? { origin } : {}),
+          ...(right ? { rightOrigin: right } : {}),
+          content,
+        },
+      ],
+    });
+    const plant = encodeUpdate(
+      [at(BOB, { k: "deleted", len: 1 }), at(WINNER, { k: "string", s: "y" })],
+      [{ client: BOB, ranges: [[0, 1]] }],
+    );
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
   });
 });
 

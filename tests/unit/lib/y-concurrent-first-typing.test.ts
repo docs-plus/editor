@@ -4,6 +4,9 @@ import type { JSONContent } from "@tiptap/core";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 
+import { FastTableOfContents } from "@/extensions/table-of-contents/fast-table-of-contents";
+import { squattedClock } from "@/lib/sync/overlap-verify";
+
 import {
   type CollabEditorFixture,
   createCollabEditor,
@@ -257,5 +260,64 @@ describe("two windows typing first into one empty paragraph", () => {
     }
     expectConverged(sites);
     expect(["😀👍🏽xé🎉🙂", "é🎉🙂😀👍🏽x"]).toContain(bodyText(sites.a));
+  });
+});
+
+describe("two windows' first edits racing for the title's id (#444)", () => {
+  /**
+   * Each window's first keystroke also gives the title its id (`id` and
+   * `data-toc-id`, two map entries at the window's first clocks). Hocus
+   * takes the window with the higher client id first, so the other's
+   * entries lose as they land and are collected; what one turn broadcasts
+   * goes out as one merged frame, which brings the losing window both the
+   * winning entries and its own, collected, before it saw the winner's.
+   * The live race hit this about 1 run in 10 (#441); here it is forced.
+   */
+  it("the window whose id write lost takes the broadcast for no squat, and shows each letter once", () => {
+    const schemaOf = createCollabEditor({ extensions: [FastTableOfContents] });
+    const { schema } = schemaOf;
+    schemaOf.destroy();
+    const origin = prosemirrorJSONToYDoc(schema, SEED, "default");
+    const [hocus, ...servers] = [0, 1, 2].map(() => {
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(origin));
+      return doc;
+    });
+    const sites = servers.map((server) =>
+      createCollabEditor({ server, extensions: [FastTableOfContents] }),
+    );
+    open.push(...sites);
+    const first = sites.map((site, index) => {
+      const title = site.editor.state.doc.child(0);
+      site.editor.commands.setTextSelection(title.nodeSize + 1);
+      const sent: Uint8Array[] = [];
+      const listen = (update: Uint8Array) => sent.push(update);
+      servers[index].on("update", listen);
+      press(site, WORDS[index][0]);
+      servers[index].off("update", listen);
+      return Y.mergeUpdates(sent);
+    });
+    const id = (index: number) => sites[index].client.clientID;
+    const [winner, loser] = id(0) > id(1) ? [0, 1] : [1, 0];
+    // The title id went in with the first keystroke.
+    expect(sites[loser].editor.state.doc.child(0).attrs.id).toBeString();
+
+    const broadcast: Uint8Array[] = [];
+    hocus.on("update", (update: Uint8Array) => broadcast.push(update));
+    Y.applyUpdate(hocus, first[winner]);
+    Y.applyUpdate(hocus, first[loser]);
+    const frame = Y.mergeUpdates(broadcast);
+
+    const own = sites[loser].client;
+    expect(squattedClock(own, frame, new Map())).toBeNull();
+    Y.applyUpdate(servers[loser], frame, "wire");
+    expect(own.clientID).toBe(id(loser));
+    expect(bodyText(sites[loser])).toHaveLength(2);
+    expect(new Set(bodyText(sites[loser]))).toEqual(
+      new Set([WORDS[0][0], WORDS[1][0]]),
+    );
+    expect(sites[loser].editor.state.doc.child(0).attrs.id).toBe(
+      sites[winner].editor.state.doc.child(0).attrs.id,
+    );
   });
 });
