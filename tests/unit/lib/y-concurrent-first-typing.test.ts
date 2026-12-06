@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import type { JSONContent } from "@tiptap/core";
-import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
+import {
+  absolutePositionToRelativePosition,
+  prosemirrorJSONToYDoc,
+  relativePositionToAbsolutePosition,
+} from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 
 import { FastTableOfContents } from "@/extensions/table-of-contents/fast-table-of-contents";
@@ -64,7 +68,11 @@ interface Sites {
 
 const open: CollabEditorFixture[] = [];
 
-function twoSites(): Sites {
+/**
+ * `first`: whose word Yjs puts first when both type into one spot at once
+ * (the lower client id goes left). Random when not given.
+ */
+function twoSites({ first }: { first?: "a" | "b" } = {}): Sites {
   const origin = prosemirrorJSONToYDoc(SCHEMA, SEED, "default");
   const servers = [new Y.Doc(), new Y.Doc()];
   for (const server of servers) {
@@ -72,6 +80,10 @@ function twoSites(): Sites {
   }
   const [a, b] = servers.map((server) => createCollabEditor({ server }));
   open.push(a, b);
+  if (first) {
+    a.client.clientID = first === "a" ? 1 : 2;
+    b.client.clientID = first === "a" ? 2 : 1;
+  }
   for (const site of [a, b]) {
     // The caret into the empty paragraph, past the title.
     const title = site.editor.state.doc.child(0);
@@ -128,12 +140,17 @@ function isInterleaving(text: string, a: string, b: string): boolean {
   return reach[b.length];
 }
 
-/** Both windows and both Yjs copies hold the same body. */
+/** Both windows, both Yjs copies and both servers hold the same body. */
 function expectConverged({ a, b, cross }: Sites): void {
   cross();
   cross();
   expect(body(a)).toEqual(body(b));
   expect(a.fragment.toString()).toBe(b.fragment.toString());
+  for (const site of [a, b]) {
+    expect(site.server.getXmlFragment("default").toString()).toBe(
+      site.fragment.toString(),
+    );
+  }
   expect(a.errors).toEqual([]);
   expect(b.errors).toEqual([]);
 }
@@ -320,4 +337,219 @@ describe("two windows' first edits racing for the title's id (#444)", () => {
       sites[winner].editor.state.doc.child(0).attrs.id,
     );
   });
+});
+
+/**
+ * An inline node added in or next to one window's text (#445). y-tiptap
+ * wrote it by rewriting the block's first Yjs text with the text before
+ * the node and deleting the rest, so a keystroke crossing it in a deleted
+ * text was lost, and two windows splitting at once doubled what both
+ * moved. The patch inserts the node between the texts at a boundary and
+ * splits only the text it lands in (`alignInlineChildren`).
+ */
+describe("an inline node added in or next to one window's text", () => {
+  const start = (site: CollabEditorFixture) =>
+    site.editor.state.doc.child(0).nodeSize + 1;
+  /** The body's text, with `|` for each hard break (one position each). */
+  const inline = (site: CollabEditorFixture) =>
+    (body(site).content ?? [])
+      .map((node) => (node.type === "hardBreak" ? "|" : (node.text ?? "")))
+      .join("");
+  /** Where `word` starts (or ends) in the body. */
+  const at = (site: CollabEditorFixture, word: string, end = false) =>
+    start(site) + inline(site).indexOf(word) + (end ? word.length : 0);
+  const breakAt = (site: CollabEditorFixture, pos: number) => {
+    site.editor.commands.setTextSelection(pos);
+    site.editor.commands.setHardBreak();
+  };
+  const typeAt = (site: CollabEditorFixture, pos: number, char: string) => {
+    site.editor.commands.setTextSelection(pos);
+    press(site, char);
+  };
+  /** The Yjs texts and elements in the body, in order. */
+  const yChildren = (site: CollabEditorFixture) =>
+    (site.fragment.get(1) as Y.XmlElement).toArray();
+
+  /**
+   * A typed `quick` and B typed `brown`, one Yjs text each, in both orders:
+   * `check` runs once with `quick` first and once with `brown` first.
+   */
+  function twoTexts(check: (sites: Sites, text: string) => void): void {
+    for (const first of ["a", "b"] as const) {
+      const sites = twoSites({ first });
+      typeCrossing(sites, { crossEach: false });
+      sites.cross();
+      const words = first === "a" ? [...WORDS] : [...WORDS].reverse();
+      expect(yChildren(sites.a).map((y) => y.toString())).toEqual(words);
+      check(sites, words.join(""));
+      for (const site of open.splice(0)) site.destroy();
+    }
+  }
+
+  /** A typed all of `text` into one Yjs text that both windows hold. */
+  function oneText(text: string): Sites {
+    const sites = twoSites();
+    for (const char of text) press(sites.a, char);
+    sites.cross();
+    expect(yChildren(sites.b).map((y) => y.toString())).toEqual([text]);
+    return sites;
+  }
+
+  it("keep a keystroke crossing a hard break added between the two texts", () => {
+    twoTexts((sites, text) => {
+      const { a, b } = sites;
+      breakAt(a, start(a) + 5);
+      typeAt(b, at(b, "brown", true), "!");
+      expectConverged(sites);
+      expect(inline(a)).toBe(
+        text === "quickbrown" ? "quick|brown!" : "brown!|quick",
+      );
+      // The break went in between the texts; neither was rewritten.
+      expect(yChildren(a).map((y) => y.toString())).toEqual(
+        inline(a)
+          .split(/(\|)/)
+          .map((part) => (part === "|" ? "<hardbreak></hardbreak>" : part)),
+      );
+    });
+  });
+
+  it("keep a keystroke crossing a hard break added inside the other window's text", () => {
+    twoTexts((sites, text) => {
+      const { a, b } = sites;
+      breakAt(a, at(a, "brown") + 2);
+      typeAt(b, at(b, "brown", true), "!");
+      expectConverged(sites);
+      // Only `brown` is split, and only its shorter side, `br`, moves.
+      expect(inline(a)).toBe(text.replace("brown", "br|own!"));
+    });
+  });
+
+  it("keep each word once when both windows add a hard break at their caret at once", () => {
+    twoTexts((sites, text) => {
+      const { a, b } = sites;
+      breakAt(a, at(a, "quick", true));
+      breakAt(b, at(b, "brown", true));
+      expectConverged(sites);
+      expect(inline(a)).toBe(
+        text.replace("quick", "quick|").replace("brown", "brown|"),
+      );
+    });
+  });
+
+  it("keep a keystroke crossing the delete of a hard break", () => {
+    const deleteBreakWhileBTypes = (sites: Sites) => {
+      const { a, b } = sites;
+      const pos = start(a) + inline(a).indexOf("|");
+      a.editor.commands.setTextSelection({ from: pos, to: pos + 1 });
+      a.editor.commands.deleteSelection();
+      typeAt(b, at(b, "brown", true), "!");
+      expectConverged(sites);
+    };
+    // Between the two windows' texts.
+    twoTexts((sites, text) => {
+      breakAt(sites.a, start(sites.a) + 5);
+      sites.cross();
+      deleteBreakWhileBTypes(sites);
+      expect(inline(sites.a)).toBe(text.replace("brown", "brown!"));
+    });
+    // Between two texts of one window's (upstream wrote the second into
+    // the first and deleted it).
+    const sites = twoSites();
+    for (const char of "quick") press(sites.a, char);
+    sites.a.editor.commands.setHardBreak();
+    for (const char of "brown") press(sites.a, char);
+    sites.cross();
+    deleteBreakWhileBTypes(sites);
+    expect(inline(sites.a)).toBe("quickbrown!");
+  });
+
+  it("keep each letter once when both windows split one text at once", () => {
+    // Upstream's own rewrite (before #441): each split moved everything
+    // after it, so both moved `wn` (`quickbrownwn`).
+    const sites = oneText("quickbrown");
+    breakAt(sites.a, start(sites.a) + 2);
+    breakAt(sites.b, start(sites.b) + 8);
+    expectConverged(sites);
+    expect(inline(sites.a)).toBe("qu|ickbro|wn");
+  });
+
+  it("keep a keystroke crossing a hard break added inside one text", () => {
+    for (const [offset, expected] of [
+      [2, "qu|ickbrown!"],
+      // The shorter side moves. A keystroke typed after letters that moved
+      // stays with the letters left behind, as upstream: kept, not lost.
+      [5, "quick!|brown"],
+      [7, "quickbr!|own"],
+    ] as const) {
+      const sites = oneText("quickbrown");
+      breakAt(sites.a, start(sites.a) + offset);
+      typeAt(sites.b, start(sites.b) + 10, "!");
+      expectConverged(sites);
+      expect(inline(sites.a)).toBe(expected);
+      for (const site of open.splice(0)) site.destroy();
+    }
+  });
+
+  it("lose and double nothing on any schedule of keystrokes, hard breaks and crossings", () => {
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const rng = seededRng(seed);
+      const sites = twoSites();
+      const windows = [sites.a, sites.b];
+      // Each window's caret, kept as a Yjs position across remote changes.
+      // The editor's own restore can leave it a place early after a remote
+      // break before it (upstream's `recoverSelectionEndpoint`), putting it
+      // inside a text it was never in.
+      const caretOf = (site: CollabEditorFixture) =>
+        absolutePositionToRelativePosition(
+          site.editor.state.selection.from,
+          site.fragment,
+          site.binding()?.mapping ?? new Map(),
+        );
+      const carets = windows.map(caretOf);
+      const act = (side: number, edit: (site: CollabEditorFixture) => void) => {
+        const site = windows[side];
+        const pos = relativePositionToAbsolutePosition(
+          site.client,
+          site.fragment,
+          carets[side],
+          site.binding()?.mapping ?? new Map(),
+        );
+        if (pos !== null) site.editor.commands.setTextSelection(pos);
+        edit(site);
+        carets[side] = caretOf(site);
+      };
+      const typed = [0, 0];
+      const breaks = [0, 0];
+      while (typed[0] < WORDS[0].length || typed[1] < WORDS[1].length) {
+        const op = randInt(rng, 0, 4);
+        if (op === 4) {
+          sites.cross();
+          continue;
+        }
+        const side = op % 2;
+        if (op >= 2) {
+          if (breaks[side] < 2) {
+            act(side, (site) => site.editor.commands.setHardBreak());
+            breaks[side] += 1;
+          }
+          continue;
+        }
+        if (typed[side] === WORDS[side].length) continue;
+        act(side, (site) => press(site, WORDS[side][typed[side]]));
+        typed[side] += 1;
+      }
+      expectConverged(sites);
+      // Every letter and break once. Not always in typing order: a split
+      // moves letters to a new text, and a keystroke crossing it that was
+      // typed after them stays with the letters left behind.
+      const text = inline(sites.a);
+      const expected = WORDS.join("") + "|".repeat(breaks[0] + breaks[1]);
+      expect({ seed, text, sorted: [...text].sort().join("") }).toEqual({
+        seed,
+        text,
+        sorted: [...expected].sort().join(""),
+      });
+      for (const site of open.splice(0)) site.destroy();
+    }
+  }, 30_000);
 });

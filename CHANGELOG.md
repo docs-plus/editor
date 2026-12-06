@@ -91,6 +91,82 @@ working; this is a compatibility guarantee, not a rollback procedure: see
   1400 and 900 px) are in `docs/design/t3-appearance-chevron-side/`. No
   code changes.
 
+### Fix: a hard break added next to another window's text keeps its keystrokes (#445)
+
+#### Fixed
+
+- **Keystrokes lost or words doubled around a hard break.** In a
+  paragraph two windows typed into first (it holds one Yjs text per
+  window, #436), a hard break one window added at the boundary or inside
+  the other's word lost a keystroke the other typed at the same moment,
+  and both windows adding a break at once doubled a word
+  (`quickbrownbrown`). In any paragraph, two breaks added at once inside
+  one text could double letters (`quickbrownwn`, upstream y-tiptap), and
+  deleting a hard break lost a keystroke typed after it at the same
+  moment.
+  - Cause, in `@tiptap/y-tiptap`: when a paragraph's inline nodes
+    changed, the sync rewrote its first Yjs text with the text before the
+    node and deleted the rest. A keystroke crossing that landed in a
+    deleted text, and two windows splitting one text each moved
+    everything after their split.
+  - The y-tiptap patch's `alignInlineChildren` replaces `alignTextRuns`
+    (#436). It compares the paragraph's characters and inline nodes with
+    its Yjs texts and elements from both ends and writes the one changed
+    range in place. A break at a boundary goes in between the texts. One
+    inside a text splits only that text and moves its shorter side to a
+    new text, so two splits on either side of its middle move nothing
+    twice. Deleting a break leaves both texts, and no text is deleted.
+    Paragraphs whose children already line up (plain typing) keep
+    upstream's path, and the walk is linear in the paragraph's length:
+    adding a break to a paragraph of 2,000 children costs about 0.1–0.3
+    ms more, and typing into two texts of 50,000 characters is faster.
+  - Editor chunk group +1,085 B gz (y-tiptap's sync plugin is eager;
+    ledger line in `scripts/check-editor-chunk-size.ts`, measured with
+    clean builds on `main` at dd1bf8f: 410,208 → 411,293 B).
+- Tests: `tests/e2e/concurrent-first-typing.spec.ts` adds a race where
+  both windows press Shift+Enter after their word at once and type on;
+  every letter and both breaks must land once in both editors, both Yjs
+  copies and on the server. Before the fix it doubled a word in 20 of 20
+  runs (`alphabravo|xybravo|zw`); after it, 20 of 20 pass. A second
+  block in `tests/unit/lib/y-concurrent-first-typing.test.ts`
+  crosses updates headless for each reproduction in #445 (a break between
+  the two texts or inside the other window's with a crossing keystroke,
+  both windows adding a break at once, two splits of one text at offsets
+  2 and 8), a break deleted under a crossing keystroke, and 300 seeded
+  schedules of keystrokes, breaks and crossings; each fails on the patch
+  before this fix. The convergence check now also compares both servers.
+  `tests/unit/ci/tiptap-patches.test.ts` checks the new markers in both
+  builds and that `alignTextRuns` is gone.
+
+#### Known gaps
+
+- Two windows splitting one text on the same side of its middle at the
+  same moment still double the letters between their splits: a split
+  moves characters to a new Yjs text, and no choice each window makes
+  alone of which side to move avoids both moving the same ones. Three or
+  more windows splitting one text at once always double, since two of
+  them are on the same side. How often two windows hit it depends on the
+  workload: 1–2 in 2,000 seeded schedules with the editor's caret restore,
+  but 131 in 2,000 with random carets and deletes mixed in (review of
+  this PR). Letters are doubled, never lost (`main` loses keystrokes in
+  most of those schedules). Closing it for good means storing breaks as
+  embeds inside the Y.XmlText, a document format change.
+- A keystroke crossing a split, typed after letters that move, stays with
+  the letters left behind: kept, not lost, as upstream. A concurrent
+  delete or mark on the moved side is undone the same way (a deleted `w`
+  comes back; a bold on `own` is lost), because the other window's edit
+  hits the old letters, not the moved copies. `main` does the same.
+- A text is never deleted, only emptied, so repeated break, select-all,
+  delete and retype cycles leave empty Y.XmlText children (1,000 cycles:
+  1,001 children, a keystroke 0.25 ms instead of 0.11 ms). Cleaning them
+  up safely needs care: deleting a text a lagging peer still types into
+  brings the lost keystroke back.
+- Found, not fixed (#470): a collaborator's hard break earlier in your
+  paragraph moves your next keystroke one place early, with no
+  concurrency needed. Yjs resolves the caret right, but upstream
+  y-tiptap's `recoverSelectionEndpoint` replaces it when the caret's
+  offset in its block changed. `main` does the same.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
