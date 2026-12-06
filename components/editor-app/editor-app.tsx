@@ -17,6 +17,7 @@ import {
   SkeletonDocument,
   SkeletonEditorBody,
 } from "@/components/app-skeleton";
+import { useSandboxDocLinks } from "@/components/editor-app/use-sandbox-doc-links";
 import { FindLoader } from "@/components/find/find-loader";
 import { PageFrame } from "@/components/prefs/page-frame";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
@@ -175,6 +176,13 @@ export function EditorApp({ intro }: EditorAppProps) {
     updateTabTitle,
   } = useSyncedTabs();
   const ready = usePseudoLocaleReady() && tabsReady;
+  // `?doc=` links: on load and when followed in a document (§4.8).
+  const linkHost = useSandboxDocLinks({
+    ready: tabsReady,
+    tabs,
+    activeTabId,
+    switchTab,
+  });
 
   const [playgroundRegenerateTrigger, setPlaygroundRegenerateTrigger] =
     useState(0);
@@ -316,6 +324,7 @@ export function EditorApp({ intro }: EditorAppProps) {
             readOnlyReason={readOnly ? "reading" : null}
             outlineOverlay={outlineOverlay}
             onCopyToNewDocument={copyToNewTab}
+            linkHost={linkHost}
           />
         )}
       </PageFrame>
