@@ -79,7 +79,13 @@ test.describe("library route", () => {
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).not.toMatch(/twitter|twimg|googletagmanager|x\.com/);
     const connect = policy.match(/connect-src ([^;]*)/)?.[1] ?? "";
-    expect(connect).not.toContain(HOCUS.replace(/^ws:\/\//, ""));
+    // Only sharing (W10) may reach a Hocus server, its share socket: in
+    // dev and CI that's the sandbox's server, so the flag decides.
+    if (process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1") {
+      expect(connect).toContain(HOCUS);
+    } else {
+      expect(connect).not.toContain(HOCUS.replace(/^ws:\/\//, ""));
+    }
     expect(library.headers()["referrer-policy"]).toBe("no-referrer");
 
     const sandbox = await request.get("/");
