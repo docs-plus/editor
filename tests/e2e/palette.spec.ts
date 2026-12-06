@@ -470,6 +470,212 @@ test.describe("action palette", () => {
     });
   }
 
+  test("every key typed while the chunk lands reaches the search (#476)", async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "CPU throttling needs CDP");
+    const search = page.getByPlaceholder("Search actions…");
+    const open = await slowOpen(page);
+    await page.keyboard.type("Bo");
+    // A slow device: the palette renders over several frames once its
+    // chunk lands, and keys typed meanwhile must neither be lost nor run
+    // the unfiltered list's first row.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const served = open.land();
+    let typed = "Bo";
+    let after = 0;
+    while (after < 3) {
+      await page.keyboard.press("x");
+      typed += "x";
+      if ((await page.locator(PALETTE).count()) > 0) after += 1;
+      expect(typed.length).toBeLessThan(400);
+    }
+    await served;
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await expect(search).toBeFocused({ timeout: PALETTE_FIRST_OPEN_MS });
+    await expect(search).toHaveValue(typed);
+    expect(await html(page)).toBe(open.before);
+  });
+
+  test("Option and AltGr characters are part of the query (#476)", async ({
+    page,
+  }) => {
+    const search = page.getByPlaceholder("Search actions…");
+    const open = await slowOpen(page);
+    await page.keyboard.type("a");
+    // AltGr+E on a European layout: Control and Alt are both down.
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "€",
+          code: "KeyE",
+          ctrlKey: true,
+          altKey: true,
+          modifierAltGraph: true,
+          bubbles: true,
+          cancelable: true,
+        } as KeyboardEventInit),
+      ),
+    );
+    await page.keyboard.type("b");
+    await open.land();
+    await expect(search).toHaveValue("a€b", { timeout: PALETTE_FIRST_OPEN_MS });
+    expect(await html(page)).toBe(open.before);
+  });
+
+  /** A synthetic `keydown` on the editor, for keys Playwright can't press. */
+  const keydown = (page: Page, init: Record<string, string | number>) =>
+    page.locator(".tiptap").evaluate(
+      (node, options) =>
+        node.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            ...(options as KeyboardEventInit),
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      init,
+    );
+  /**
+   * Local input that drops a pending open after "za" was typed: the "za"
+   * goes back into the document at the caret, before the input's own
+   * effect, and "hello" typed next follows. A cancel never loses a key.
+   */
+  const GIVES_BACK: {
+    name: string;
+    act: (page: Page) => Promise<unknown>;
+    after: RegExp;
+  }[] = [
+    {
+      name: "ArrowLeft",
+      act: (page) => page.keyboard.press("ArrowLeft"),
+      after: /gamma deltazhelloa</,
+    },
+    {
+      name: "Shift+Enter",
+      act: (page) => page.keyboard.press("Shift+Enter"),
+      after: /gamma deltaza<br[^>]*>hello</,
+    },
+    {
+      name: "Shift+Backspace",
+      act: (page) => page.keyboard.press("Shift+Backspace"),
+      after: /gamma deltazhello</,
+    },
+    {
+      name: "a dead key",
+      act: (page) => keydown(page, { key: "Dead", code: "Quote" }),
+      after: /gamma deltazahello</,
+    },
+    {
+      name: "IME input (keyCode 229)",
+      act: (page) => keydown(page, { key: "x", code: "KeyX", keyCode: 229 }),
+      after: /gamma deltazahello</,
+    },
+    {
+      name: "an edit without a key (paste, dictation)",
+      act: (page) =>
+        page.evaluate(() =>
+          (
+            window as Window & {
+              __tiptap_editor?: {
+                commands: { insertContent(text: string): boolean };
+              };
+            }
+          ).__tiptap_editor?.commands.insertContent("X"),
+        ),
+      after: /gamma deltazaXhello</,
+    },
+  ];
+  for (const { name, act, after } of GIVES_BACK) {
+    test(`${name} gives what a slow open held back to the document (#476)`, async ({
+      page,
+    }) => {
+      const open = await slowOpen(page);
+      await page.keyboard.type("za");
+      expect(await html(page)).toBe(open.before);
+      await act(page);
+      await expect.poll(() => html(page)).toMatch(/gamma deltaz/);
+      await page.keyboard.type("hello");
+      await open.land();
+      await expect(page.locator(".tiptap")).toBeFocused();
+      expect(await html(page)).toMatch(after);
+      expect(await open.mounts()).toBe(0);
+    });
+  }
+
+  test("Esc drops a slow open with what it held (#476)", async ({ page }) => {
+    const open = await slowOpen(page);
+    await page.keyboard.type("za");
+    await page.keyboard.press("Escape");
+    await page.keyboard.type("hello");
+    await open.land();
+    expect(await html(page)).toMatch(/gamma deltahello</);
+    expect(await open.mounts()).toBe(0);
+  });
+
+  test("moving focus into another text field drops a slow open (#476)", async ({
+    page,
+  }) => {
+    const open = await slowOpen(page);
+    await page.keyboard.type("za");
+    await page.evaluate(() => {
+      const input = document.createElement("input");
+      input.id = "outside-field";
+      document.body.append(input);
+    });
+    const field = page.locator("#outside-field");
+    await field.click();
+    await page.keyboard.type("hello");
+    await open.land();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("hello");
+    expect(await html(page)).toMatch(/gamma deltaza</);
+    expect(await open.mounts()).toBe(0);
+  });
+
+  test("a slow open says it is opening, once (#476)", async ({ page }) => {
+    const open = await slowOpen(page);
+    await page.keyboard.type("bo");
+    await expect(
+      page.getByRole("status").getByText("Opening actions…"),
+    ).toBeAttached();
+    await open.land();
+    await expect(page.getByPlaceholder("Search actions…")).toHaveValue("bo", {
+      timeout: PALETTE_FIRST_OPEN_MS,
+    });
+  });
+
+  test("a failed slow open gives what it held back to the document (#476)", async ({
+    page,
+  }) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const restore = await interceptChunk(
+      page,
+      CHUNK_MARKERS.palette,
+      async (route) => {
+        await held;
+        await route.abort();
+      },
+    );
+    await openDoc(page);
+    await page.keyboard.press("Alt+Slash");
+    await page.keyboard.type("za");
+    release();
+    await expect(
+      page.getByText("Couldn’t open actions", { exact: false }).first(),
+    ).toBeAttached({ timeout: PALETTE_FIRST_OPEN_MS });
+    await expect.poll(() => html(page)).toMatch(/gamma deltaza</);
+    await expect(page.locator(".tiptap")).toBeFocused();
+    await page.keyboard.type("hello");
+    expect(await html(page)).toMatch(/gamma deltazahello</);
+    await restore();
+  });
+
   test("a collaborator's edit while the palette loads keeps the open (#476)", async ({
     page,
     browser,
