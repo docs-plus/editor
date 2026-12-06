@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a collaborator's hard break before your caret no longer moves your next keystroke (#493)
+
+#### Fixed
+
+- **A collaborator's Shift+Enter earlier in your paragraph moved your
+  next keystroke one place early** (#470): with your caret at the end of
+  `quickbrown` and a break added after `qu`, typing `!` gave
+  `qu⏎ickbrow!n`. A hard break (or a smart chip) takes a position but no
+  text, and y-tiptap's selection recovery took the caret's new offset for
+  a misplaced one and put it back at its old offset in the paragraph. A
+  break near the end of the paragraph also moved the caret before it.
+  The y-tiptap patch now keeps the caret's (and a selection's) offset in
+  the paragraph's text whenever only inline nodes moved in it
+  (`placeByTextOffset`). Upstream has the same bug; the report is ready
+  to file in `docs/upstream/y-tiptap-hard-break-caret.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 280 B gz (y-tiptap's sync
+plugin is eager), measured with clean builds and recorded in the D23
+ledger (`EDITOR_CHUNK_LEDGER_BYTES` 24,018 → 24,298 B).
+
 ### Added: W10's retry test and the first share's backup reminder (#486)
 
 #### Added
