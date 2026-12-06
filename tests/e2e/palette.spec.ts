@@ -313,6 +313,193 @@ test.describe("action palette", () => {
     expect(early).toEqual([]);
   });
 
+  /**
+   * #476: a slow network holds the palette's chunk until `release()`. What
+   * is typed after Alt+/ meanwhile is the palette's query, never text in
+   * the document; Esc or any other local input drops the open instead.
+   * `mounts()` counts the palette's DOM insertions (two per open under
+   * `next dev`'s strict mode).
+   */
+  async function slowOpen(page: Page) {
+    await page.addInitScript((selector: string) => {
+      const w = window as Window & { __paletteMounts?: number };
+      w.__paletteMounts = 0;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (
+              node instanceof Element &&
+              (node.matches(selector) || node.querySelector(selector))
+            ) {
+              w.__paletteMounts = (w.__paletteMounts ?? 0) + 1;
+            }
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    }, PALETTE);
+    const palette = await holdChunk(page, CHUNK_MARKERS.palette);
+    await openDoc(page);
+    const before = await html(page);
+    await page.keyboard.press("Alt+Slash");
+    return {
+      before,
+      mounts: () =>
+        page.evaluate(
+          () =>
+            (window as Window & { __paletteMounts?: number }).__paletteMounts,
+        ),
+      async land() {
+        const served = page.waitForResponse(
+          async (response) =>
+            response.url().includes("/_next/static/chunks/") &&
+            (await response.text()).includes(CHUNK_MARKERS.palette),
+        );
+        palette.release();
+        await served;
+        await palette.restore();
+      },
+    };
+  }
+
+  test("typing while a slow first open loads becomes its query (#476)", async ({
+    page,
+  }) => {
+    const search = page.getByPlaceholder("Search actions…");
+    const open = await slowOpen(page);
+    await page.keyboard.type("Bolx");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    // The chunk is held: nothing can have mounted.
+    await expect(page.locator(PALETTE)).toHaveCount(0);
+    expect(await html(page)).toBe(open.before);
+
+    await open.land();
+    await expect(search).toBeFocused({ timeout: PALETTE_FIRST_OPEN_MS });
+    await expect(search).toHaveValue("Bol");
+    // The best match is highlighted, as when typed into the open palette.
+    const highlighted = page.locator(
+      `${PALETTE} [cmdk-item][data-selected="true"]`,
+    );
+    await expect(highlighted).toHaveAttribute("data-action-id", "mark.bold");
+    // The caret is at the end of the query.
+    await page.keyboard.type("d");
+    await expect(search).toHaveValue("Bold");
+    await expect(highlighted).toHaveAttribute("data-action-id", "mark.bold");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".tiptap")).toBeFocused();
+    expect(await html(page)).toBe(open.before);
+  });
+
+  test("a slow first open with nothing typed opens with an empty search (#476)", async ({
+    page,
+  }) => {
+    const search = page.getByPlaceholder("Search actions…");
+    const open = await slowOpen(page);
+    await open.land();
+    await expect(search).toBeFocused({ timeout: PALETTE_FIRST_OPEN_MS });
+    await expect(search).toHaveValue("");
+  });
+
+  type EditorCommands = Window & {
+    __tiptap_editor?: {
+      commands: { undo(): boolean; toggleBold(): boolean };
+    };
+  };
+  /**
+   * Local input that drops a pending open, and what the document shows
+   * after it and "hello" typed next. Undo and the bold toggle also run as
+   * commands (the toolbar's and menus' path, no key involved): Yjs undo is
+   * a sync transaction, and a mark at the caret changes only stored marks.
+   */
+  const DROPS: {
+    name: string;
+    act: (page: Page) => Promise<unknown>;
+    after: RegExp;
+  }[] = [
+    {
+      name: "ArrowLeft",
+      act: (page) => page.keyboard.press("ArrowLeft"),
+      after: /gamma delthelloa/,
+    },
+    {
+      name: "Escape",
+      act: (page) => page.keyboard.press("Escape"),
+      after: /gamma deltahello/,
+    },
+    {
+      name: "Mod+Z",
+      act: (page) => page.keyboard.press("ControlOrMeta+z"),
+      after: /^(?![\s\S]*alpha beta gamma delta)[\s\S]*hello/,
+    },
+    {
+      name: "undo from a command",
+      act: (page) =>
+        page.evaluate(() =>
+          (window as EditorCommands).__tiptap_editor?.commands.undo(),
+        ),
+      after: /^(?![\s\S]*alpha beta gamma delta)[\s\S]*hello/,
+    },
+    {
+      name: "bold toggled at the caret from a command",
+      act: (page) =>
+        page.evaluate(() =>
+          (window as EditorCommands).__tiptap_editor?.commands.toggleBold(),
+        ),
+      after: /gamma delta<strong>hello<\/strong>/,
+    },
+  ];
+  for (const { name, act, after } of DROPS) {
+    test(`${name} drops a slow first open; what follows goes into the document (#476)`, async ({
+      page,
+    }) => {
+      const editor = page.locator(".tiptap");
+      const open = await slowOpen(page);
+      await act(page);
+      await page.keyboard.type("hello");
+      await open.land();
+      await expect(editor).toBeFocused();
+      expect(await html(page)).toMatch(after);
+      expect(await open.mounts()).toBe(0);
+      // This Alt+/ opens it with an empty search. Had the dropped open
+      // still been pending, Alt+/ would have closed it instead, so no wait
+      // for a palette that might land later is needed.
+      await openPalette(page);
+      await expect(page.getByPlaceholder("Search actions…")).toHaveValue("");
+      await page.keyboard.press("Escape");
+      await expect(editor).toBeFocused();
+    });
+  }
+
+  test("a collaborator's edit while the palette loads keeps the open (#476)", async ({
+    page,
+    browser,
+  }) => {
+    const docId = `palette-remote-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const palette = await holdChunk(page, CHUNK_MARKERS.palette);
+    const mine = new EditorPage(page);
+    await mine.goto(docId);
+    await mine.waitForSync();
+    await typeInNewParagraphAtEnd(page, "alpha beta");
+
+    const context = await browser.newContext();
+    const other = await context.newPage();
+    const theirs = new EditorPage(other);
+    await theirs.goto(docId);
+    await theirs.waitForSync();
+    await expect(other.locator(".tiptap")).toContainText("alpha beta");
+
+    await page.keyboard.press("Alt+Slash");
+    await typeInNewParagraphAtEnd(other, "from a collaborator");
+    await expect(page.locator(".tiptap")).toContainText("from a collaborator");
+
+    palette.release();
+    await expect(page.getByPlaceholder("Search actions…")).toBeFocused({
+      timeout: PALETTE_FIRST_OPEN_MS,
+    });
+    await palette.restore();
+    await context.close();
+  });
+
   test("leaves Alt+/ to other text fields", async ({ page }) => {
     await openDoc(page);
     await page.evaluate(() => {

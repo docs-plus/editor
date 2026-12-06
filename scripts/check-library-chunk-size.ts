@@ -169,8 +169,11 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   `deploy/production.env`. Clean builds on `main` at 92cbe06: the library
  *   and comments on 122,720 B (the budget), production's flags 122,799 B.
  *   From here CI measures this fence with production's flags.
+ * - #492 (keys typed while the palette loads): +3 B. The palette host's
+ *   pending-open listener is shared with the library's editor host.
+ *   Production's flags, CI's clean build: 122,799 → 122,802 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_658;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;

@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: typing while a slow palette open loads goes to its search (#492)
+
+#### Fixed
+
+- **A slow first Alt+/ no longer splits keystrokes** (#476): while the
+  palette's chunks load, what the writer types (and Backspace) is kept
+  for its search, never put in the document, and the best match is
+  highlighted once it opens; Enter typed before then is dropped, so
+  nothing runs unseen. Esc drops the open, and so does any other local
+  input, which does what it normally does: a caret move, a shortcut, a
+  click, a paste, IME input, an undo or redo, or a mark toggled at the
+  caret. The palette never lands later and takes focus mid-word. A
+  collaborator's edit keeps the open.
+- **Editor chunk ledger:** +357 B gz with production's flags, +352 B in the
+  default build (`EDITOR_CHUNK_LEDGER_BYTES` 26,091,
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,221); the library chunk +3 B
+  with production's flags (`LIBRARY_CHUNK_LEDGER_BYTES` 101,658).
+
 ### Added: bundle fences on the build production ships (#491)
 
 #### Added

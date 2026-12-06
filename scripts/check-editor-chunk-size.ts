@@ -538,8 +538,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   builds on `main` at 92cbe06: default +33,802 B (411,690 B gz),
  *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
  *   24,018 + 1,716 = 25,734. From here CI measures both builds.
+ * - Typing while a slow palette open loads (#476,
+ *   `t3/fix-palette-slow-load-focus`): +357 B. `CommandPaletteHost`
+ *   (eager) renders a Suspense fallback that, while the palette's chunks
+ *   load, keeps what the writer types for the palette's search (never the
+ *   document), and drops the open on Esc, a caret move or any other local
+ *   input (an undo or redo, a mark toggled at the caret), so the palette
+ *   never lands later and takes keys meant for the text. Clean builds on
+ *   `main` at 1207a20: production's flags +41,018 → +41,375 B (418,906 →
+ *   419,263 B gz), P = 357; default +33,802 → +34,154 B (411,690 →
+ *   412,042 B gz), D = 352. 25,734 + 357 = 26,091.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 25_734;
+export const EDITOR_CHUNK_LEDGER_BYTES = 26_091;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -558,9 +568,10 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
- * all P.
+ * all P. Since: #476's typed-ahead palette search, 357 − 352 = +5 B
+ * (7,221).
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_216;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_221;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {
