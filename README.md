@@ -220,6 +220,7 @@ Production's server settings are the `env` blocks in `ecosystem.config.cjs`
 | `WS_CONNECTION_LIMIT`, `WS_SOCKETS_PER_IP`, `MAX_WS_SOCKETS` | 10, 30, 5000 | Connection limits. |
 | `DOC_CREATION_RATE_LIMIT`, `MAX_TOTAL_DOCUMENTS` | 10/h, 2000 | Document creation limits. |
 | `RETENTION_DAYS`, `TOMBSTONE_RETENTION_DAYS` | 30, 90 | Idle documents are deleted and tombstoned; tombstones outlive offline copies. |
+| `PURGE_KEEP_DOCUMENTS` | none | Comma-separated exact document names the retention purge never deletes or tombstones (at most 64; invalid entries are ignored and logged). Production keeps the showcase (`editor-purge` env); `bun run seed:showcase --print-ids` prints a namespace's list. |
 | `CLOSED_RETENTION_DAYS` | 7 | Days a closed tab stays restorable; the daily retention purge (with `PURGE_MODE=on`) then deletes and tombstones it. Production sets it in the shared `storageEnv`. |
 | `CLOSED_DOCUMENTS_LIST` | on | `0` turns off the Recently closed list (`GET /api/documents/closed`); restore keeps working. |
 | `HOCUS_LOGGER`, `HOCUS_THROTTLE`, `HOCUS_REDIS` | on, on, off | Optional Hocuspocus extensions. |

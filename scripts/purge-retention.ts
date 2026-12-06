@@ -14,6 +14,7 @@ import {
   bootstrapDocumentActivityTable,
   countExpiredTombstones,
   countStaleDocuments,
+  findKeptStaleDocuments,
   findStaleDocuments,
   purgeStaleDocuments,
   purgeTombstones,
@@ -27,6 +28,11 @@ import {
   RETENTION_DAYS,
   TOMBSTONE_RETENTION_DAYS,
 } from "../lib/security/guardrail-config";
+import {
+  EMPTY_KEEP,
+  type PurgeKeepList,
+  parsePurgeKeepDocuments,
+} from "../lib/security/purge-keep";
 import {
   type AssetSweepReport,
   sweepShareAssets,
@@ -93,6 +99,8 @@ interface PurgeOptions {
   closedRetentionDays?: number;
   batchSize?: number;
   nowMs?: number;
+  /** Names never deleted or tombstoned (`PURGE_KEEP_DOCUMENTS`). */
+  keep?: ReadonlySet<string>;
 }
 
 function cutoffs(options: PurgeOptions) {
@@ -113,25 +121,35 @@ function cutoffs(options: PurgeOptions) {
 export function runRetentionPurge(
   db: Database,
   options: PurgeOptions = {},
-): { deletedCount: number; deletedNames: string[]; closedNames: string[] } {
+): {
+  deletedCount: number;
+  deletedNames: string[];
+  closedNames: string[];
+  /** Kept documents idle past the cutoff, which the purge left alone. */
+  keptNames: string[];
+} {
   bootstrapDocumentActivityTable(db);
   const { nowMs, documentCutoffMs, closedCutoffMs, tombstoneCutoffMs } =
     cutoffs(options);
+  const keep = options.keep ?? EMPTY_KEEP;
+  const keptNames = findKeptStaleDocuments(db, documentCutoffMs, keep);
   // Closed tabs first: they are past their restore window.
   const closed = purgeClosedDocuments(
     db,
     closedCutoffMs,
     options.batchSize,
     nowMs,
+    keep,
   );
   const result = purgeStaleDocuments(
     db,
     documentCutoffMs,
     options.batchSize,
     nowMs,
+    keep,
   );
   purgeTombstones(db, tombstoneCutoffMs);
-  return { ...result, closedNames: closed.deletedNames };
+  return { ...result, closedNames: closed.deletedNames, keptNames };
 }
 
 const hasTable = (db: Database, name: string) =>
@@ -152,24 +170,30 @@ export function previewRetentionPurge(
   staleTotal: number;
   expiredTombstoneCount: number;
   wouldDeleteClosedNames: string[];
+  keptCount: number;
+  keptNames: string[];
 } {
   const { documentCutoffMs, closedCutoffMs, tombstoneCutoffMs } =
     cutoffs(options);
+  const keep = options.keep ?? EMPTY_KEEP;
   const hasActivity = hasTable(db, "document_activity");
   const wouldDeleteNames = hasActivity
-    ? findStaleDocuments(db, documentCutoffMs, options.batchSize)
+    ? findStaleDocuments(db, documentCutoffMs, options.batchSize, keep)
     : [];
   // The whole backlog: a run deletes at most one batch of it.
   const staleTotal = hasActivity
-    ? countStaleDocuments(db, documentCutoffMs)
+    ? countStaleDocuments(db, documentCutoffMs, keep)
     : 0;
+  const keptNames = hasActivity
+    ? findKeptStaleDocuments(db, documentCutoffMs, keep)
+    : [];
   const expiredTombstoneCount = hasTable(db, "document_tombstones")
     ? countExpiredTombstones(db, tombstoneCutoffMs)
     : 0;
   // The closed purge reads the stored tab lists from `documents`.
   const wouldDeleteClosedNames =
     hasTable(db, "document_closures") && hasTable(db, "documents")
-      ? findClosedDocumentsToPurge(db, closedCutoffMs)
+      ? findClosedDocumentsToPurge(db, closedCutoffMs, keep)
       : [];
   return {
     wouldDeleteCount: wouldDeleteNames.length,
@@ -177,6 +201,8 @@ export function previewRetentionPurge(
     staleTotal,
     expiredTombstoneCount,
     wouldDeleteClosedNames,
+    keptCount: keptNames.length,
+    keptNames,
   };
 }
 
@@ -324,9 +350,9 @@ function sweepAssets(db: Database): void {
  * The document purge. A failure is logged and fails the run, but share
  * expiry and the asset sweep still run after it: they don't depend on it.
  */
-function purgeDocuments(db: Database): void {
+function purgeDocuments(db: Database, keep: ReadonlySet<string>): void {
   try {
-    purgeWithBusyRetry(db);
+    purgeWithBusyRetry(db, keep);
   } catch (error) {
     logAbuseEvent("retention_purge_failed", {
       error: error instanceof Error ? error.message : String(error),
@@ -335,23 +361,42 @@ function purgeDocuments(db: Database): void {
   }
 }
 
-function purgeWithBusyRetry(db: Database): void {
+function purgeWithBusyRetry(db: Database, keep: ReadonlySet<string>): void {
+  const fields = (result: ReturnType<typeof runRetentionPurge>) => ({
+    deletedCount: result.deletedCount,
+    deletedNames: result.deletedNames,
+    closedNames: result.closedNames,
+    keptCount: result.keptNames.length,
+    keptNames: result.keptNames,
+  });
   try {
-    const result = runRetentionPurge(db);
-    logAbuseEvent("retention_purge_completed", {
-      deletedCount: result.deletedCount,
-      deletedNames: result.deletedNames,
-      closedNames: result.closedNames,
-    });
+    logAbuseEvent(
+      "retention_purge_completed",
+      fields(runRetentionPurge(db, { keep })),
+    );
   } catch (error) {
     if (!isSqliteBusyError(error)) throw error;
-    const retried = runRetentionPurge(db);
-    logAbuseEvent("retention_purge_completed_retry", {
-      deletedCount: retried.deletedCount,
-      deletedNames: retried.deletedNames,
-      closedNames: retried.closedNames,
-    });
+    logAbuseEvent(
+      "retention_purge_completed_retry",
+      fields(runRetentionPurge(db, { keep })),
+    );
   }
+}
+
+/**
+ * `PURGE_KEEP_DOCUMENTS`, with invalid or surplus entries logged
+ * (`retention_purge_keep_ignored`) and left out.
+ */
+export function readPurgeKeepList(
+  raw: string | undefined = process.env.PURGE_KEEP_DOCUMENTS,
+): PurgeKeepList {
+  const list = parsePurgeKeepDocuments(raw);
+  if (list.invalid.length || list.overLimit.length)
+    logAbuseEvent("retention_purge_keep_ignored", {
+      invalid: list.invalid,
+      overLimit: list.overLimit,
+    });
+  return list;
 }
 
 function runCli(): void {
@@ -365,6 +410,7 @@ function runCli(): void {
     return;
   }
 
+  const keep = readPurgeKeepList().names;
   const db = openSqlite({ busyTimeoutMs: 10_000 });
   try {
     if (mode === "dry-run") {
@@ -372,7 +418,8 @@ function runCli(): void {
         retentionDays: RETENTION_DAYS,
         closedRetentionDays: CLOSED_RETENTION_DAYS,
         tombstoneRetentionDays: TOMBSTONE_RETENTION_DAYS,
-        ...previewRetentionPurge(db),
+        keepListSize: keep.size,
+        ...previewRetentionPurge(db, { keep }),
         // The shares a run would end; it ends none.
         shareExpiry: runShareExpiry(db, { apply: false }),
         // What the share asset sweep would remove; it changes nothing.
@@ -392,7 +439,7 @@ function runCli(): void {
       return;
     }
     logAbuseEvent("retention_purge_backup_written", { backup });
-    purgeDocuments(db);
+    purgeDocuments(db, keep);
     // Before the sweep, so the images only expired shares held are swept
     // the same way as every other unlinked image.
     endShares(db);
