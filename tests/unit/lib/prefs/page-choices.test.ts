@@ -38,7 +38,7 @@ afterEach(() => {
 
 describe("page choices", () => {
   it("leaving classic says so on the pill, and Undo is the way back", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const { choices, announce, store, runtime } = await load();
     stop = runtime.startPrefsRuntime();
     choices.choosePageKnob("width", "wide");
@@ -79,7 +79,7 @@ describe("page choices", () => {
   });
 
   it("A− and A+ step the ladder; classic steps from 15 px", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const { choices, store } = await load();
     choices.stepPageTextSize(1);
     // 16 px is Default's own size, so no override is stored.
@@ -125,7 +125,7 @@ describe("page choices", () => {
   });
 
   it("stepping out of classic leaves the leaving-classic pill with Undo", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const { choices, announce } = await load();
     choices.stepTextSizeWithPill(-1);
     const notice = announce.getNotice();

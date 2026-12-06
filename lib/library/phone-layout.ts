@@ -37,7 +37,7 @@ const WIDTHS: readonly PageWidth[] = ["narrow", "standard", "wide", "full"];
 
 /** The page attributes on `<html>` the rule reads (`lib/prefs/boot-script`). */
 export interface PageAttributes {
-  /** `data-page-style`: `classic` keeps today's 648 px card. */
+  /** `data-page-style`: `classic` keeps the previous look's 648 px card. */
   readonly style?: string | null;
   /** `data-text-size`, in px; absent is the Default style's 16. */
   readonly textSize?: string | null;

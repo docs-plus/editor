@@ -289,12 +289,16 @@ test.describe("Home and End keys (#401)", () => {
 
       // B types earlier in A's line with the keyboard: B's caret is drawn
       // inside A's paragraph and splits A's text node, so neither A's DOM
-      // focus nor its positions stay as Shift+End left them.
+      // focus nor its positions stay as Shift+End left them. B types a
+      // zero-width space, so the line keeps its width: a visible letter
+      // could push the line's last word onto the next line whenever the
+      // line has no slack (it has none in the Default page look), and
+      // Shift+Home would then rightly stop at that next line's start.
       await caretAt(pageA, start + 6);
       await pageA.keyboard.press("Shift+End");
       const wrap2 = (await selection(pageA)).head;
       await caretAt(pageB, start + 3);
-      await pageB.keyboard.type("Y");
+      await pageB.keyboard.type("\u200B");
       await expect
         .poll(async () => (await selection(pageA)).head)
         .toBe(wrap2 + 1);

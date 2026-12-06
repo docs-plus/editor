@@ -24,7 +24,7 @@ export const DEFAULT_PAGE_WIDTH: PageWidth = "standard";
 export const OUTLINE_DOCK_EXTRA_PX = 302;
 /** The card's 3 rem padding on each side. */
 export const CARD_PADDING_REM = 6;
-/** Today's card, kept by `classic`: 648 + 302 docks at 950 px, as before. */
+/** The previous look's card, kept by `classic`: 648 + 302 docks at 950 px. */
 export const CLASSIC_CARD_PX = 648;
 
 /** What the card's width depends on; `null` is `classic`. */

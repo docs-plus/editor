@@ -22,6 +22,7 @@ import {
   isStorageAlmostFull,
   StorageEstimator,
 } from "@/lib/platform/web/library/storage-health";
+import { clearUnloadJournal } from "@/lib/platform/web/library/unload-journal";
 import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
 import type { LocksLike } from "@/lib/web-locks";
 
@@ -186,6 +187,8 @@ export async function deleteThisLibrary(
   onBlocked: () => void,
 ) {
   await closeLibrary();
+  // Closing saved every edit; unsaved copies of the documents go too.
+  clearUnloadJournal(localStore());
   // The deleter comes with the dialog's chunk (the only module that may
   // import it), never with the library's first load.
   const { deleteLibrary } = await import(

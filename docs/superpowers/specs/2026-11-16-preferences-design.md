@@ -50,7 +50,7 @@
 | **Settings surfaces** | **Desktop:** a Settings window (General · Page · Writing · Storage · Updates · About). **Web:** a Settings dialog with the same panes where they apply. **Both:** a Page popover from ⋯, palette entries for every setting, and no settings search. |
 | **Storage** | **Desktop:** one `meta('prefs')` row in main's SQLite, plus `doc_view`. **Web:** `tinydocy-theme`, new `tinydocy-ui` slots, `sessionStorage` for per-tab state, and `doc_view` in the library's IndexedDB. Never the Y.Doc. |
 | **First paint** | One boot script sets `<html>` attributes. CSS maps them to variables. Desktop allows the script by its CSP hash and feeds it main's snapshot through the preload. |
-| **Existing users** | Nothing they see changes until they choose. Browsers that used TinyDocy before keep **today's exact look** (internal state `classic`) and their explicit Light theme. New browsers and the desktop app get the new defaults. Two accessibility fixes are the only exceptions (§5.11, §5.12). |
+| **Existing users** | Browsers that used TinyDocy before keep their explicit Light theme. They kept **the previous exact look** (internal state `classic`) until the owner decision of 2026-12-06: they now get the new page look on their next visit unless they chose a page style or setting (§5.6 "As changed"). New browsers and the desktop app get the new defaults. |
 | **Editor chunk** | **Not +0 overall.** Page, appearance, spellcheck and reading mode add +0 B. The smart-quotes switch adds **≤ 150 B gz** for one input-rule gate, paid from the existing budget headroom. Q2 asks whether to accept that, or keep Typography always on in v1 and hold +0. |
 | **Owner questions** | 4 (§6) |
 
@@ -76,7 +76,7 @@
 6. **Instant apply, live preview.** There is no OK or Apply button. Open documents change as you click, in every window.
 7. **Presets over knobs, knobs never hidden.** Four named page styles set five knobs, and every knob stays reachable. Separate numeric line-height, gap or indent sliders are never offered.
 8. **Nothing changes on its own.** Width, size and font change only when you choose them. The outline only switches between docked and overlay as the window narrows, as it does today.
-9. **No visible change on upgrade.** Existing web visitors keep today's look until they pick something (§5.6).
+9. **No visible change on upgrade.** Existing web visitors kept the previous look until they picked something (§5.6). Superseded for the page look by the owner decision of 2026-12-06: returning browsers move to the new look once (§5.6 "As changed").
 10. **Cheap to apply.** Settings apply through CSS variables and `<html>` attributes, never by rebuilding editor plugins. No React subscription is added to the editor shell.
 
 ---
@@ -503,11 +503,11 @@ Library host (desktop, web library)        Sandbox
 - Changing a knob keeps the style's radio selected and adds "· Custom" to its label, with **[Reset to <style>]** beside it. Stored: the style name plus only the knobs that differ (§5.2).
 - Styles never change Appearance, contrast, motion or interface zoom. Those are about the person, not the page.
 - Styles are named by outcome, never by diagnosis. It is "High legibility", not "Dyslexia mode".
-- **The `classic` state** applies only to sandbox browsers that used TinyDocy before (§5.6).
+- **The `classic` state** applied to sandbox browsers that used TinyDocy before (§5.6). Since 2026-12-06 it applies only under the `classic-kept` marker, which nothing in the app writes yet (§5.6 "As changed").
   - It is **not a fifth style**. No radio is checked, and a line above the styles reads: **"You're using the previous look. Choose a style or change a setting to switch."**
   - The Text size stepper shows 15 px (A+ goes to 16, A− to 14).
   - Width shows nothing selected.
-  - The first change leaves `classic` for **Default plus that change**, with the pill "Pages now use the new look. [Undo]". There is no way back except Undo: `classic` exists only to avoid a surprise on upgrade, not as a style to keep.
+  - The first change leaves `classic` for **Default plus that change**, with the pill "Pages now use the new look. [Undo]". There is no way back except Undo: `classic` exists only to avoid a surprise on upgrade, not as a style to keep. Browsers moved by the 2026-12-06 migration see no pill and have no Undo (owner question in §5.6 "As changed").
 - **The preview tile** in Settings renders two lines of sample text in that style's font, size and spacing at 60 % scale. It is decorative (`aria-hidden`). The radio's label and hint carry the meaning.
 
 ### 4.5 Menus, ⋯ and palette entries
@@ -685,7 +685,7 @@ One inline script string serves both platforms. It runs first in `<body>`, as to
    - The theme. System uses `matchMedia("(prefers-color-scheme: dark)")`.
    - The page style and overrides.
    - The §5.6 migration fallbacks.
-   - `REMEMBER_CHOICES`, inlined at build time. When it is 0 the `ui` slots are ignored and the page falls back to `classic`.
+   - `REMEMBER_CHOICES`, inlined at build time. When it is 0 the `ui` slots are ignored and the page falls back to Default (`classic` before 2026-12-06).
 4. **Write.**
    - The `.dark` class and the `theme-color` meta (as today).
    - `data-page-style`, plus `data-text-size`, `data-page-width`, `data-page-font`, `data-spacing` and `data-letters` (overrides only).
@@ -696,7 +696,7 @@ One inline script string serves both platforms. It runs first in `<body>`, as to
   - **If feasible**, a `<link rel="preload" as="font" type="font/woff2" crossorigin>` for the chosen bundled font's Latin file. That needs the bundler's hashed URL inside `boot-script.ts`. P2.9c-2 checks whether Turbopack exposes it to a server module. If it doesn't, there is no preload, and the `size-adjust` fallbacks (§5.13) keep the swap reflow small.
 
 - **Size.** About 1.3 KB minified, inline in every HTML response. Today's script is about 0.4 KB.
-- **Desktop CSP.** `script-src 'self' 'sha256-<boot>'`. The hash is computed at build from the exact string, and a build test asserts that the hash in the CSP matches the script. W4's strict library CSP uses the same hash.
+- **Desktop CSP.** `script-src 'self' 'sha256-<boot>'`. The hash is computed at build from the exact string, and a build test asserts that the hash in the CSP matches the script. W4's strict library CSP uses the same hash. *As built:* the desktop CSP (`desktop/main/csp.ts`) and the library CSP (`scripts/library-csp.ts`) hash every inline script of the built page, the boot script included, so `boot-script.ts` exports no hash of its own.
 - **One applier only.**
   - S1 verifies whether the preload can set attributes on `document.documentElement` before first paint (the DOM is shared with the isolated world).
   - If it can, the preload applies the attributes and sets `data-prefs="1"`, and the inline script returns at once when it sees `data-prefs`.
@@ -823,6 +823,23 @@ Desktop and the web library are new installs on new storage, so they get the new
   - dark `--primary` text (§5.11)
   - link underlines (§5.12)
 - **Screenshot test:** a fixture with title, paragraphs, lists, a table, a blockquote, code and six heading ranks, in light and dark. `classic` must equal `main` pixel for pixel. Default must equal the approved design-review screenshots.
+
+**As changed (owner decision, 2026-12-06).** Returning sandbox browsers get the new look on their next visit, unless they chose a look. The table above is history; the boot script and `resolveBoot()` now decide:
+
+| Signal (sandbox) | Page |
+|---|---|
+| `ui.page` is valid | as stored (a choice made in Settings or the Page popover) |
+| No `ui.page`; marker = `"classic-kept"` | **`classic`** |
+| No `ui.page`; any other marker (`"new"`, `"classic"` from an older build, missing, invalid) | **`default`**; the boot script writes `"new"` when the marker isn't `"new"` or `"classic-kept"` |
+| Storage blocked, or `NEXT_PUBLIC_REMEMBER_CHOICES=0` | **`default`** (was `classic`) |
+
+- **Explicit choices kept.** Every choice a reader made (a page style, a knob, from Settings, the Page popover, ⋯ or the palette) is stored as the `ui.page` slot, which already wins over the marker, so it stays. The automatic `classic` marker itself carries no choice: earlier builds wrote it for every browser with a legacy key.
+- **What can't be told apart.** A reader who left `classic` and pressed Undo has no page slot and the automatic marker, exactly like one who never chose. They move too.
+- **Once, and before paint.** The boot script reads `"classic"` as not a marker, shows Default and writes `"new"` in the same task, so there is no flash of the old look and the next load reads `"new"`. An older build (a rollback) then reads `"new"` too and shows Default.
+- **`classic-kept`.** The previous look stays in the code (its CSS, the Page popover's previous-look line, the leaving-classic pill and its Undo) under a marker that only a deliberate act would write. Today nothing in the app writes it; the e2e suites and the visual baselines seed it for the `classic` checks (`tests/e2e/helpers/look.ts`), and the classic pixel and metrics guards still compare it with the old `main`. An older build reads `classic-kept` as missing and, seeing the legacy keys, shows `classic`.
+- **Owner question: a way back.** The design gives none once migrated: the leaving-classic Undo only follows a change made in `classic`. Recommendation: no way back. `classic` existed to avoid a surprise on upgrade, which this decision accepts; a follow-up can remove the `classic` state, its CSS and its guards. If a way back is wanted, a Settings › Page line "Use the previous look" would write `classic-kept` and clear the page slot.
+- **OS contrast follows.** The OS "more contrast" setting applies outside `classic` only, so a moved browser whose OS asks for it also gets `data-contrast="more"`.
+- `PREFS_VERSION` is unchanged: a new version would discard every `tinydocy-ui` slot, the outline and toolbar slots included.
 
 ### 5.7 Forget and the kill switch
 
@@ -1005,7 +1022,7 @@ Desktop and the web library are new installs on new storage, so they get the new
   6. **Desktop (`local` / Electron):** ⌘+ changes Text size, ⌘0 resets it, and Ctrl+wheel steps it.
   7. **Per-document width:** set in the popover, survives reload, Use for all, Reset, and another document keeps the default. Library: W5; desktop: `local`.
   8. **Cross-tab and cross-window:** a change in one tab or window applies in the other without reload.
-  9. **R=0 build:** settings apply for the session, nothing is written to `localStorage`, `classic` is the fallback, and the "not saved" line shows.
+  9. **R=0 build:** settings apply for the session, nothing is written to `localStorage`, Default is the fallback (`classic` before 2026-12-06), and the "not saved" line shows.
   10. **Emulation:** forced colours, `prefers-contrast: more`, reduced motion and `data-motion`.
   11. **Outline docking** at the table's thresholds ± 1 px, with the files sidebar open.
   12. **Spellcheck off:** `spellcheck` is false on `.ProseMirror`.

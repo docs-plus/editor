@@ -153,7 +153,7 @@ describe("prefs actions", () => {
   });
 
   it("in classic, Larger text keeps the leaving-classic pill and its Undo", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const { store, announce, run } = await load();
     expect(store.getPrefs().page).toEqual({ style: "classic" });
     run("prefs.textLarger");

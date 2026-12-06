@@ -149,7 +149,7 @@ describe("per-document width", () => {
   });
 
   it("in classic, Width stays the app-wide width", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const { choices, docWidth, store } = await load();
     const memory = memoryStore();
     docWidth.installDocWidthStore(memory.store);

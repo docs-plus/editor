@@ -22,6 +22,12 @@
  *   again if it is free, or mirrors.
  * - **No Web Locks**: every tab is a writer and storage stays correct
  *   (W-D3); the first document a tab opens says so once.
+ * - **Unload journal** (#479): an append in flight when the page unloads
+ *   is lost (the browser aborts it), so `pagehide` writes each writer's
+ *   unsaved updates (closing documents' too) to `unload-journal`; the next
+ *   writer of the document applies them and appends what storage lacks,
+ *   as a promoted mirror's rescue. `recoverJournaled` opens every
+ *   journaled document at start, so one nobody reopens is stored too.
  *
  * Storage correctness never depends on any of this: `IdbDocStore`'s
  * compaction is safe with any number of writers (W-D3, §2.5).
@@ -72,6 +78,7 @@ import {
   docChannelName,
   parseDocChannelMessage,
 } from "./doc-channel";
+import { UNLOAD_JOURNAL_MAX_BYTES, type UnloadJournal } from "./unload-journal";
 import { docLockName, queueLock, stealLock } from "./web-lease";
 
 /** Edit here waits this long for the writer before offering a steal (§4.2). */
@@ -192,6 +199,12 @@ export type WebDocSessionOptions = {
   onStoredState?: LocalSessionOptions["onStoredState"];
   /** Renames the open document (a `rename` from another tab's sidebar). */
   setTitle?: (doc: Y.Doc, title: string) => void;
+  /**
+   * Keeps unsaved updates across an unload (#479): written in `pagehide`,
+   * taken back when this tab next writes the document. None: an unload
+   * loses the append in flight.
+   */
+  journal?: UnloadJournal;
   handoffTimeoutMs?: number;
   testHooks?: WebDocSessionTestHooks;
 };
@@ -223,6 +236,13 @@ export interface WebDocSession extends DocSession {
    * document still closing. Arms the `beforeunload` guard (§2.3).
    */
   hasUnsaved(): boolean;
+  /**
+   * Stores what the unload journal holds (#479): opens each journaled
+   * document `known` names, as a rename of a closed document does (the
+   * writer appends the entry), and drops the entries of documents it
+   * doesn't name (purged, or never in this library). Resolves when done.
+   */
+  recoverJournaled(known: (docId: string) => boolean): Promise<void>;
   /** Releases every lock and channel and stops listening (root unmount). */
   dispose(): Promise<void>;
 }
@@ -301,6 +321,18 @@ export function rescueDiff(doc: Y.Doc, loaded: LoadedDoc): Uint8Array | null {
   }
 }
 
+/**
+ * Applies an unload journal entry as hydrate (never appended as such: the
+ * rescue appends what storage lacks). An unreadable entry is ignored.
+ */
+function applyJournal(doc: Y.Doc, update: Uint8Array): void {
+  try {
+    Y.applyUpdate(doc, update, HYDRATE_ORIGIN);
+  } catch {
+    // Corrupt or foreign: storage stays as it is.
+  }
+}
+
 function defaultScheduleIdle(fn: () => void): void {
   if (typeof requestIdleCallback === "function") requestIdleCallback(fn);
   else setTimeout(fn, 0);
@@ -323,6 +355,8 @@ export function createWebDocSession(
   const hooks = options.testHooks ?? {};
   const entries = new Map<string, Entry>();
   const closing = new Map<string, Promise<void>>();
+  /** Entries `close` took out of `entries`, until their last save ends. */
+  const closingEntries = new Set<Entry>();
   let noLocksShown = false;
   let disposed = false;
 
@@ -478,9 +512,10 @@ export function createWebDocSession(
       return;
     }
     // Content this tab had before the load (a mirror's live updates, a
-    // stolen tab's `final`) may be missing from storage: append it.
-    const rescue =
-      entry.doc.store.clients.size > 0 ? rescueDiff(entry.doc, loaded) : null;
+    // stolen tab's `final`) or the last page's unload journal may be
+    // missing from storage: append it.
+    const hadContent = entry.doc.store.clients.size > 0;
+    const journaled = options.journal?.read(entry.docId) ?? null;
     try {
       applyLoaded(entry.doc, loaded);
     } catch (error) {
@@ -492,6 +527,9 @@ export function createWebDocSession(
       if (entry.held === held) entry.held = null;
       return;
     }
+    if (journaled) applyJournal(entry.doc, journaled.update);
+    const rescue =
+      hadContent || journaled ? rescueDiff(entry.doc, loaded) : null;
     entry.loaded = true;
     // The hydrated document is the stored state (the rescue only adds).
     void runStoredStep(options.onStoredState?.(entry.docId, entry.doc));
@@ -509,6 +547,12 @@ export function createWebDocSession(
       onCompactDue: () => scheduleIdle(() => void compact(entry)),
     });
     if (rescue) entry.batcher.push("local", rescue);
+    if (journaled) {
+      // Stored once the rescue is acked (at once when storage had it all).
+      const clear = () => options.journal?.clear(entry.docId, journaled.raw);
+      if (rescue) void entry.batcher.flush().then(clear, () => {});
+      else clear();
+    }
     clearHandoffTimer(entry);
     setLease(entry, { role: held ? "writer" : "solo", notice });
     setState(entry, { ready: true, authoritative: true, readOnlyReason: null });
@@ -691,6 +735,15 @@ export function createWebDocSession(
   }
 
   async function close(entry: Entry): Promise<void> {
+    closingEntries.add(entry);
+    try {
+      await closeEntry(entry);
+    } finally {
+      closingEntries.delete(entry);
+    }
+  }
+
+  async function closeEntry(entry: Entry): Promise<void> {
     if (entries.get(entry.docId) === entry) entries.delete(entry.docId);
     entry.generation++;
     clearHandoffTimer(entry);
@@ -721,8 +774,18 @@ export function createWebDocSession(
     closing.set(entry.docId, done);
   }
 
-  /** `pagehide`: a held lock keeps the page out of bfcache (§4.3). */
+  /**
+   * `pagehide`: journals what each writer hasn't saved, synchronously,
+   * since the appends in flight die with the page (#479). Then releases:
+   * a held lock keeps the page out of bfcache (§4.3).
+   */
   function onPageHide(): void {
+    for (const entry of [...entries.values(), ...closingEntries]) {
+      const batcher = entry.batcher;
+      if (!batcher || !isWriter(entry) || batcher.isHalted) continue;
+      const unsaved = batcher.unsaved(UNLOAD_JOURNAL_MAX_BYTES);
+      if (unsaved) options.journal?.write(entry.docId, unsaved);
+    }
     for (const entry of entries.values()) {
       abortQueue(entry);
       const held = entry.held;
@@ -900,6 +963,22 @@ export function createWebDocSession(
     return handleFor(entry);
   }
 
+  /** Resolves once `handle` has a role (writer or mirror) or an error. */
+  function settled(handle: DocHandle, docId: string): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const check = () => {
+        const state = handle.getState();
+        const role = entries.get(docId)?.lease.role;
+        if (state.error || (state.ready && role !== "pending")) {
+          stop();
+          resolve();
+        }
+      };
+      const stop = handle.subscribe(check);
+      check();
+    });
+  }
+
   return {
     open: openDoc,
     async flush() {
@@ -913,18 +992,7 @@ export function createWebDocSession(
       if (!options.setTitle) return;
       const handle = openDoc(docId);
       try {
-        await new Promise<void>((resolve) => {
-          const check = () => {
-            const state = handle.getState();
-            const role = entries.get(docId)?.lease.role;
-            if (state.error || (state.ready && role !== "pending")) {
-              stop();
-              resolve();
-            }
-          };
-          const stop = handle.subscribe(check);
-          check();
-        });
+        await settled(handle, docId);
         const entry = entries.get(docId);
         if (!entry || handle.getState().error) return;
         if (isWriter(entry)) {
@@ -935,6 +1003,26 @@ export function createWebDocSession(
         }
       } finally {
         handle.release();
+      }
+    },
+    async recoverJournaled(known) {
+      const journal = options.journal;
+      if (!journal) return;
+      for (const docId of journal.ids()) {
+        if (!known(docId)) {
+          journal.remove(docId);
+          continue;
+        }
+        // Opening it as the writer appends the entry (`becomeWriter`).
+        const handle = openDoc(docId);
+        try {
+          await settled(handle, docId);
+          const entry = entries.get(docId);
+          if (entry && isWriter(entry) && !handle.getState().error)
+            await handle.flush().catch(() => {});
+        } finally {
+          handle.release();
+        }
       }
     },
     hasUnsaved() {

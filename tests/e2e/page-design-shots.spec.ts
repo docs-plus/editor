@@ -1,6 +1,7 @@
 import { type Browser, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { type Look, lookMarker } from "./helpers/look";
 import { freezePage, PAGE_FIXTURE } from "./helpers/page-fixture";
 
 /*
@@ -14,7 +15,7 @@ const DIR = process.env.PAGE_SHOTS_DIR;
 
 interface Shot {
   name: string;
-  look?: "new" | "classic";
+  look?: Look;
   page?: Record<string, unknown>;
   slots?: Record<string, unknown>;
   dark?: boolean;
@@ -124,7 +125,7 @@ async function capture(browser: Browser, baseURL: string, shot: Shot) {
       );
     },
     {
-      look: shot.look ?? "new",
+      look: lookMarker(shot.look ?? "new"),
       dark: Boolean(shot.dark),
       slots: {
         ...(shot.page ? { page: { style: "default", ...shot.page } } : {}),

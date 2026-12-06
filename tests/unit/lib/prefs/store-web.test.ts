@@ -15,8 +15,15 @@ afterEach(() => {
 });
 
 describe("web prefs store", () => {
-  it("resolves like the boot script: a returning browser is classic", async () => {
+  it("resolves like the boot script: an older build's classic marker is new", async () => {
     localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-tabs", "[]");
+    const store = await importFresh<Store>("@/lib/prefs/store-web");
+    expect(store.getPrefs().page).toEqual({ style: "default" });
+  });
+
+  it("resolves like the boot script: a kept classic browser is classic", async () => {
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const store = await importFresh<Store>("@/lib/prefs/store-web");
     expect(store.getPrefs().page).toEqual({ style: "classic" });
     localStorage.setItem("tinydocy-look", "new");
@@ -29,7 +36,7 @@ describe("web prefs store", () => {
   });
 
   it("leaves classic for Default plus the change, keeping other slots", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     localStorage.setItem(
       "tinydocy-ui",
       JSON.stringify({
@@ -128,7 +135,7 @@ describe("web prefs store", () => {
   it("the kill switch keeps choices for the session only", async () => {
     process.env.NEXT_PUBLIC_REMEMBER_CHOICES = "0";
     const store = await importFresh<Store>("@/lib/prefs/store-web");
-    expect(store.getPrefs().page).toEqual({ style: "classic" });
+    expect(store.getPrefs().page).toEqual({ style: "default" });
     expect(store.getPrefs().rememberPlace).toBe(false);
     store.setPageKnob("width", "wide");
     store.setA11y({ contrast: "more" });
@@ -141,7 +148,7 @@ describe("web prefs store", () => {
   });
 
   it("clearing the page slot falls back by the look marker, keeping other slots", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     localStorage.setItem(
       "tinydocy-ui",
       JSON.stringify({
@@ -168,7 +175,7 @@ describe("web prefs store", () => {
     store.setPageKnob("size", 20);
     expect(store.getPrefs().page).toEqual({ style: "default", size: 20 });
     store.clearPage();
-    expect(store.getPrefs().page).toEqual({ style: "classic" });
+    expect(store.getPrefs().page).toEqual({ style: "default" });
     expect(localStorage.getItem("tinydocy-ui")).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import type { Editor, Extension } from "@tiptap/core";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 
 import {
   CARET_BLOCK_CLASS,
@@ -163,5 +164,175 @@ describe("has-floats on the editor root (spike B0, LD1)", () => {
       image("left"),
     );
     expect(rootHasFloats()).toBe(true);
+  });
+});
+
+describe("settling a scroll to the caret (#481)", () => {
+  /** Frames asked for and not cancelled, by id, in order. */
+  let queued = new Map<number, FrameRequestCallback>();
+  let nextId = 1;
+  let offset = 100;
+  let scrolls = 0;
+  const realRequest = globalThis.requestAnimationFrame;
+  const realCancel = globalThis.cancelAnimationFrame;
+
+  beforeEach(() => {
+    queued = new Map();
+    offset = 100;
+    scrolls = 0;
+    globalThis.requestAnimationFrame = (callback) => {
+      const id = nextId++;
+      queued.set(id, callback);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      queued.delete(id);
+    };
+  });
+
+  afterEach(() => {
+    globalThis.requestAnimationFrame = realRequest;
+    globalThis.cancelAnimationFrame = realCancel;
+  });
+
+  /** The editor, with the caret's offset from its top under the test's control. */
+  function setupMeasured(): Editor {
+    setup();
+    editor.view.coordsAtPos = () => ({
+      top: offset,
+      bottom: offset + 20,
+      left: 0,
+      right: 0,
+    });
+    editor.on("transaction", ({ transaction }) => {
+      if (transaction.scrolledIntoView) scrolls += 1;
+    });
+    return editor;
+  }
+
+  /** Runs the frame the plugin asked for; false when it asked for none. */
+  function runFrame(): boolean {
+    const [first] = queued;
+    if (!first) return false;
+    queued.delete(first[0]);
+    first[1](performance.now());
+    return true;
+  }
+
+  /** A scroll that takes the caret to the third paragraph. */
+  const scrollToThree = () =>
+    editor.chain().setTextSelection(blockStart(3)).scrollIntoView().run();
+
+  it("asks for no frame while typing in the caret's block", () => {
+    setupMeasured();
+    editor.commands.setTextSelection(blockStart(2) + 3);
+    for (const letter of "typing") {
+      editor.view.dispatch(editor.state.tr.insertText(letter).scrollIntoView());
+    }
+    expect(queued.size).toBe(0);
+  });
+
+  it("asks for no frame when the caret moves without a scroll", () => {
+    setupMeasured();
+    editor.commands.setTextSelection(blockStart(3));
+    expect(queued.size).toBe(0);
+  });
+
+  it("scrolls again when layout moves the caret, until it holds still", () => {
+    setupMeasured();
+    scrollToThree();
+    scrolls = 0;
+    expect(runFrame()).toBe(true); // the offset ProseMirror scrolled to
+    offset = 430; // the blocks above rendered taller than their estimate
+    expect(runFrame()).toBe(true);
+    expect(scrolls).toBe(1);
+    expect(runFrame()).toBe(true);
+    expect(runFrame()).toBe(true);
+    expect(runFrame()).toBe(false); // still for two frames: done
+    expect(scrolls).toBe(1);
+  });
+
+  it("leaves a caret that layout never moves alone", () => {
+    setupMeasured();
+    editor.commands.splitBlock(); // Enter: a new block, scrolled to
+    expect(scrolls).toBe(1);
+    scrolls = 0;
+    let frames = 0;
+    while (runFrame()) frames += 1;
+    expect(frames).toBe(3);
+    expect(scrolls).toBe(0);
+  });
+
+  it("gives up after a dozen frames of a caret that keeps moving", () => {
+    setupMeasured();
+    scrollToThree();
+    let frames = 0;
+    while (runFrame()) {
+      frames += 1;
+      offset += 50;
+    }
+    expect(frames).toBe(12);
+  });
+
+  it("cancels its frame when the editor goes", () => {
+    setupMeasured();
+    scrollToThree();
+    expect(queued.size).toBe(1);
+    editor.destroy();
+    expect(queued.size).toBe(0);
+  });
+
+  it("ends when the user turns the wheel, even if blocks then render", () => {
+    setupMeasured();
+    scrollToThree();
+    scrolls = 0;
+    expect(runFrame()).toBe(true); // the offset ProseMirror scrolled to
+    editor.view.dom.ownerDocument.dispatchEvent(
+      new Event("wheel", { bubbles: true }),
+    );
+    offset = 430; // blocks above the caret render as the page scrolls up
+    expect(runFrame()).toBe(false);
+    expect(scrolls).toBe(0);
+  });
+
+  it("ends on a touch or a pointer press too", () => {
+    setupMeasured();
+    for (const type of ["touchstart", "pointerdown"]) {
+      scrollToThree();
+      expect(queued.size).toBe(1);
+      editor.view.dom.ownerDocument.dispatchEvent(new Event(type));
+      expect(queued.size).toBe(0);
+      editor.commands.setTextSelection(blockStart(1)); // for the next scroll
+    }
+  });
+
+  it("never starts for a collaborator's change", () => {
+    setupMeasured();
+    editor.commands.setTextSelection(blockStart(3) + 1);
+    // y-tiptap scrolls the caret into view after each remote change; one
+    // that adds a block above the caret moves the caret's block start.
+    const tr = editor.state.tr
+      .insert(blockStart(1) - 1, editor.schema.nodes.paragraph.create())
+      .scrollIntoView()
+      .setMeta(ySyncPluginKey, { isChangeOrigin: true });
+    editor.view.dispatch(tr);
+    expect(queued.size).toBe(0);
+  });
+
+  it("does not start when its plugin arrives in a reconfigure", () => {
+    // ProseMirror rebuilds the plugin views for a new plugin set and never
+    // calls `update` across it, so no count can look new.
+    setupMeasured();
+    const plugins = editor.state.plugins;
+    const others = plugins.filter(
+      (plugin) =>
+        !(plugin as unknown as { key: string }).key.startsWith(
+          "caretScrollSettle",
+        ),
+    );
+    expect(others.length).toBe(plugins.length - 1);
+    editor.view.updateState(editor.state.reconfigure({ plugins: others }));
+    editor.view.updateState(editor.state.reconfigure({ plugins }));
+    expect(queued.size).toBe(0);
   });
 });

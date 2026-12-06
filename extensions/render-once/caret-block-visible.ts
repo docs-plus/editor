@@ -1,4 +1,5 @@
 import { Extension } from "@tiptap/core";
+import { isChangeOrigin } from "@tiptap/extension-collaboration";
 import type { Node as PMNode, ResolvedPos } from "@tiptap/pm/model";
 import {
   type EditorState,
@@ -6,11 +7,12 @@ import {
   PluginKey,
   type Transaction,
 } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 import { readEarlier } from "@/extensions/block-direction/read-earlier";
 import { changedRanges } from "@/extensions/shared";
 import { textDir } from "@/lib/i18n/dir";
+import { POINTER_SCROLL_TAKEOVER_EVENTS } from "@/lib/scroll-takeover";
 
 /** Class on the top-level block(s) holding the selection's ends. */
 export const CARET_BLOCK_CLASS = "is-caret-block";
@@ -105,6 +107,119 @@ function sameStarts(a: readonly number[], b: readonly number[]): boolean {
   return a.length === b.length && a.every((start, i) => start === b[i]);
 }
 
+/**
+ * Counts the local scrolls (`scrollIntoView`) that took the caret to
+ * another top-level block. Typing scrolls within the caret's block, and a
+ * collaborator's change is not the user's scroll, so neither counts.
+ */
+const caretScrollPluginKey = new PluginKey<number>("caretScrollSettle");
+
+/** Frames the caret must hold still before a settle ends, and its cap. */
+const SETTLE_STILL_FRAMES = 2;
+const SETTLE_MAX_FRAMES = 12;
+
+/**
+ * The caret's distance from the top of the editor. Layout above the caret
+ * changes it, which a scroll does too when it brings never-rendered blocks
+ * above the caret on screen.
+ */
+function caretOffset(view: EditorView): number {
+  const { head } = view.state.selection;
+  return view.coordsAtPos(head).top - view.dom.getBoundingClientRect().top;
+}
+
+/**
+ * Settles a scroll to the caret once the blocks around it have rendered.
+ * ProseMirror measures the caret right away, past blocks that still take
+ * their estimated height (`content-visibility: auto`); a frame later the
+ * ones near the screen render at their real height and move the caret,
+ * off screen after a long paste (#481). Each frame after such a scroll,
+ * if layout moved the caret, the scroll runs again, until the caret holds
+ * still. Only a local scroll to another block starts this (not typing,
+ * not a collaborator's change). A wheel, touch or pointer press ends it:
+ * scrolling up renders blocks above the caret too, and the settle would
+ * otherwise pull the page back to the caret.
+ */
+function caretScrollSettle(): Plugin<number> {
+  return new Plugin<number>({
+    key: caretScrollPluginKey,
+    state: {
+      init: () => 0,
+      apply(tr, count, oldState, newState) {
+        if (!tr.scrolledIntoView || isChangeOrigin(tr)) return count;
+        const before = caretBlockPluginKey.getState(oldState)?.starts;
+        const after = caretBlockPluginKey.getState(newState)?.starts;
+        return before && after && !sameStarts(before, after)
+          ? count + 1
+          : count;
+      },
+    },
+    view(view) {
+      let frame = 0;
+      let offset = Number.NaN;
+      let still = 0;
+      let left = 0;
+      let takeover: AbortController | null = null;
+      const end = () => {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        takeover?.abort();
+        takeover = null;
+      };
+      const tick = () => {
+        frame = 0;
+        if (view.isDestroyed) return end();
+        left -= 1;
+        const now = caretOffset(view);
+        // The first frame only takes the offset ProseMirror scrolled to.
+        if (!Number.isNaN(offset)) {
+          if (Math.abs(now - offset) < 1) {
+            still += 1;
+          } else {
+            still = 0;
+            view.dispatch(view.state.tr.scrollIntoView());
+          }
+        }
+        offset = now;
+        if (still < SETTLE_STILL_FRAMES && left > 0) {
+          frame = requestAnimationFrame(tick);
+        } else {
+          end();
+        }
+      };
+      const start = () => {
+        offset = Number.NaN;
+        still = 0;
+        left = SETTLE_MAX_FRAMES;
+        if (!frame) frame = requestAnimationFrame(tick);
+        if (takeover) return;
+        takeover = new AbortController();
+        const options = {
+          capture: true,
+          passive: true,
+          signal: takeover.signal,
+        };
+        for (const type of POINTER_SCROLL_TAKEOVER_EVENTS) {
+          view.dom.ownerDocument.addEventListener(type, end, options);
+        }
+      };
+      return {
+        update(current, prevState) {
+          // A new plugin set rebuilds the plugin views without calling
+          // `update`, so `prevState` always holds this plugin's count.
+          if (
+            caretScrollPluginKey.getState(current.state) !==
+            caretScrollPluginKey.getState(prevState)
+          ) {
+            start();
+          }
+        },
+        destroy: end,
+      };
+    },
+  });
+}
+
 const floatsPluginKey = new PluginKey<boolean>("caretBlockFloats");
 
 /** A block floated by its own attribute (`float: left` or `right`). */
@@ -148,7 +263,9 @@ function hasFloats(tr: Transaction, had: boolean): boolean {
  * rendered avoids it.
  *
  * It also marks an empty caret block that continues right-to-left text
- * (`rtlCaretStart`), so the caret starts on the right after Enter.
+ * (`rtlCaretStart`), so the caret starts on the right after Enter, and
+ * settles a scroll to the caret once the blocks around it have rendered
+ * (`caretScrollSettle`).
  */
 export const CaretBlockVisible = Extension.create({
   name: "caretBlockVisible",
@@ -187,6 +304,7 @@ export const CaretBlockVisible = Extension.create({
             floatsPluginKey.getState(state) ? { class: HAS_FLOATS_CLASS } : {},
         },
       }),
+      caretScrollSettle(),
     ];
   },
 });

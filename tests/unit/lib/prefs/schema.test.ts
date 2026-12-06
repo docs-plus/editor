@@ -116,14 +116,14 @@ describe("attributes", () => {
   });
 
   it("the OS contrast setting applies outside classic only", () => {
-    const attributes = (marker: "new" | "classic") =>
+    const attributes = (marker: "new" | "classic-kept") =>
       prefsAttributes(parsePrefs({}, marker), { systemContrast: true });
     expect(attributes("new")["data-contrast"]).toBe("more");
-    expect(attributes("classic")["data-contrast"]).toBeUndefined();
+    expect(attributes("classic-kept")["data-contrast"]).toBeUndefined();
   });
 
   it("classic writes only the style", () => {
-    expect(prefsAttributes(parsePrefs({}, "classic"))).toEqual({
+    expect(prefsAttributes(parsePrefs({}, "classic-kept"))).toEqual({
       "data-page-style": "classic",
       "data-prefs": "1",
     });
@@ -173,7 +173,7 @@ describe("one validator for every store", () => {
 
   it("defaults everything for a missing or hostile payload", () => {
     expect(parsePrefs(null).page).toEqual({ style: "default" });
-    expect(parsePrefs("x", "classic").page).toEqual({ style: "classic" });
+    expect(parsePrefs("x", "classic-kept").page).toEqual({ style: "classic" });
   });
 });
 
@@ -203,17 +203,40 @@ describe("migration matrix (§5.6)", () => {
     });
   });
 
-  it("a returning browser keeps Light and classic", () => {
+  it("a returning browser keeps Light and gets the new look", () => {
     const result = boot({ "tinydocy-tabs": "[]" });
     expect(result.theme).toBe("light");
-    expect(result.prefs.page).toEqual({ style: "classic" });
+    expect(result.prefs.page).toEqual({ style: "default" });
+    expect(result.writes).toEqual({
+      "tinydocy-theme": "light",
+      "tinydocy-look": "new",
+    });
   });
 
-  it("an F3-era browser keeps its theme and gets classic", () => {
+  it("an F3-era browser keeps its theme and gets the new look", () => {
     const result = boot({ "tinydocy-theme": "dark" });
     expect(result.theme).toBe("dark");
+    expect(result.prefs.page).toEqual({ style: "default" });
+    expect(result.writes).toEqual({ "tinydocy-look": "new" });
+  });
+
+  it("moves an older build's classic marker to the new look, once", () => {
+    const result = boot({
+      "tinydocy-theme": "light",
+      "tinydocy-look": "classic",
+      "tinydocy-tabs": "[]",
+    });
+    expect(result.prefs.page).toEqual({ style: "default" });
+    expect(result.writes).toEqual({ "tinydocy-look": "new" });
+  });
+
+  it("only the classic-kept marker keeps the previous look", () => {
+    const result = boot({
+      "tinydocy-theme": "light",
+      "tinydocy-look": "classic-kept",
+    });
     expect(result.prefs.page).toEqual({ style: "classic" });
-    expect(result.writes).toEqual({ "tinydocy-look": "classic" });
+    expect(result.writes).toEqual({});
   });
 
   it("the marker wins over later keys, and a chosen slot wins over it", () => {
@@ -229,7 +252,7 @@ describe("migration matrix (§5.6)", () => {
     ).toEqual({ style: "default", size: 18 });
   });
 
-  it("the kill switch shows classic, ignores slots and writes no marker", () => {
+  it("the kill switch shows Default, ignores slots and writes no marker", () => {
     const chosen = JSON.stringify({
       v: 1,
       slots: {
@@ -237,8 +260,11 @@ describe("migration matrix (§5.6)", () => {
         rememberPlace: { last: true, recent: [] },
       },
     });
-    const result = boot({ "tinydocy-ui": chosen }, false);
-    expect(result.prefs.page).toEqual({ style: "classic" });
+    const result = boot(
+      { "tinydocy-ui": chosen, "tinydocy-look": "classic-kept" },
+      false,
+    );
+    expect(result.prefs.page).toEqual({ style: "default" });
     expect(result.prefs.rememberPlace).toBe(false);
     expect(result.writes).toEqual({ "tinydocy-theme": "light" });
   });

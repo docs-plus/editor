@@ -9,6 +9,120 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Returning sandbox browsers move to the new page look (#453)
+
+#### Changed
+
+- **Owner decision (2026-12-06):** a browser that used the sandbox before
+  the page settings shipped gets the new page look (Default) on its next
+  visit, not the pixel-exact previous look (`classic`). New browsers
+  already got it.
+  - The boot script (`lib/prefs/boot-script.ts`) reads the `classic`
+    marker that earlier builds wrote to `tinydocy-look` for every returning
+    browser as missing and writes `new` in its place, before the first
+    paint, so there is no flash of the old look and the move happens once.
+  - A page style or setting chosen in Settings or the Page popover is a
+    stored page slot, which always wins over the marker, so it stays as
+    chosen. A browser that left the previous look and pressed its Undo
+    can't be told apart from one that never chose, and moves too.
+  - The previous look stays in the code under a new `classic-kept` marker,
+    which nothing in the app writes yet; the e2e suites and the visual
+    baselines seed it for the `classic` checks. Whether readers get a way
+    back to it is an open owner question.
+  - With storage blocked, or under `NEXT_PUBLIC_REMEMBER_CHOICES=0`, the
+    page now shows Default instead of the previous look.
+  - The e2e suites now run in the new look unless a test seeds
+    `classic-kept` (`tests/e2e/helpers/look.ts`); the visual baselines are
+    unchanged.
+  - `BOOT_SCRIPT_SHA256` is gone: nothing used it, since the desktop and
+    library CSPs hash the built page's inline scripts.
+
+#### Deploy
+
+- Client only. **Returning visitors' page look changes on their next
+  visit:** text at 16 px with 1.6 line spacing in a 624 px card instead of
+  15 px, 1.15 and 648 px. Those whose operating system asks for more
+  contrast also get the high-contrast page (`data-contrast="more"`), which
+  the boot script skips only in the previous look. Nothing to do on the
+  host.
+
+### Fixed: the caret stays in view after a long paste in the Default look (#481)
+
+#### Fixed
+
+- **After a long paste or insert, the caret could end up off screen.**
+  Top-level blocks that have never rendered take an estimated height
+  (`content-visibility: auto`), and ProseMirror scrolls to the caret using
+  those estimates. A frame later the blocks near the screen render at their
+  real height and push the caret down. The estimates fit the classic look,
+  but a Default paragraph is about half as tall again, so after 40 pasted
+  paragraphs the caret ended up as much as a screen below the visible area.
+  Firefox showed it even with scroll anchoring on. In Chromium, scroll
+  anchoring usually hid it.
+- `CaretBlockVisible` now settles the scroll. After a scroll that moves the
+  caret to another top-level block, it measures the caret's distance from
+  the editor's top each frame. When layout moves the caret, it runs the
+  scroll again, until the caret holds still for two frames (at most 12
+  frames). Typing in the caret's block and a collaborator's change never
+  start it. A wheel, touch or pointer press ends it: a scroll up renders
+  blocks above the caret too, and the settle would otherwise pull the page
+  back to the caret.
+- Every look but classic estimates blocks in the page's own lines, so the
+  estimates follow text size and spacing: 4 lines a paragraph (`4lh`),
+  1 a heading (`1lh`), and `9em` for lists, quotes, code and tables.
+  Classic keeps its rem values.
+
+### Fixed: folder renames, moves, Trash and restore survive an immediate reload (#484)
+
+#### Fixed
+
+- **A library change could undo itself on reload:** renaming a folder,
+  moving a document, or trashing or restoring one in My documents and
+  reloading at once could bring back the previous state. The sidebar
+  shows the change at once, but its save to IndexedDB was still in
+  flight, and the browser aborts that save when the page unloads. On a
+  production build the `library-backup-folder` "after a move, Trash,
+  restore and folder rename" test failed 3 runs in 12.
+  - The index now writes its unsaved changes to `localStorage` in
+    `pagehide`, next to #479's document journal, and replays them when
+    the library next opens, before it reads the rows
+    (`lib/platform/web/library/idb-document-index.ts`).
+  - Each index write stores a commit marker in the same transaction, so
+    the replay applies only what never committed, and nothing at all when
+    another tab has written since: it never brings back what another tab
+    deleted or undoes a newer move.
+  - Limits: any write by another tab since (even opening a document
+    there) drops this tab's whole entry, and of two tabs that journaled
+    against the same marker only the one replayed first applies. An entry
+    over 256 K characters (a move of about 2,400 documents at once) is not
+    kept. Entries carry a version and are checked field by field; a
+    corrupt one is dropped and never stops My documents from opening.
+  - Deploy window: a tab still on the code before this fix writes without
+    the marker, so a newer tab's replay can undo a delete or move it made
+    after the newer tab's last write. It closes once every tab reloads.
+
+### Fixed: a rename in My documents survives an immediate reload (#479)
+
+#### Fixed
+
+- **A renamed document could come back with its old title:** renaming a
+  document in the My documents sidebar and reloading at once could show
+  the previous title again. The rename shows at once, but its save to
+  IndexedDB was still in flight, and the browser aborts that save when the
+  page unloads. On a production build the `library-route` rename test
+  failed in about 1 run in 10.
+  - The tab now writes what it hasn't saved yet to `localStorage` in
+    `pagehide`, which finishes before the page goes. When My documents
+    next starts, it opens each such document (whether or not anyone
+    reopens it), saves what IndexedDB lacks, then removes the entry
+    (`lib/platform/web/library/unload-journal.ts`). This covers the last
+    second of typing before a reload, too.
+  - Bounded: one entry per document, at most 256 KiB and 1,000 queued
+    edits (checked before merging, so `pagehide` stays quick), scoped to
+    the library's id, dropped after 14 days unread or when the document
+    is purged or isn't in the library; **Delete my library** removes them
+    all.
+
 ### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
 
 #### Fixed

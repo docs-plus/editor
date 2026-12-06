@@ -1,3 +1,5 @@
+@use "../../styles/page-scopes" as *;
+
 body {
   --tt-toolbar-height: 44px;
 }
@@ -146,6 +148,8 @@ body {
      - Print lays out everything.
      - The block holding the caret stays rendered (`.is-caret-block`).
        Chromium misplaces the caret when typing into a skipped block.
+     - No estimate fits every block, so a scroll to the caret is run again
+       once the blocks around it have rendered (CaretBlockVisible, #481).
      ===================== */
 @media screen {
   @supports (overflow-clip-margin: 1px) {
@@ -184,6 +188,26 @@ body {
          siblings (spike B0, LD1: 3.4 s → 0.09 s at 8 MiB). */
       &.has-floats > :is([style*="float: left"], [style*="float: right"]) ~ * {
         content-visibility: visible;
+      }
+    }
+
+    /* Every look but classic: the same estimates in the page's own lines
+       and text size, so they follow `data-text-size` and `data-spacing`
+       (about four lines a paragraph, one a heading). The rem values above
+       fit classic's 15 px × 1.15 lines; a Default paragraph is half as tall
+       again, and ProseMirror's scroll to the caret past many never-rendered
+       paragraphs landed short (#481, settled by CaretBlockVisible). */
+    #{$paged} .document-editor-content .tiptap.ProseMirror.document-editor {
+      > * {
+        contain-intrinsic-block-size: auto 4lh;
+      }
+
+      > :is(h1, h2, h3, h4, h5, h6) {
+        contain-intrinsic-block-size: auto 1lh;
+      }
+
+      > :is(ul, ol, blockquote, pre, .tableWrapper) {
+        contain-intrinsic-block-size: auto 9em;
       }
     }
   }
