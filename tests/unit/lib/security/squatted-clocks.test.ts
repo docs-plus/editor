@@ -28,9 +28,11 @@ import {
   LocalDocStore,
 } from "@/lib/offline/local-doc-store";
 import {
+  absorbSentClocks,
   forgetSentClocks,
   readSentClock,
-  recordSentClocks,
+  sentClockWriters,
+  writeSentClock,
 } from "@/lib/offline/sent-record";
 import {
   DocumentGuard,
@@ -82,6 +84,7 @@ import {
   syncFrame,
 } from "@/tests/helpers/pending-overlap-fuzz";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { interceptStorageWrites } from "@/tests/helpers/storage-writes";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 const BOB = 3001;
@@ -3596,6 +3599,46 @@ describe("a reload or a discarded tab while offline (#442)", () => {
     }
   });
 
+  it("a page load that re-sent an earlier load's offline text and was discarded right after its connect: the text counts as sent", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      (await earlierLoad(h, store, device)).discard();
+      // The next load takes Bob's id in and re-sends "bc" in its sync
+      // step 2; its socket flushed (`connect`) before that, and the page
+      // is discarded with no transaction or save after it.
+      const second = new Y.Doc();
+      second.clientID = LATE;
+      const relay = await pageLoad(h, store, device, second);
+      await relay.tab.connect();
+      expect(await relay.tab.flush(1)).toBe("ok");
+      expect(text(h.server)).toBe("some textabc");
+      relay.discard();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(10, 2))),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE + 1;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        // Not re-issued: the peer's delete applies.
+        expect(resumed.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some texta");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
   it("a load that never connected records its id at 0: a plant at its offline clocks is re-issued", async () => {
     const h = await hub();
     const device = new FakeLocks();
@@ -3649,23 +3692,93 @@ describe("a reload or a discarded tab while offline (#442)", () => {
     }
   });
 
-  it("the record is raised, never lowered, and goes with the copy or its age", () => {
+  it("a page load folds the keys of sessions that are gone into its own, and keeps live ones'", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
     try {
-      recordSentClocks("doc", [[1, 5]], 1_000);
-      recordSentClocks("doc", [[1, 3]], 2_000);
-      expect(readSentClock("doc", 1, 2_000)).toBe(5);
-      recordSentClocks("other/name", [[2, 7]], 2_000);
-      expect(readSentClock("other/name", 2, 2_000)).toBe(7);
-      // Expired with the copies.
-      const late = 2_000 + 14 * 24 * 60 * 60 * 1000;
-      expect(readSentClock("doc", 1, late)).toBeNull();
-      forgetSentClocks((name) => name !== "doc", 2_000);
-      expect(readSentClock("doc", 1, 2_000)).toBeNull();
-      expect(readSentClock("other/name", 2, 2_000)).toBe(7);
-      // A malformed record reads as none.
-      localStorage.setItem("tinydocy-sent/3/doc", "x");
-      expect(readSentClock("doc", 3)).toBeNull();
+      (await earlierLoad(h, store, device)).discard();
+      // Sessions that are gone wrote under Bob's id, one live session too.
+      for (const writer of [1, 2, 3]) {
+        writeSentClock(FUZZ_DOCUMENT, BOB, writer, writer);
+        writeSentClock(FUZZ_DOCUMENT, NOBODY, writer, 1);
+      }
+      const live = 4;
+      writeSentClock(FUZZ_DOCUMENT, BOB, live, 0);
+      void device.request(
+        `tinydocy-sent/${FUZZ_DOCUMENT}/${live}`,
+        () => new Promise(() => {}),
+      );
+      const before = sentClockWriters(FUZZ_DOCUMENT).size;
+      expect(before).toBe(5);
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        for (let tries = 0; tries < 100; tries++) {
+          if (sentClockWriters(FUZZ_DOCUMENT).size <= 2) break;
+          await Bun.sleep(1);
+        }
+        // The live writer's, and this load's (which took the rest in).
+        expect(sentClockWriters(FUZZ_DOCUMENT).size).toBe(2);
+        expect(readSentClock(FUZZ_DOCUMENT, BOB)).toBe(3);
+        // Ids the copy doesn't name went with the earlier records.
+        expect(readSentClock(FUZZ_DOCUMENT, NOBODY)).toBeNull();
+      } finally {
+        resumed.discard();
+      }
     } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("an id's record is the highest of its writers', and goes whole with the copy or its age", () => {
+    const day = 24 * 60 * 60 * 1000;
+    try {
+      writeSentClock("doc", 1, 10, 5, 1_000);
+      writeSentClock("doc", 1, 11, 3, 2_000);
+      expect(readSentClock("doc", 1, { now: 2_000 })).toBe(5);
+      writeSentClock("other/name", 2, 10, 7, 2_000);
+      expect(readSentClock("other/name", 2, { now: 2_000 })).toBe(7);
+      expect([...sentClockWriters("doc")].sort()).toEqual([10, 11]);
+      // The id expires only once its newest key is older than the copies:
+      // the older writer's higher value never drops out alone.
+      expect(readSentClock("doc", 1, { now: 1_000 + 14 * day })).toBe(5);
+      expect(readSentClock("doc", 1, { now: 2_000 + 14 * day })).toBeNull();
+      forgetSentClocks(() => true, 1_000 + 14 * day);
+      expect(readSentClock("doc", 1, { now: 2_000 })).toBe(5);
+      // A writer that is gone folds into a live one, highest value kept.
+      expect([...absorbSentClocks("doc", 10, 11, 3_000)]).toEqual([[1, 5]]);
+      expect([...sentClockWriters("doc")]).toEqual([11]);
+      expect(readSentClock("doc", 1, { now: 3_000 })).toBe(5);
+      forgetSentClocks((name) => name !== "doc", 3_000);
+      expect(readSentClock("doc", 1, { now: 3_000 })).toBeNull();
+      expect(readSentClock("other/name", 2, { now: 3_000 })).toBe(7);
+      // A malformed record reads as none, and goes.
+      localStorage.setItem("tinydocy-sent/3/12/doc", "x");
+      expect(readSentClock("doc", 3)).toBeNull();
+      forgetSentClocks(() => true);
+      expect(localStorage.getItem("tinydocy-sent/3/12/doc")).toBeNull();
+    } finally {
+      forgetSentClocks();
+    }
+  });
+
+  it("a write that fails takes the id's whole record, never leaving a lower writer's", () => {
+    let restore = () => {};
+    try {
+      writeSentClock("doc", 1, 10, 3);
+      writeSentClock("doc", 1, 11, 5);
+      restore = interceptStorageWrites(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+      writeSentClock("doc", 1, 11, 9);
+      restore();
+      expect(readSentClock("doc", 1)).toBeNull();
+    } finally {
+      restore();
       forgetSentClocks();
     }
   });

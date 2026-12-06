@@ -1,6 +1,7 @@
 import {
   browserLocks,
   type HeldLock,
+  holdLock,
   type LocksLike,
   tryLock,
 } from "@/lib/web-locks";
@@ -78,6 +79,41 @@ export class ClientLocks {
     );
     this.claims.set(client, claim);
     return claim;
+  }
+
+  /** The lock a session's sent-clock records are written under (#442). */
+  private writerLock(writer: number): string {
+    return `tinydocy-sent/${this.documentName}/${writer}`;
+  }
+
+  /**
+   * Holds `writer`'s lock for as long as the session lives
+   * (`sent-record.ts`): while it's held, the writer's records are live.
+   */
+  holdWriter(writer: number): void {
+    if (!this.locks || this.released) return;
+    holdLock(this.locks, this.writerLock(writer), {}).then(
+      (lock) => {
+        if (lock && this.released) lock.release();
+        else if (lock) this.held.push(lock);
+      },
+      () => {},
+    );
+  }
+
+  /**
+   * Whether `writer`'s session is gone: its lock is free (taken and let go
+   * at once). False when held, or without Web Locks.
+   */
+  async writerGone(writer: number): Promise<boolean> {
+    if (!this.locks) return false;
+    try {
+      const lock = await tryLock(this.locks, this.writerLock(writer));
+      lock?.release();
+      return lock !== null;
+    } catch {
+      return false;
+    }
   }
 
   /** Lets every lock go: the session closed. */

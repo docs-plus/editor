@@ -33,8 +33,10 @@ import type { OverlapHint } from "@/lib/sync/overlap-hint";
  * leaves a squat to the re-send's check, as before #442.
  *
  * Ids taken in from the device copy after a reload or a discarded tab
- * start from what the earlier page load recorded (`sent-record.ts`, via
- * {@link SentClocks.seed}); without a record they have no bound. Not
+ * start from what any session on the device recorded sending
+ * (`sent-record.ts`, via {@link SentClocks.seed}); without a record they
+ * have no bound. Every bound also counts what other tabs recorded sending
+ * ({@link SentClocks.others}). Not
  * caught: a plant over frames that were in flight when the socket dropped
  * (they were sent), which still relies on the re-send and its check.
  */
@@ -44,10 +46,17 @@ export class SentClocks {
   /** What had been sent when the current connection opened, until read. */
   private atOpen: Map<number, number> | null = null;
   /**
-   * Told whenever the count rises (a flush, a send): the device copy's
-   * synchronous record, written before the provider sends the frame.
+   * Told whenever the count may rise, with the ids it touched (all of them
+   * when omitted): the device's synchronous record (`sent-record.ts`),
+   * written before the provider sends the frame.
    */
-  onSent: () => void = () => {};
+  onSent: (clients?: readonly number[]) => void = () => {};
+  /**
+   * What other sessions on this device recorded sending for `client`
+   * (`sent-record.ts`): another tab that restored the device copy can send
+   * this session's offline text first.
+   */
+  others: (client: number) => number | null = () => null;
 
   constructor(private readonly doc: Y.Doc) {}
 
@@ -83,7 +92,7 @@ export class SentClocks {
    */
   wrote(): void {
     this.raise(this.doc.clientID);
-    this.onSent();
+    this.onSent([this.doc.clientID]);
   }
 
   /**
@@ -99,11 +108,17 @@ export class SentClocks {
   /**
    * The bound for the server's sync step 1 being read: what was sent when
    * the connection opened, for its first; everything sent since, for a
-   * sync again on the same connection.
+   * sync again on the same connection. Raised to what other sessions on
+   * this device recorded sending ({@link others}): text of this session's
+   * that another tab relayed reached the server honestly.
    */
   take(): ReadonlyMap<number, number> {
-    const bound = this.atOpen ?? this.sent;
+    const bound = new Map(this.atOpen ?? this.sent);
     this.atOpen = null;
+    for (const [client, clock] of bound) {
+      const other = this.others(client);
+      if (other !== null && other > clock) bound.set(client, other);
+    }
     return bound;
   }
 

@@ -25,6 +25,7 @@ import {
   spawnHocus,
   spawnHocusAt,
 } from "@/tests/helpers/spawn-hocus";
+import { interceptStorageWrites } from "@/tests/helpers/storage-writes";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 type ProviderModule = typeof import("@hocuspocus/provider");
@@ -892,12 +893,11 @@ describe("a tab discarded while offline, against a real Hocus (#442)", () => {
       deviceStore = storeA;
       setLocks(lockA.view);
       // The dead tab writes nothing more from its death on.
-      const realSetItem = Storage.prototype.setItem;
       let deadPrefix: string | null = null;
-      Storage.prototype.setItem = function (key: string, value: string) {
-        if (deadPrefix && key.startsWith(deadPrefix)) return;
-        return realSetItem.call(this, key, value);
-      };
+      const restoreStorage = interceptStorageWrites((real, key, value) => {
+        if (!deadPrefix || !key.startsWith(deadPrefix))
+          real.setItem(key, value);
+      });
       try {
         // Tab A: Bob's session, synced and saved.
         const { name, socket, bob, sessions } = await bobSession();
@@ -951,7 +951,120 @@ describe("a tab discarded while offline, against a real Hocus (#442)", () => {
         expect(text(reload.session.doc)).toBe("some text");
         expect(await stored(name)).toBe("some text");
       } finally {
-        Storage.prototype.setItem = realSetItem;
+        restoreStorage();
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  /**
+   * Tab A goes offline, types "hello" and saves it in the copy; tab B opens
+   * the document, restores the copy (A holds its id's lock) and sends A's
+   * text in its sync step 2; a peer deletes it.
+   */
+  async function relayedThenDeleted() {
+    const backend = offline.createMemoryBackend();
+    const shared = new FakeLocks();
+    const lockA = tabLocks(shared);
+    const storeA = new offline.LocalDocStore(backend, "ws.test");
+    deviceStore = storeA;
+    setLocks(lockA.view);
+    const a = await bobSession();
+    await a.sessions.flushAllLocalCopies(true);
+    a.socket.disconnect();
+    await waitFor(
+      () => a.socket.status === WebSocketStatus.Disconnected,
+      "A offline",
+    );
+    paragraphText(a.bob).insert(9, "hello");
+    await a.sessions.flushAllLocalCopies(true);
+
+    const storeB = new offline.LocalDocStore(backend, "ws.test");
+    deviceStore = storeB;
+    setLocks(tabLocks(shared).view);
+    const b = await tab(a.name);
+    const peer = await client(a.name);
+    await waitFor(
+      () => text(peer.document) === "some texthello",
+      "B sent A's offline text",
+    );
+    return { a, b, peer, backend, shared, lockA, storeA, storeB };
+  }
+
+  /** The peer deletes A's text, and B gets the delete. */
+  async function peerDeletes(
+    peer: Provider,
+    b: Awaited<ReturnType<typeof tab>>,
+  ) {
+    paragraphText(peer.document).delete(9, 5);
+    await waitFor(() => !peer.hasUnsyncedChanges, "peer acked");
+    await waitFor(
+      () => text(b.session.doc) === "some text",
+      "B has the delete",
+    );
+  }
+
+  it(
+    "offline text another tab sent from the copy, from a tab that died offline, stays deleted after a reload (#472 review)",
+    async () => {
+      try {
+        const { a, b, peer, backend, shared, lockA, storeA, storeB } =
+          await relayedThenDeleted();
+        // A dies without ever reconnecting; B saves once more, then never.
+        storeA.save = (async () => undefined) as typeof storeA.save;
+        lockA.kill();
+        a.socket.destroy();
+        await b.sessions.flushAllLocalCopies(true);
+        storeB.save = (async () => undefined) as typeof storeB.save;
+        await peerDeletes(peer, b);
+
+        // The next page load takes A's id in from the copy.
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const reload = await tab(a.name);
+        await waitFor(
+          () =>
+            reload.session.provider.isSynced &&
+            !reload.session.provider.hasUnsyncedChanges,
+          "reload synced",
+        );
+        await Bun.sleep(500);
+        expect(text(reload.session.doc)).toBe("some text");
+        expect(text(peer.document)).toBe("some text");
+        expect(await stored(a.name)).toBe("some text");
+      } finally {
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "offline text another tab sent from the copy stays deleted when its own tab reconnects (#457's relay gap)",
+    async () => {
+      try {
+        const { a, b, peer } = await relayedThenDeleted();
+        await peerDeletes(peer, b);
+        const before = a.bob.clientID;
+        a.socket.connect();
+        await waitFor(
+          () =>
+            a.session.provider.isSynced &&
+            !a.session.provider.hasUnsyncedChanges &&
+            text(a.bob) === "some text",
+          "A rejoined",
+        );
+        await Bun.sleep(500);
+        // Not re-issued: the peer's delete stays.
+        expect(a.bob.clientID).toBe(before);
+        expect(text(peer.document)).toBe("some text");
+        expect(await stored(a.name)).toBe("some text");
+      } finally {
         setLocks(undefined);
         deviceStore = null;
         forgetSentClocks();
