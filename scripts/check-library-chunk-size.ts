@@ -194,8 +194,14 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   CSS and task item the library's group shares. Clean builds with
  *   production's flags on `main` at 646240c: 123,273 → 123,277 B; in batch
  *   7 on batch 6, 123,273 → 123,276 B (+3 B). 102,129 + 3 = 102,132.
+ * - The remote caret mapped through every edit in its block (#496): +2 B.
+ *   The y-tiptap patch's sync plugin is shared with the library's editor.
+ *   Clean production-flags builds on `main` at 646240c: 123,273 → 123,275
+ *   B. 102,129 + 2 = 102,131. In batch 8 on batch 7 (with #519 and #521,
+ *   which add 0 B alone) clean builds measure 123,276 → 123,279 B (+3 B).
+ *   102,132 + 3 = 102,135.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 102_132;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 102_135;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;

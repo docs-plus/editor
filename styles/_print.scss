@@ -93,6 +93,16 @@
     display: none !important;
   }
 
+  /* Paper can't scroll: a table fits the page width as before #505, and
+     its wrapper never clips it. */
+  html .tiptap.ProseMirror .tableWrapper {
+    overflow: visible;
+  }
+
+  html .tiptap.ProseMirror table {
+    --table-col-min: 0px;
+  }
+
   /* Placeholders ("Type something…") are hints, not text. */
   html .tiptap.ProseMirror .is-empty[data-placeholder]::before {
     content: none !important;

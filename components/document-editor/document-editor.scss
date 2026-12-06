@@ -243,6 +243,40 @@ body {
 }
 
 /* =====================
+     WIDE DIAGRAMS (#507)
+     Pele lays a diagram out at its host's width. A sankey shrinks its
+     layout to fit (down to 160 px), and at phone width its node labels,
+     drawn beside each node, ran over the next column and each other
+     (#507's sankey from 400 px down with macOS's system font, from 440 px
+     down with a wider one such as Linux's DejaVu Sans or Verdana). Its
+     host keeps at least 480 px and the preview scrolls sideways instead;
+     Pele's resize observer redraws it at that width. Desktop pages at
+     their default text size give the host more; Narrow and Standard at
+     the smallest text sizes (416 and 458 px) get the floor too, where the
+     wider fonts overlapped as well. Gantt and timeline
+     stay readable at phone width (they scale down or stack), so only
+     sankey gets the floor. Print fits the paper: the drawn picture scales
+     to the page.
+     ===================== */
+.mermaid-diagram__preview {
+  overflow-x: auto;
+}
+
+.mermaid-diagram__diagram:has(> svg.pele-sankey) {
+  min-width: 480px;
+}
+
+@media print {
+  .mermaid-diagram__preview {
+    overflow: visible;
+  }
+
+  .mermaid-diagram__diagram:has(> svg.pele-sankey) {
+    min-width: 0;
+  }
+}
+
+/* =====================
      @docs.plus EXTENSION THEME
      Map the packages' neutral tokens to shadcn variables so their popovers
      and media toolbar match the app chrome in both themes. `html:root`

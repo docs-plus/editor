@@ -40,16 +40,138 @@ since the previous tag.
 
 #### Changed
 
-- **Bundle ledger:** +115 B gz on the editor chunk group in both builds
-  (CSS). Clean builds against `main` at 1fc15f8: production's flags
-  422,299 → 422,414 B, default 414,191 → 414,306 B; library unchanged
-  (123,276 B). `EDITOR_CHUNK_LEDGER_BYTES` 29,127 → 29,242;
-  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 8,108 and
-  `LIBRARY_CHUNK_LEDGER_BYTES` 102,132.
+- **Bundle ledger:** +105 B gz on the editor chunk group in both builds
+  (CSS). Clean builds on `main` at aa6d3a7 (batch 8), then the branch:
+  production's flags 423,397 → 423,502 B, default 415,305 → 415,410 B;
+  library unchanged (123,279 B). `EDITOR_CHUNK_LEDGER_BYTES` 30,227 →
+  30,332; `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 8,091 and
+  `LIBRARY_CHUNK_LEDGER_BYTES` 102,135.
+
+### Changed: batch 8 lands #520, #519 and #521 on batch 7
+
+#### Changed
+
+- **Batch 8** merges the remote caret's edit mapping (#520, #496), the
+  table column floor on phones (#519, #505) and the sankey floor on
+  phones (#521, #507), since each edits this file's top and the ledgers.
+  #519's narrow-column query is 29em of the page's text rather than
+  25rem, so a large text size in a mid-width window gets the floor too
+  (the re-check's finding; every desktop page is still left out). Clean
+  builds of the batch: editor chunk group 423,399 B gz with production's
+  flags (+1,100 B on batch 7) and 415,308 B in the default build
+  (+1,117 B); library group 123,279 B (+3 B). Recorded:
+  `EDITOR_CHUNK_LEDGER_BYTES` 30,227, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`
+  8,091 and `LIBRARY_CHUNK_LEDGER_BYTES` 102,135; each fence has 0 B left.
+  The three entries below give each PR's growth measured alone.
 
 #### Deploy
 
 - Nothing to deploy.
+
+
+
+### Fixed: a Mermaid sankey keeps its labels apart on a phone (#521)
+
+#### Fixed
+
+- **A sankey's node labels overlapped at phone width**: Pele lays a
+  diagram out at its host's width and shrinks a sankey to fit (down to
+  160 px), so in a 308 px phone column "Browsed trees 34" ran over "Left
+  early 14" and labels crossed the next column's nodes. A sankey's host
+  now keeps at least 480 px (wide enough for Linux's wider system font,
+  which still overlapped at 440 px) and the diagram preview scrolls
+  sideways instead; the page never scrolls, and the whole picture stays
+  reachable. Desktop pages at their default text size already give the
+  diagram more room; Compact at Narrow and the narrower pages at the
+  smallest text sizes, where the same labels overlapped, get the floor
+  too. Gantt and timeline stay as they were (they scale
+  down or stack). Print fits the paper. The cause is in Pele's sankey
+  fit; the upstream report is ready to file in
+  `docs/upstream/pele-sankey-narrow-labels.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 60 B gz in both builds (CSS),
+measured with clean builds on `main` at 646240c and recorded in the D23
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 27,433 B;
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays at 7,894 B. The library chunk
+group is unchanged (123,273 B).
+
+### Fixed: tables scroll sideways on a phone instead of splitting words (#519)
+
+#### Fixed
+
+- **A table with four or more columns split its words mid-letter on a
+  phone** (#505: "Guid/es", "Plannin/g"): under `table-layout: fixed`
+  cells ignore `min-width`, so at 390 px five columns were squeezed to
+  68 px each and nothing scrolled. In a page column narrower than 29em of
+  its text (every phone, a narrow desktop window, and a large text size
+  in a mid-width window), a table is now never
+  narrower than about 12 letters (`12ch` plus the cell's padding, so it
+  follows the text size and font) for each column without a stored
+  width, plus the stored widths (`setColumnFloor` in the table view
+  counts them), and scrolls sideways inside its own wrapper; the page
+  never scrolls. A container query on the table's wrapper decides, so
+  desktop pages (Narrow at the smallest text size is 420 px) keep their
+  layout: tables that fit draw exactly as before, with no sideways
+  scroll. A table wider than the page through stored column widths now
+  scrolls in its wrapper at any width instead of being cut off at the
+  page's edge. Columns resized by hand keep their widths, and print
+  still fits a table to the page. The classic phone metrics snapshot
+  moves 24 px: its table no longer wraps words onto extra lines.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 218 B gz with production's
+flags and 237 B in the default build, measured with clean builds on
+`main` at 646240c and recorded in the D23 ledger:
+`EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 27,591 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,894 → 7,875 B. The library chunk
+group is unchanged (123,273 B).
+
+### Fixed: your caret follows a collaborator's edits on both sides of it (#520)
+
+#### Fixed
+
+- **A collaborator's change that edited text on both sides of your caret
+  and added or deleted a hard break or smart chip in your paragraph put
+  your next keystroke in the wrong place**: with your caret after `quick`
+  in `quickbrown`, one change (offline edits arriving together) that
+  typed `XY` at the start, a break after `qu` and `Z` before `wn` gave
+  `XYqu⏎!ickbroZwn`; it now gives `XYqu⏎ick!broZwn`. The y-tiptap patch
+  maps the caret's (and a selection's) offset through a diff of the
+  paragraph's letters and inline nodes before and after the change, in
+  as many places as the change edited, and keeps it where the edits that
+  add and remove the fewest letters put it (`mapThroughEdit`, replacing
+  #493's one-region `placeByTextOffset`).
+- **The cases #493 made worse than before are fixed**: a caret before a
+  break or chip whose Yjs anchor was rewritten, or at the start of a
+  rewritten text, read as lost and fell back to a worse guess. Every offset
+  is now checked against the change's cheapest readings first. On a 25,000-
+  case fuzz judged against where the collaborator really edited, 1,827
+  cases that #493 got wrong are right and 40 it got right are wrong: in
+  36, the collaborator typed and deleted the same letter around the caret
+  in one change, and in 4 deleted a break or chip and added one back,
+  which no client can tell from the cheaper edit (pinned as a known
+  limit). The comparisons for one restored selection (both ends of a
+  range together) fill at most 65,536 table cells (`MAX_EDIT_CELLS`,
+  about 0.2 ms); a larger change around the caret, such as a paste over
+  more than about 120 characters, goes to upstream's recovery as before.
+  The blocks' common start and end are found once per call, so a remote
+  keystroke in a 50,000-character paragraph with a break costs about
+  twice what it did before #493, not four times. Upstream has the same
+  bug; the report is updated in
+  `docs/upstream/y-tiptap-hard-break-caret.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 828 B gz with production's
+flags and 829 B in the default build (y-tiptap's sync plugin is eager),
+measured with clean builds on `main` at 646240c and recorded in the D23
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 28,201 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,894 → 7,893 B. The library chunk
+group grows 2 B with production's flags (123,273 → 123,275 B), so
+`LIBRARY_CHUNK_LEDGER_BYTES` is 102,129 → 102,131 B.
 
 ### Changed: batch 7 lands #514 and #517 on batch 6
 
