@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: the desktop app keeps crash reports on the computer (#456)
+
+#### Added
+
+- **Desktop: a crash now leaves a minidump on the computer, and nothing is
+  uploaded.** Main starts Electron's crash reporter before `ready`
+  (`desktop/main/crash-reports.ts`) with `uploadToServer: false` and no
+  `submitURL`. A crash of main, a window or a helper process writes a
+  minidump to `app.getPath('crashDumps')`, the `Crashpad` folder in the
+  app's `userData` folder. The operating system's own crash reporting still
+  follows the person's system settings. A reporter that won't start is
+  logged (`crash_reporter_failed`) and the app runs on.
+- `tests/electron/crash-reports.spec.ts` crashes a window and finds the
+  minidump inside `userData`, with uploads off. The release runbook's
+  status table and Crash triage, and the privacy draft (a crash report can
+  contain document text and leaves the computer only if the person attaches
+  it), say what is built. How a tester finds a dump (Copy Diagnostics,
+  P2.9a) is still to come.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed

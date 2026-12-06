@@ -18,7 +18,7 @@ batch. Steps that need a part that isn't built name it:
 | `SHA256SUMS` beside the release files | B3, #234 | in this batch |
 | Signing and notarization | P3.2 | not built: builds are unsigned (Gate 2 only), and testers accept the Gatekeeper and SmartScreen steps |
 | Update feed (`stable` and `beta`, `stagingPercentage`, halt, the macOS `zip` target, install on quit) | P3.3, #240 | in this batch; until it ships, testers install each build from a direct link |
-| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6 | **planned, not scheduled:** nothing starts it, so the app writes no minidumps |
+| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6, #456 | built: main starts it before `ready` (`desktop/main/crash-reports.ts`); minidumps stay in `app.getPath('crashDumps')` and are never uploaded. How a tester finds a dump is an owner decision (see [Crash triage](#crash-triage)) |
 | Release notes script and the bundled What's New | P3.4 (Q14), #239 | in this batch |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
 
@@ -375,12 +375,29 @@ it was valid keep running. Put each date in a calendar with the lead time.
 
 ## Crash triage
 
-- **Planned, not built:** nothing calls `crashReporter` yet, so the app
-  writes no minidumps; the operating system's own crash reporting follows
-  the person's system settings. When it ships (strategy §4.6),
-  `crashReporter.start({ uploadToServer: false })` writes minidumps to
-  `app.getPath('crashDumps')`, and a tester attaches one to an email only
-  after a second consent.
+- **Dumps stay local** (strategy §4.6): main calls
+  `crashReporter.start({ uploadToServer: false })` before `ready`
+  (`desktop/main/crash-reports.ts`), with no `submitURL`. A crash of main,
+  a window or a helper process writes a minidump under
+  `app.getPath('crashDumps')`, the `Crashpad` folder in the app's
+  `userData` folder (`~/Library/Application Support/TinyDocy/Crashpad` on
+  macOS, `%APPDATA%\TinyDocy\Crashpad` on Windows,
+  `~/.config/TinyDocy/Crashpad` on Linux). Nothing is ever uploaded. The
+  operating system's own crash reporting still follows the person's system
+  settings (`ignoreSystemCrashHandler` stays off).
+- **A dump can hold document text** (whatever the crashed process had in
+  memory), so a tester attaches one to an email only by choice, never
+  automatically.
+- **Getting a dump from a tester: not built, owner decision.** The specs
+  say Copy Diagnostics lists the dumps and attaches one only after a second
+  consent (architecture §9, strategy §4.5), and Copy Diagnostics comes with
+  P2.9a. Until then, ask the tester for the newest `.dmp` file in the
+  folder above.
+- **Windows folder: owner decision.** Electron's default puts the dumps in
+  the roaming `%APPDATA%` profile, while the library stays in
+  `%LOCALAPPDATA%` (`libraryDir()`). On a domain with roaming profiles a
+  dump could be copied to the profile server. Moving the dumps beside the
+  library (`app.setPath('crashDumps', …)` before `start`) is one line.
 - **Symbolicate** with `bunx --bun electron-minidump <dump>`, which fetches
   Electron's symbols from `symbols.electronjs.org`. The app ships no native
   modules of its own (`node:sqlite` is part of Electron). If one is ever

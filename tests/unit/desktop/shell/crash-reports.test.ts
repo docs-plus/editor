@@ -1,0 +1,49 @@
+/**
+ * The crash reporter (test and release strategy §4.6): dumps stay on the
+ * computer. Nothing is uploaded and there is nowhere to upload to; the
+ * OS's own crash reporting is left as the person set it.
+ */
+import { describe, expect, test } from "bun:test";
+
+import type { CrashReporterStartOptions } from "electron";
+
+import {
+  CRASH_REPORTER_OPTIONS,
+  startCrashReporter,
+} from "@/desktop/main/crash-reports";
+
+describe("the crash reporter", () => {
+  test("starts local only: no upload, no server, the OS handler kept", () => {
+    expect(CRASH_REPORTER_OPTIONS).toEqual({
+      uploadToServer: false,
+      ignoreSystemCrashHandler: false,
+    });
+    expect("submitURL" in CRASH_REPORTER_OPTIONS).toBe(false);
+  });
+
+  test("starts the reporter once, with those options", () => {
+    const calls: CrashReporterStartOptions[] = [];
+    const events: string[] = [];
+    const started = startCrashReporter(
+      { start: (options) => calls.push(options) },
+      (event) => events.push(event),
+    );
+    expect(started).toBe(true);
+    expect(calls).toEqual([CRASH_REPORTER_OPTIONS]);
+    expect(events).toEqual([]);
+  });
+
+  test("a reporter that won't start is logged, never thrown", () => {
+    const events: string[] = [];
+    const started = startCrashReporter(
+      {
+        start: () => {
+          throw new Error("no crashpad");
+        },
+      },
+      (event) => events.push(event),
+    );
+    expect(started).toBe(false);
+    expect(events).toEqual(["crash_reporter_failed"]);
+  });
+});

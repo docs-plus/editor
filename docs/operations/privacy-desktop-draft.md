@@ -77,8 +77,11 @@ another site only when you ask it to:
 Spelling is checked on your computer. Fonts and help pages are built into
 the app.
 
-**Crash reports.** The app itself sends no crash reports; your operating
-system's crash reporting follows your system settings.
+**Crash reports.** When the app crashes, it saves a crash report on your
+computer, in its own data folder. It never sends one. A crash report can
+contain parts of what was open at the time, including document text, so it
+leaves your computer only if you attach it to an email yourself. Your
+operating system's own crash reporting follows your system settings.
 
 **Reporting a problem.** Help › Report a Problem… opens an email to
 **[feedback address]** in your own mail app, with a short form and the app
@@ -110,7 +113,7 @@ sharing ships, Gate 4.)*
 | Spelling on the computer | macOS and Windows use the OS spellchecker; Linux uses bundled dictionaries with downloads off (#100, `desktop/main/spellcheck.ts`) | built |
 | Fonts built in | P2.9c-2: bundled fonts, no network request on desktop | built |
 | Help pages built in | P2.9b bundled Help | **planned**; today Help opens the README on GitHub, which *does* go online when chosen |
-| The app sends no crash reports | nothing calls `crashReporter`, so the app collects and sends nothing; if it's added, it starts with `uploadToServer: false` (strategy §4.6). The OS's own crash reporting (Apple, Windows Error Reporting, distribution tools) is outside the app | built |
+| Crash reports are saved on the computer and never sent | `desktop/main/crash-reports.ts`: `crashReporter.start({ uploadToServer: false })` with no `submitURL` (strategy §4.6); minidumps go to `app.getPath('crashDumps')`, the `Crashpad` folder in `userData` (`tests/electron/crash-reports.spec.ts`). A minidump holds process memory, so it can contain document text. The OS's own crash reporting (Apple, Windows Error Reporting, distribution tools) is outside the app | built |
 | Report a Problem | `desktop/main/report-problem.ts`: a `mailto:` with versions only, or the GitHub form (#239) | built |
 | No sharing yet | desktop documents are local; sharing is Phase 4 | built |
 

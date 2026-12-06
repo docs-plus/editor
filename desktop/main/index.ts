@@ -6,7 +6,8 @@
  *    (that is what hung #106's Windows runs).
  * 2. `userData` (test builds take `TINYDOCY_USER_DATA`), then the single-instance
  *    lock, which Electron keys on `userData`. A second instance hands its
- *    `argv` to the first and exits before registering anything.
+ *    `argv` to the first and exits before registering anything. The first
+ *    starts the crash reporter (local dumps only, strategy §4.6) at once.
  * 3. The privileged `app://` scheme, and macOS `open-file` / `open-url`
  *    listeners inside `will-finish-launching` (else first-launch opens are
  *    lost).
@@ -23,6 +24,7 @@ import { join } from "node:path";
 import {
   app,
   BrowserWindow,
+  crashReporter,
   dialog,
   nativeTheme,
   net,
@@ -53,6 +55,7 @@ import { nodeBackupFs } from "./backup/node-backup-fs";
 import { offerReinstallRestore } from "./backup/reinstall";
 import { restoreFromBackup } from "./backup/restore";
 import { createAskConsent } from "./consent-window";
+import { startCrashReporter } from "./crash-reports";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -179,6 +182,8 @@ if (!isPrimary) {
 
 function start(): void {
   diagnostics.log("main_start");
+  // Before `ready` and after `userData` is set: dumps go to its folder.
+  startCrashReporter(crashReporter, (event) => diagnostics.log(event));
   // #430: quits the exit watcher had to end since the last launch.
   const exitWatcherLog = join(app.getPath("userData"), EXIT_WATCHER_LOG);
   const forcedExits = takeForcedExits(exitWatcherLog);
