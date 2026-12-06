@@ -202,7 +202,9 @@ describe("shownTables", () => {
   });
 
   it("agrees with windows on random documents", () => {
-    // Seeded, so a failure reproduces.
+    // The oracle is y-tiptap's first pass only: Hocus deliberately doesn't
+    // model the schema repair (its top-level fit, its deletion of `text`
+    // elements, which the guard refuses). Seeded, so a failure reproduces.
     let seed = 450;
     const random = () => {
       seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;

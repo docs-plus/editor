@@ -14,7 +14,13 @@
  * each element read once, so it stays linear in the document.
  *
  * The top level isn't checked as a whole: y-tiptap builds each top-level
- * block on its own (the repair fits the document afterwards).
+ * block on its own. This models the window's first pass only, not what its
+ * repair does afterwards: the repair's top-level fit can wrap stray rows
+ * into a new table, which then spends the span budget, so on such
+ * hand-written shapes Hocus and windows can still disagree. An element
+ * named `text` (which the repair deletes) is refused by the document guard
+ * (`isAllowedNodeName`), so only a document stored before that refusal
+ * can hold one.
  */
 import type {
   AttributeSpec,

@@ -40,4 +40,9 @@ describe("schema-name allowlist", () => {
     expect(isAllowedNodeName("paragraph")).toBe(true);
     expect(isAllowedNodeName("zzz")).toBe(false);
   });
+
+  it("refuses an element named text, which y-prosemirror never writes", () => {
+    expect(SCHEMA_NODE_NAMES.has("text")).toBe(true);
+    expect(isAllowedNodeName("text")).toBe(false);
+  });
 });

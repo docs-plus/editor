@@ -32,6 +32,13 @@ since the previous tag.
   table windows show as Yjs holds it is filled; one they show in part
   spends the span budget and is left to their schema repair.
 
+#### Security
+
+- The document guard now refuses a Yjs element named `text`
+  (`schema_rejected`). y-prosemirror stores text as `Y.XmlText` and never
+  writes one; a window's schema repair deletes it, so Hocus's fill and the
+  repaired document could disagree.
+
 #### Deploy
 
 - Nothing to do. Hocus loads the editor's schema (about 12 MB of memory

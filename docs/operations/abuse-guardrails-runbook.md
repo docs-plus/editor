@@ -177,8 +177,8 @@ Search logs for these JSON event names:
   A table whose column widths alone disagree past 64 KiB is not locked; no
   window sets them, and the load fill sets them like any other.
   - Cost: each load reads each top-level block that holds a table once,
-    text included, to decide what windows show (about 8 ms at 2.7 MB). A table with spans, column
-    widths or uneven rows also gets a skeleton and a map of it in linear time
+    text included, to decide what windows show (about 8 ms at 2.7 MB). A
+    table with spans, column widths or uneven rows also gets a skeleton and a map of it in linear time
     (`lib/table-fill-map.ts`; prosemirror-tables' own map is quadratic in rows
     under a rowspan and took 6-7 s per load at 30,000 rows). Only a table past
     the windows' limit gets its fill built, and when any is planned the
@@ -207,7 +207,14 @@ Search logs for these JSON event names:
     55 MB) only with the first loaded document that holds a table, and
     only with `HOCUS_TABLE_FILL_ON_LOAD` on; a document without a table is
     passed over after one look at its elements. If the schema fails to
-    load, each document logs `table_fill_failed` once and loads as stored.
+    load, each document logs `table_fill_failed` once and loads as stored,
+    and the next document with a table tries the import again. Hocus models
+    the window's first pass, not its schema repair: the repair's top-level
+    fit can wrap stray top-level rows into a table that spends the span
+    budget, so such hand-written shapes can still disagree (the windows lock
+    or narrow the table; growth stays within the allowance). The guard
+    refuses an element named `text` (y-prosemirror never writes one), which
+    the repair would delete.
 - `table_fill_failed` (#423): Hocus's load-time fill threw on a document.
   The document loads as stored, with no fill (a throw while planning writes
   nothing; one while writing keeps what was written, as one transaction),

@@ -805,6 +805,25 @@ describe("Hocus's load fill (createLoadFill)", () => {
       ],
     ]);
   });
+
+  it("tries the schema import again after it fails", async () => {
+    let loads = 0;
+    const load = createLoadFill(
+      { info: () => {}, event: () => {} },
+      fillRaggedTables,
+      async () => {
+        loads += 1;
+        if (loads === 1) throw new TypeError("no module");
+        return schema;
+      },
+    );
+    await load(stored(docWith(ragged(1000))), "a", 1 << 26);
+    const doc = stored(docWith(ragged(1000)));
+    const before = doc.getXmlFragment("default").toString();
+    await load(doc, "b", 1 << 26);
+    expect(loads).toBe(2);
+    expect(doc.getXmlFragment("default").toString()).not.toBe(before);
+  });
 });
 
 describe("table fill skip log", () => {

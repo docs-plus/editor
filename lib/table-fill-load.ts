@@ -419,7 +419,11 @@ export function createLoadFill(
     let outcome: TableFillOutcome;
     try {
       if (!holdsTables(doc)) return;
-      schema ??= loadSchema();
+      // A failed import is forgotten, so the next document tries again.
+      schema ??= loadSchema().catch((error) => {
+        schema = undefined;
+        throw error;
+      });
       outcome = fill(doc, { schema: await schema, maxDocBytes });
     } catch (error) {
       if (failures.first(documentName))
