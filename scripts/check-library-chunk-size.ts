@@ -147,8 +147,16 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   sharing chip carries `data-connection`. Clean builds with the library
  *   and comments on and sharing off: base #478 measures 120,600 B, this
  *   120,650 B.
+ * - Batches 2 and 3 of 2026-12-06 (#453, #479, #481, #484, #460, #471,
+ *   #474, #477): +2,046 B, unrecorded there. Clean builds with the library
+ *   and comments on: `main` 44183df measures 120,051 B, batch 3 at
+ *   20355d9 122,097 B.
+ * - Batch 4 (#467, #473, #478, #486 on batch 3): +24 B beyond their lines.
+ *   The four together measure +623 B on batch 3 (122,097 → 122,720 B,
+ *   clean builds with the library and comments on and sharing off), 24 B
+ *   more than the 599 B they measured on `main`.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 99_506;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_576;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
