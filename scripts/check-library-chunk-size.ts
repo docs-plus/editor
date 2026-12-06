@@ -123,15 +123,20 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   built with `NEXT_PUBLIC_COMMENTS=on`. Clean builds with the library and
  *   comments on: `main` at dd1bf8f 119,927 B (already 221 B over the
  *   budget, from PRs with no line), this branch 120,044 B.
- * - W10 part 2 (share live from My documents): +328 B. The share host,
- *   UI and dialogs load in their own lazy chunk behind
+ * - Unrecorded growth before W10: +228 B. Clean builds with the library
+ *   and comments on: `main` at 44183df measures 120,051 B against a
+ *   119,823 B budget (the 221 B above, plus 7 B since). No PR recorded
+ *   it, because CI builds with the library off and never measures this
+ *   fence.
+ * - #473 (share live from My documents): +319 B. The share host, UI and
+ *   dialogs load in their own lazy chunk behind
  *   `NEXT_PUBLIC_LIBRARY_SHARING`; what stays in the group is the
  *   library's wiring for it (the join wait in the session, the images
- *   wait, the This browser card's entry). Clean builds with the library on
- *   and sharing off: base cf457d9 measures 119,921 B, this 120,249 B.
- *   (The base was already 215 B over this fence, unrecorded.)
+ *   wait, the This browser card's entry). Clean builds with the library and
+ *   comments on and sharing off: base #467 (on `main` 44183df) measures
+ *   120,051 B, this 120,370 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 99_007;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 99_226;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
