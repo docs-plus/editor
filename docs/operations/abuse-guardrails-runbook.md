@@ -348,7 +348,7 @@ Search logs for these JSON event names:
     dropped and the session syncs again (after 10, 20, 40 and 80 s); then
     the document pauses with the `update_overlap` notice until a reload,
     still never applying them, unless the connection never had a check
-    echoed (a Hocus older than #428; see "Sync checks"). Nothing is logged
+    echoed (a Hocus older than #434; see "Sync checks"). Nothing is logged
     for the hold itself; the refusal is an ordinary `placement` line.
   - Sync checks (#428, `lib/sync/sync-check.ts`): after each sync's frames
     (its sync step 2 and any re-send), a session sends a stateless
@@ -361,8 +361,9 @@ Search logs for these JSON event names:
     their acknowledged clocks on echoes, not on the provider's count.
     - Limits: at most `SYNC_CHECKS_PER_MINUTE` (20) answered per
       connection per minute; an honest session sends one per (re)connect
-      and at most three more while a re-send goes unanswered. A frame too
-      long to hold one is passed to Hocus unread. Never relayed: this
+      and at most three more while a check goes unanswered, about 6 a
+      minute at most in steady state. A frame too long to hold one is
+      passed to Hocus unread. Never relayed: this
       server defines no `onStateless`, so Hocuspocus forwards a client's
       stateless frames nowhere.
     - Abuse: `ws_sync_check_refused` with `why` (`rate`: past the limit;
@@ -374,12 +375,12 @@ Search logs for these JSON event names:
       bound it like any other traffic.
     - Every check waits for its echo, held or not: unanswered, the
       session syncs again, as above.
-    - A Hocus older than this change never echoes (rolled back alone,
-      #443). The server answers sync step 1 only after it has read every
+    - A Hocus older than #434 never echoes (rolled back alone, #443).
+      The server answers sync step 1 only after it has read every
       earlier frame, and a current Hocus echoes each check as it reads it,
       so a connection whose server answered all four re-syncs with no
       check echoed has a server that ignores checks. For the rest of that
-      connection the session works as before #428: it acknowledges by the
+      connection the session works as before #434: it acknowledges by the
       provider's count, holds nothing (the next sync step 2's deletes
       apply as they come) and doesn't pause. One echo on the connection
       rules this out, so a current Hocus that skips an echo (only past the
