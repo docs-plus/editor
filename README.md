@@ -356,6 +356,7 @@ version it blocks.
 | [Service worker runbook](docs/operations/service-worker-runbook.md) | Caching rules, kill switch, deployment checks. |
 | [Deploy runbook](docs/operations/deploy-runbook.md) | The Deploy workflow, its one-time SSH setup, and rollback. |
 | [Analytics runbook](docs/operations/analytics-runbook.md) | GA4 setup, privacy settings, event list. |
+| [Showcase seed runbook](docs/operations/showcase-seed.md) | `bun run seed:showcase`: fill a sandbox with the showcase for demos, safely, and what a re-run does. |
 | [Desktop update feed runbook](docs/operations/desktop-update-feed.md) | The desktop app's update feed host, channels, Linux manifest signing, staged rollout and halt. |
 | [Desktop release runbook](docs/operations/desktop-release-runbook.md) | Desktop versions, cadence, the release checklist, staged rollout, halt, hotfixes, security releases, key compromise, renewals. |
 | [Desktop beta program](docs/operations/desktop-beta-program.md) | The 10 testers: onboarding, weekly tasks and check-ins, feedback without accounts, severity and replies. |

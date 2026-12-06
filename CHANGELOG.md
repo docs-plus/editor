@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: the showcase seed command
+
+#### Added
+
+- **`bun run seed:showcase`** (`scripts/seed-showcase.ts`,
+  `lib/showcase/writer/`): an operator command that fills a sandbox with
+  the showcase documents and lists them as tabs right after Playground.
+  It checks everything before writing (`--dry-run` stops there) and
+  writes as an ordinary client. Document ids are derived from
+  `--namespace` and the slug. Content is replaced in place in one
+  transaction, each write is confirmed by a sync check and read back,
+  and connections are paced under Throttle. A closed showcase tab is
+  reopened through the restore API, and `--reset` puts the tabs back in
+  story order. Cross-document references become `?doc=<id>#<heading>`
+  links, and smart chips become linked text (the sandbox has no chips).
+  Comment threads are built and checked but not written (sandbox
+  documents don't take comments). Runbook:
+  `docs/operations/showcase-seed.md`.
+
 ### Added: bundle fences on the build production ships (#491)
 
 #### Added
