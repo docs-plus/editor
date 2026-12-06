@@ -41,8 +41,9 @@ group is unchanged (123,273 B).
 - **A table with four or more columns split its words mid-letter on a
   phone** (#505: "Guid/es", "Plannin/g"): under `table-layout: fixed`
   cells ignore `min-width`, so at 390 px five columns were squeezed to
-  68 px each and nothing scrolled. In a page column narrower than 25rem
-  (every phone, and a narrow desktop window), a table is now never
+  68 px each and nothing scrolled. In a page column narrower than 29em of
+  its text (every phone, a narrow desktop window, and a large text size
+  in a mid-width window), a table is now never
   narrower than about 12 letters (`12ch` plus the cell's padding, so it
   follows the text size and font) for each column without a stored
   width, plus the stored widths (`setColumnFloor` in the table view

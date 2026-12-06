@@ -112,13 +112,16 @@
   }
 
   // The floor only where the page column is narrower than any desktop
-  // page: Narrow (30em) at the smallest text size (14 px) is 420 px, every
-  // phone's column is under 400 px (342 px at 390). A container query on
-  // the wrapper, not the viewport, so a narrow desktop window gets it too.
+  // page: the narrowest, Narrow, is 30em of the page's text, so 29em (in
+  // the container's own text size) leaves every desktop page out at any
+  // text size, while every phone's column is under it (342 px at 390 px)
+  // and so is a large text size in a mid-width window (600 px at 32 px
+  // text). A container query on the wrapper, not the viewport, so a
+  // narrow desktop window gets it too.
   // About a 12-letter word plus the cell's padding, in `ch` so it follows
   // the text size and the font (a 12-letter word is 6.2em in Default but
   // 7.5em in Legible; 11 to 12.7ch in each). A longer word can still break.
-  @container (max-width: 25rem) {
+  @container (max-width: 29em) {
     table {
       --table-col-min: calc(12ch + 1.5em);
     }

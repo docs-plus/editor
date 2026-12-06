@@ -635,7 +635,7 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   build). The table view's `setColumnFloor` (counts the first row's
  *   columns with and without a stored width into two custom properties),
  *   the table's `width: max(100%, …)` floor under a container query on
- *   the wrapper (page columns under 25rem only), the wrapper's sideways
+ *   the wrapper (page columns under 29em of their text only), the wrapper's sideways
  *   scroll and the print reset. Clean builds on `main` at 646240c, then
  *   the branch: production's flags 420,545 → 420,763 B gz, default
  *   412,651 → 412,888 B gz. 27,373 + 218 = 27,591.

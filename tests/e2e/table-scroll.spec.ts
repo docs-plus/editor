@@ -1,6 +1,6 @@
 /**
  * The table column floor (#505) applies only in a page column narrower
- * than any desktop page (a container query on the wrapper, under 25rem).
+ * than any desktop page (a container query on the wrapper, under 29em of its text).
  * Desktop keeps today's layout: a 9-column table fills the page with
  * equal columns and does not scroll, in every page style, width and text
  * size. Stored column widths win, a table wider than the page scrolls in
@@ -225,6 +225,22 @@ test.describe("a narrow page column gets the floor (#505)", () => {
     expect(s.wrapper).toBeLessThan(400);
     expect(s.scroll).toBeGreaterThan(s.wrapper);
     for (const width of s.cols) expect(width).toBeGreaterThan(100);
+  });
+
+  test("a large text size in a mid-width window gets the floor", async ({
+    page,
+  }) => {
+    // 600 px at 32 px text: the column is about 31rem but under 29em of
+    // its own text, so words keep whole columns instead of one letter a
+    // line (#519 review).
+    await page.setViewportSize({ width: 600, height: 900 });
+    await open(page, doc(table(7)));
+    await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
+    await setPage(page, { style: "default", width: "standard", size: 32 });
+    await settle(page);
+    const s = await sizes(page);
+    expect(s.scroll).toBeGreaterThan(s.wrapper);
+    for (const width of s.cols) expect(width).toBeGreaterThan(200);
   });
 
   test("a new column raises the floor until the table scrolls", async ({
