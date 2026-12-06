@@ -19,6 +19,7 @@ import {
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
+  type Anchor,
   anchorAt,
   encodedParent,
   firstContentDifference,
@@ -252,11 +253,17 @@ type DecodedUpdate = ReturnType<typeof Y.decodeUpdate>;
 interface Frame {
   ds: DecodedUpdate["ds"];
   collected: Map<number, Y.GC[]>;
+  /** Its items, for {@link overwrittenIn}. */
+  items: Y.Item[];
+  /** The highest client id at each item anchor, built on first use. */
+  latest?: Map<string, number>;
 }
 
 function frameOf({ structs, ds }: DecodedUpdate): Frame {
   const collected = new Map<number, Y.GC[]>();
+  const items: Y.Item[] = [];
   for (const struct of structs) {
+    if (struct instanceof Y.Item) items.push(struct);
     if (!(struct instanceof Y.GC)) continue;
     const runs = collected.get(struct.id.client);
     if (runs) runs.push(struct);
@@ -264,7 +271,55 @@ function frameOf({ structs, ds }: DecodedUpdate): Frame {
   }
   for (const runs of collected.values())
     runs.sort((a, b) => a.id.clock - b.id.clock);
-  return { ds, collected };
+  return { ds, collected, items };
+}
+
+/**
+ * One string per anchor that {@link sameAnchor} takes as the same. The two
+ * forms are tagged: an entry written from a previous value P (origin P) and
+ * the first item in a type whose item is P (parent P) are other anchors.
+ */
+function anchorKey({ origin, right, parent, sub }: Anchor): string {
+  const id = (at: Y.ID | null) => (at ? [at.client, at.clock] : null);
+  if (origin !== null || right !== null)
+    return JSON.stringify(["o", id(origin), id(right)]);
+  return JSON.stringify([
+    "p",
+    typeof parent === "string" ? parent : id(parent),
+    sub,
+  ]);
+}
+
+/**
+ * Whether `frame` overwrites `own`, a live map entry (an attribute): it
+ * deletes it, and holds an entry at the same key written from the same
+ * state under a higher client id. The delete is what makes this safe: the
+ * frame deletes `own` everywhere, so it converges whatever the other entry
+ * becomes (it may itself be collected or deleted in the same frame); the
+ * higher id only narrows the exemption to what a concurrent write that won
+ * looks like. Never drop the delete-set check.
+ *
+ * The honest case (#444): two windows set a title's id on their first
+ * edit at once. The server took the other's entry first, so it collected
+ * this session's as it landed, and Hocuspocus merges a turn's broadcasts
+ * into one frame, which can bring both before this session saw the
+ * other's entry. Content written over a live entry, an entry the frame
+ * leaves live, and a list item stay squats.
+ */
+function overwrittenIn(own: Y.Item, frame: Frame): boolean {
+  if (own.parentSub === null || !Y.isDeleted(frame.ds, own.id)) return false;
+  if (!frame.latest) {
+    frame.latest = new Map();
+    for (const item of frame.items) {
+      const key = anchorKey(anchorAt(item, item.id.clock, encodedParent(item)));
+      frame.latest.set(
+        key,
+        Math.max(frame.latest.get(key) ?? -1, item.id.client),
+      );
+    }
+  }
+  const key = anchorKey(anchorAt(own, own.id.clock, integratedParent(own)));
+  return (frame.latest.get(key) ?? -1) > own.id.client;
 }
 
 /** Whether a collected struct in `frame` covers `id` (binary search). */
@@ -327,6 +382,9 @@ function deletedAbove(item: Y.Item, frame: Frame): boolean {
  * id's next clocks is still caught. A plant with the owner's placement and
  * deleted content at such an id goes uncaught, as before #422 (#428);
  * another placement or other content is still caught.
+ *
+ * Deleted content over a live map entry that the same frame overwrites is
+ * no squat either, under any id ({@link overwrittenIn}, #444).
  */
 export function squattedClock(
   doc: Y.Doc,
@@ -400,7 +458,7 @@ function firstForeign(
       return at;
     if (isCollected(own)) continue;
     if (isCollected(incoming)) {
-      if (!own.deleted && !restored) return at;
+      if (!own.deleted && !restored && !overwrittenIn(own, frame())) return at;
       continue;
     }
     const differs = firstContentDifference(

@@ -53,6 +53,33 @@ Nothing to do. A Hocus older than the bundle (from #414 on) keeps editors
 working; this is a compatibility guarantee, not a rollback procedure: see
 "Rollback" in `docs/operations/deploy-runbook.md`.
 
+### Fixed: a lost concurrent title-id write no longer doubles text for a moment (#444)
+
+#### Fixed
+
+- **Two windows typing first into one empty paragraph could briefly show
+  a word twice.** About 1 run in 10 (found in #441). Each window's first
+  edit also sets the title's id, two map entries at its first clocks. When
+  Hocus took the other window's entries first, it collected this window's
+  as they landed. Hocus merges what one turn broadcasts into one frame, so
+  this window could get its own entries back, collected, together with
+  the winning ones, before it saw them. `squattedClock`
+  (`lib/sync/overlap-verify.ts`) took that for a squat and re-issued the
+  window's text under a new client id, so other windows saw it twice until
+  the delete arrived. The final text was always right.
+- Deleted content over a live map entry is no longer a squat when the
+  same frame deletes that entry and holds an entry at the same key,
+  written from the same state under a higher client id. The frame's
+  delete is what keeps every side converged (the other entry may itself
+  be collected or deleted in that frame); the higher id only narrows the
+  exemption to what a concurrent write that won looks like.
+- **Squat checks are otherwise unchanged:** text and list items, an entry
+  the frame leaves live, an entry under a lower client id or at another
+  key, an item anchored elsewhere that once shared the entry's index key
+  (the first text in the value the entry overwrote), and a plant with no
+  winning entry are all still squats. The frame's entries are indexed
+  once, so a crafted frame costs linear time.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
