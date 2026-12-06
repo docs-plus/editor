@@ -27,7 +27,8 @@ since the previous tag.
     its comments read-only. Reading mode still takes comments.
   - The sandbox and the Playground still offer none.
 - The e2e shards, nightly and the snapshot workflow build with
-  `NEXT_PUBLIC_COMMENTS=on`, as production does. `library-comments.spec.ts`
+  `NEXT_PUBLIC_COMMENTS=on` (the `e2e-env` anchor also carries it to the
+  perf and quarantine jobs, which open no library page), as production does. `library-comments.spec.ts`
   covers adding, replying, resolving and a reload.
 
 #### Deploy
