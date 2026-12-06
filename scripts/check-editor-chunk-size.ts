@@ -520,8 +520,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   418,536 B gz); CI's flag-off build is unchanged (+33,426 B).
  *   23,636 + 5 = 23,641; in `integrate/2026-12-06-batch-3`: 24,013 + 5 =
  *   24,018.
+ * - English interface text isolated in RTL (#468): +29 B. `isolateText`
+ *   (one `<bdi>` per run of text) in the eager tooltip and button
+ *   primitives, and the presence count's `<bdi>`. Clean builds, CI's
+ *   flags, `main` at 92cbe06 then the branch: +33,802 → +33,831 B
+ *   (411,690 → 411,719 B gz). 24,018 + 29 = 24,047.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 24_018;
+export const EDITOR_CHUNK_LEDGER_BYTES = 24_047;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

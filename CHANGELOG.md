@@ -37,6 +37,12 @@ since the previous tag.
   "Nothing closed recently") now dims like the others: its text is an
   element, which the dimming rule reaches.
 
+#### Changed
+
+- **Editor chunk ledger**: +29 B gz (`isolateText` in the eager tooltip
+  and button primitives), recorded in the details spec §1 rule 5;
+  `EDITOR_CHUNK_LEDGER_BYTES` is 24,047.
+
 #### Deploy
 
 Nothing to do.
