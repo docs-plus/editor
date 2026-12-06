@@ -428,6 +428,12 @@ export function useLiveShare(
       if (generation.current !== mine) return;
       setProgress(null);
       if (outcome.kind === "failed") {
+        // `share.info` never asks the server, so Share finds it off.
+        if (outcome.code === "shares_off") {
+          setServerOff(true);
+          setState(LOCAL);
+          return;
+        }
         const message = flow.shareFailedNotice(outcome.code);
         if (message) setNotice(message);
       }

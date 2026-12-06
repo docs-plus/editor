@@ -155,10 +155,16 @@ export function createShareService(deps: ShareServiceDeps) {
     return ok(record);
   }
 
+  /** Whether the server had sharing on when it last answered, if it has. */
+  let lastShares: boolean | null = null;
+
   async function info(): Promise<ShareResult<ShareServerInfo>> {
     const answer = await request("GET", "/api/info");
-    if (!answer.ok)
-      return answer.code === "not_found" ? fail("shares_off") : answer;
+    if (!answer.ok) {
+      if (answer.code !== "not_found") return answer;
+      lastShares = false;
+      return fail("shares_off");
+    }
     const value = answer.value;
     const features = value.features as { shares?: unknown } | undefined;
     if (
@@ -166,12 +172,22 @@ export function createShareService(deps: ShareServiceDeps) {
       typeof value.minClientSchema !== "number"
     )
       return fail("server_error");
+    lastShares = features?.shares === "on";
     return ok({
-      shares: features?.shares === "on",
+      shares: lastShares,
       maxDocBytes: value.maxDocBytes,
       minClientSchema: value.minClientSchema,
       assets: assetLimitsOf(value),
     });
+  }
+
+  /**
+   * The server's sharing switch as it last answered (Share, Join, a reset),
+   * or null before it has: read with no request, so opening a document
+   * never reaches the network (plan Goal 1).
+   */
+  function knownShares(): boolean | null {
+    return lastShares;
   }
 
   /** `docId`'s share with its secrets opened, or null without one. */
@@ -731,6 +747,7 @@ export function createShareService(deps: ShareServiceDeps) {
   return {
     heldShare,
     info,
+    knownShares,
     begin,
     join,
     commit,

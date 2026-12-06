@@ -86,7 +86,7 @@ export type ShareHandlerDeps = {
   service: ShareServiceMain;
   /** Images in live documents (P4.4d); absent, documents share without them. */
   assets?: ShareAssetsMain;
-  /** `TINYDOCY_SHARING=1`: otherwise every call answers `shares_off`. */
+  /** Sharing is on (`sharingOn`): otherwise every call answers `shares_off`. */
   enabled: boolean;
   protection: () => "os_keychain" | "plain_text";
   askConsent: AskConsent;
@@ -423,19 +423,17 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
       gate(windowId, docId) ?? settle(() => run(docId));
 
   return {
+    // Every document window asks as it opens, so this sends no request
+    // (plan Goal 1: nothing reaches the network unless the person asks).
+    // The server is asked on Share, Join and Reset; until it has answered
+    // its sharing is taken as on, and Share says so if it isn't.
     async info(windowId: number) {
       const refused = gate(windowId, null);
       if (refused) return refused;
-      return settle(async () => {
-        const answer = await deps.service.info();
-        return answer.ok
-          ? ok({
-              enabled: true,
-              shares: answer.value.shares,
-              maxDocBytes: answer.value.maxDocBytes,
-              protection: deps.protection(),
-            })
-          : fail(answer.code);
+      return ok({
+        enabled: true,
+        shares: deps.service.knownShares() ?? true,
+        protection: deps.protection(),
       });
     },
 
