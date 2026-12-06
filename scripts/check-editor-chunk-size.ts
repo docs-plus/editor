@@ -489,8 +489,19 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   about 1 s. Clean builds, no flags, on `main` at dd1bf8f: +32,320 →
  *   +32,341 B (410,208 → 410,229 B gz). Sits on #445's line
  *   (`integrate/2026-12-06-batch`): 19,445 + 21 = 19,466.
+ * - Caret scroll settled after a long paste (#481,
+ *   `t3/fix-caret-scroll-offscreen-blocks`): +377 B. `CaretBlockVisible`
+ *   (eager) counts the local scrolls that take the caret to another
+ *   top-level block and, for a few frames after one, runs the scroll again
+ *   when layout moves the caret, until a wheel, touch or pointer press
+ *   (`lib/scroll-takeover.ts`, shared with `lib/heading-navigation.ts`);
+ *   the off-screen block estimates in every look but classic are in the
+ *   page's own lines (`4lh`, `1lh`, `9em`, CSS). Clean builds, no flags,
+ *   on `main` at c2eb0be: +32,320 → +32,697 B (410,208 → 410,585 B gz);
+ *   again on `main` at 44183df (after `integrate/2026-12-06-batch`):
+ *   +33,426 → +33,803 B (411,314 → 411,691 B gz). 19,466 + 377 = 19,843.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 19_466;
+export const EDITOR_CHUNK_LEDGER_BYTES = 19_843;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
