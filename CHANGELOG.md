@@ -39,6 +39,38 @@ since the previous tag.
 
 - Nothing to deploy.
 
+### Changed: a Hocus that ignores sync checks is told in one round trip (#494)
+
+#### Changed
+
+- **Faster fallback when Hocus is rolled back alone** (#464, follow-up to
+  #443's review): Hocus handles a connection's frames in order and a
+  current one echoes a sync check before it reads the next frame, so when
+  the acknowledgement of a frame sent after a check arrives before the
+  check's echo, the server ignored the check. Sessions now count the
+  frames Hocus acknowledges (`lib/sync/check-overtake.ts`) and send a
+  two-byte empty update right behind each check until the connection's
+  first echo, so on a Hocus older than #434 they fall back one round trip
+  after reconnecting instead of after about 2.5 minutes of re-syncs (10,
+  20, 40 and 80 s), each of which cost the server a sync step 2 over the
+  whole document. A session counts only on a socket its provider was
+  attached to as that socket opened, so an acknowledgement left over from
+  an earlier session of the same document on a shared socket can't be
+  taken for its own (#494 review). So after a Hocus-only rollback only
+  the sessions attached across the reconnect get the fast fallback: every
+  document opened later on that socket, including the first editor
+  document of a fresh page load once the tab list has opened it, still
+  takes the slow path (about 2.5 minutes), which stays as the backstop,
+  as does any count that can't be trusted. A current Hocus, however slow its
+  echo, never falls back. The abuse runbook's sync-check section explains
+  why nobody else can trigger the fallback.
+
+#### Deploy
+
+- Nothing to do. Each connection sends one more two-byte frame until its
+  first echo; Hocus applies it as a no-op and acknowledges it. Keep the
+  guard's echo synchronous in `beforeHandleMessage` (runbook).
+
 ### Added: bundle fences on the build production ships (#491)
 
 #### Added

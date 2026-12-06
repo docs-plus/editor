@@ -2739,14 +2739,25 @@ type Outgoing =
  *
  * `oldServer` is read as each check is handled, so a test can roll the
  * server forward between connections.
+ *
+ * `wire`: the provider also shows what a real one does on its socket, so
+ * the session can count acknowledgements (`check-overtake.ts`, #464): a
+ * socket per connection, the frames it queued while down, and an
+ * `outgoingMessage` event for every frame it sends. Without it the count
+ * is unknown, and only the slow sign tells a server that never echoes.
  */
 function liveTab(
   h: Hub,
   doc: Y.Doc,
   acknowledged: AcknowledgedClocks = new Map(),
-  options: { queue?: boolean; oldServer?: boolean; readOnly?: boolean } = {},
+  options: {
+    queue?: boolean;
+    oldServer?: boolean;
+    readOnly?: boolean;
+    wire?: boolean;
+  } = {},
 ) {
-  const { queue = false, readOnly = false } = options;
+  const { queue = false, readOnly = false, wire = false } = options;
   type Listener = (payload: never) => void;
   const listeners = new Map<string, Set<Listener>>();
   const emit = (event: string, payload: unknown) => {
@@ -2756,11 +2767,36 @@ function liveTab(
   let outbox: Outgoing[] = [];
   let queued: Outgoing[] = [];
   let connection: ReturnType<Hub["connect"]> | null = null;
+  /** A frame's bytes, as the provider encodes it. */
+  const bytesOf = (item: Outgoing): Uint8Array => {
+    if (item.kind === "update") return hocusSync(2, item.update);
+    if (item.kind === "stateless") return hocusStateless(item.payload);
+    return hocusSync(0, Y.encodeStateVector(doc));
+  };
+  /** The socket, while `wire`: one per connection, closed with it. */
+  let socket: { readyState: number } | null = null;
   const post = (item: Outgoing) => {
+    if (wire) {
+      const encoder = encoding.createEncoder();
+      encoding.writeUint8Array(encoder, bytesOf(item));
+      emit("outgoingMessage", { message: { encoder } });
+    }
     if (connection) outbox.push(item);
     else if (queue) queued.push(item);
   };
   const provider = {
+    configuration: wire
+      ? {
+          websocketProvider: {
+            get webSocket() {
+              return socket;
+            },
+            get messageQueue() {
+              return queued.map(bytesOf);
+            },
+          },
+        }
+      : undefined,
     isAttached: true,
     isSynced: false,
     effectiveName: FUZZ_DOCUMENT,
@@ -2811,6 +2847,11 @@ function liveTab(
       const step = decoding.readVarUint(decoder);
       const payload = decoding.readVarUint8Array(decoder);
       if (step === 0) {
+        // A real provider's reply carries an empty encoder of its own.
+        if (wire)
+          emit("outgoingMessage", {
+            message: { encoder: encoding.createEncoder() },
+          });
         outbox.push({
           kind: "update",
           update: Y.encodeStateAsUpdate(doc, payload),
@@ -2833,11 +2874,13 @@ function liveTab(
   const stop = verifyOnSync(provider as never, doc, acknowledged, {
     onStuck: () => emit("stuck", null),
   });
-  const close = (reason: string) => {
+  /** A forced close (no message for too long) emits only `disconnect`. */
+  const close = (reason: string, event: "close" | "disconnect" = "close") => {
     connection = null;
+    if (socket) socket.readyState = 3;
     outbox = [];
     provider.isSynced = false;
-    emit("close", { event: { reason } });
+    emit(event, { event: { reason } });
   };
   /**
    * Hocus answers a sync step 1 with its own sync step 1 and its sync step
@@ -2860,6 +2903,7 @@ function liveTab(
         provider.onMessage({ data: hocusStateless(payload) });
     });
     connection = own;
+    if (wire) socket = { readyState: 1 };
     provider.isSynced = false;
     emit("open", {});
     provider.setUnsynced(1);
@@ -2913,9 +2957,19 @@ function liveTab(
           item.kind === "stateless" ? parseSyncCheck(item.payload) : null;
         return nonce ? [nonce] : [];
       }),
-    /** A detach and attach on an open socket: it opens, with no close. */
-    reattach: () => emit("open", {}),
+    /**
+     * A detach and attach on an open socket: it opens, with no close. The
+     * provider marks itself attached only after that `open`.
+     */
+    reattach: () => {
+      provider.isAttached = false;
+      emit("open", {});
+      provider.isAttached = true;
+    },
+    /** The server answers the session's sync step 1 (after a `reattach`). */
+    answerStep1,
     disconnect: () => close(""),
+    forceClose: () => close("forced", "disconnect"),
     /** As `collab-session` recovers from a hinted refusal, then rejoins. */
     async recover(): Promise<Sent> {
       const hint = h.hints.at(-1) as OverlapHint;
@@ -3305,6 +3359,206 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
       await tab.connect();
       timers.fire(HOLD_TIMEOUT_MS);
       expect(tab.pending()).toBeGreaterThan(0);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  /**
+   * What `tab`'s session sends from now on: syncs (a fallback's re-sync
+   * among them) and empty updates (the frame right after a watched check).
+   */
+  function watchSends(tab: ReturnType<typeof liveTab>) {
+    const sent = { syncs: 0, empty: 0 };
+    const send = tab.provider.send.bind(tab.provider);
+    tab.provider.send = (message, args) => {
+      if (!args.update) sent.syncs += 1;
+      else if (args.update.length === 2 && args.update.every((b) => b === 0))
+        sent.empty += 1;
+      send(message, args);
+    };
+    return sent;
+  }
+
+  it("a Hocus older than #434: an acknowledgement overtakes the check's echo, so the session falls back at once (#464)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { oldServer: true, wire: true });
+    let stuck = 0;
+    tab.provider.on("stuck", () => stuck++);
+    const timers = heldTimers();
+    try {
+      await lostAcknowledgement(h, tab);
+      const sent = watchSends(tab);
+      await tab.connect();
+      // The check, then an empty update right behind it.
+      expect(tab.checks()).toHaveLength(1);
+      expect(sent.empty).toBe(1);
+      expect(text(bob)).toBe("Hi some text");
+      // The server ignores the check and acknowledges the update: no wait
+      // has to run out. The session syncs again at once, holding nothing,
+      // and the sync brings the delete.
+      expect(await tab.flush()).toBe("ok");
+      expect(sent.syncs).toBe(1);
+      expect(stuck).toBe(0);
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some text");
+      expect(bob.clientID).toBe(BOB);
+      expect(h.hints).toEqual([]);
+      expect(tab.acknowledged.get(BOB)).toBe(3);
+      // Nothing more is watched on this connection.
+      paragraphText(bob).insert(9, "!");
+      expect(await tab.flush()).toBe("ok");
+      expect(sent).toEqual({ syncs: 1, empty: 1 });
+      expect(tab.acknowledged.get(BOB)).toBe(4);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a current Hocus: the echo comes before any later frame's acknowledgement, so the session never falls back (#464)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { wire: true });
+    const timers = heldTimers();
+    try {
+      await lostAcknowledgement(h, tab);
+      const sent = watchSends(tab);
+      await tab.connect();
+      // Typed at the end while the check is on its way: more frames behind
+      // it (the delete of "Hi " is still held).
+      paragraphText(bob).insert(12, "!");
+      paragraphText(bob).insert(13, "?");
+      expect(await tab.flush()).toBe("ok");
+      expect(sent).toEqual({ syncs: 0, empty: 1 });
+      // The echo applied the held delete.
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some text!?");
+      expect(tab.acknowledged.get(BOB)).toBe(5);
+      // One echo on the connection: no later check is watched.
+      tab.disconnect();
+      await tab.connect();
+      expect(await tab.flush()).toBe("ok");
+      expect(sent).toEqual({ syncs: 0, empty: 2 });
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  for (const oldServer of [false, true])
+    it(`a check lost with its socket: the next socket counts the frames it queued, and ${oldServer ? "a Hocus older than #434 is told at once" : "a current Hocus is never taken for one"} (#464)`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob, new Map(), {
+        oldServer,
+        queue: true,
+        wire: true,
+      });
+      const timers = heldTimers();
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        const sent = watchSends(tab);
+        // A sync whose check never reaches the server.
+        tab.disconnect();
+        await tab.connect();
+        tab.disconnect();
+        // Typed offline: queued, and acknowledged on the next connection
+        // ahead of its check.
+        paragraphText(bob).insert(0, "Hi ");
+        paragraphText(bob).insert(3, "there ");
+        await tab.connect();
+        expect(tab.checks()).toHaveLength(1);
+        expect(await tab.flush()).toBe("ok");
+        expect(sent.syncs).toBe(oldServer ? 1 : 0);
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("Hi there some text");
+      } finally {
+        timers.restore();
+        tab.stop();
+        h.done();
+      }
+    });
+
+  it("a forced close emits only disconnect: the next socket still counts, and a Hocus older than #434 is told at once (#494 re-check)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { oldServer: true, wire: true });
+    const timers = heldTimers();
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      const sent = watchSends(tab);
+      tab.forceClose();
+      await tab.connect();
+      expect(tab.checks()).toHaveLength(1);
+      expect(sent.empty).toBe(1);
+      expect(await tab.flush()).toBe("ok");
+      expect(sent.syncs).toBe(1);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a detach and attach on an open socket mid-check: the old connection's acknowledgements still count (#464)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { wire: true });
+    const timers = heldTimers();
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      const sent = watchSends(tab);
+      // A frame in flight as the session re-attaches: its acknowledgement
+      // comes after the new connection's check went out.
+      paragraphText(bob).insert(0, "Hi ");
+      tab.reattach();
+      await tab.answerStep1();
+      expect(tab.checks()).toHaveLength(1);
+      expect(await tab.flush()).toBe("ok");
+      expect(sent).toEqual({ syncs: 0, empty: 1 });
+      expect(text(h.server)).toBe("Hi some text");
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a read-only connection gets no empty update, which it would refuse (#464)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { readOnly: true, wire: true });
+    Object.assign(tab.provider, { authorizedScope: "readonly" });
+    const timers = heldTimers();
+    try {
+      const sent = watchSends(tab);
+      await tab.connect();
+      expect(tab.checks()).toHaveLength(1);
+      expect(await tab.flush()).toBe("ok");
+      expect(sent).toEqual({ syncs: 0, empty: 0 });
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("without a socket to count on, only the slow sign tells a Hocus older than #434 (#443, #464)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { oldServer: true });
+    const timers = heldTimers();
+    try {
+      const sent = watchSends(tab);
+      await tab.connect();
+      expect(await tab.flush()).toBe("ok");
+      expect(sent).toEqual({ syncs: 0, empty: 0 });
     } finally {
       timers.restore();
       tab.stop();

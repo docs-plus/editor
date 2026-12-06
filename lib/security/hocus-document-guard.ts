@@ -218,8 +218,13 @@ type SizeEstimate = { stored: number; pending: number };
 const SYNC_STEP_1 = 0;
 const SYNC_STEP_2 = 1;
 const SYNC_UPDATE = 2;
-/** An encoded Yjs update with no structs and no deletions is `[0, 0]`. */
-const EMPTY_UPDATE_BYTES = 2;
+/**
+ * An encoded Yjs update with no structs and no deletions is `[0, 0]`. Such
+ * an update passes before every check, which the frame sessions send behind
+ * a sync check (`EMPTY_UPDATE` in `lib/sync/check-overtake.ts`, #464)
+ * relies on; a unit test keeps the two in step.
+ */
+export const EMPTY_UPDATE_BYTES = 2;
 
 /** A sync frame whose body cannot be decoded; it must never be applied. */
 const MALFORMED = Symbol("malformed-sync-frame");
