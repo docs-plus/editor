@@ -24,10 +24,13 @@ since the previous tag.
   the paragraph's text when a collaborator adds or deletes inline nodes
   in it, and the side of the nodes it was on (the line, for breaks). Text
   the same change edits on one side of the caret is mapped through, as
-  when offline edits arrive in one update (`placeByTextOffset`). Text
-  edited on both sides of the caret in that one change can still move it,
-  as before (#496). Upstream has the same bug; the report is ready to
-  file in `docs/upstream/y-tiptap-hard-break-caret.md`.
+  when offline edits arrive in one update (`placeByTextOffset`). In a run
+  of one letter (`aaaa`, the `ll` in `all`), where that edit reads as
+  before or after the caret, the caret goes where Yjs puts it only while
+  the letter it follows survived, else where it went before. Text edited
+  on both sides of the caret in that one change can still move it, as
+  before (#496). Upstream has the same bug; the report is ready to file
+  in `docs/upstream/y-tiptap-hard-break-caret.md`.
 
 #### Deploy
 

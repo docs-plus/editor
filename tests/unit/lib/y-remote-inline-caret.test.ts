@@ -130,6 +130,72 @@ function expectConverged(a: CollabEditorFixture, b: CollabEditorFixture) {
   expect(b.errors).toEqual([]);
 }
 
+/** One edit of a text block's shape (`quick|brown`): tokens added or removed. */
+type ShapeEdit = { insert: string } | { remove: string };
+
+const NODE = /[|@]/;
+
+/**
+ * Every position the caret at `caret` in `start` can map to when `edits`
+ * (in order) go anywhere, with any letters, that gives the same `end`:
+ * Yjs sees the result, not what was typed, so in `abab` typing `ab` after
+ * the first `ab` reads as typing `ba` after its `a`; in a run of one letter
+ * an edit reads as before or after the caret alike, and an insert at the
+ * caret as either side of it.
+ */
+function readings(
+  start: string,
+  end: string,
+  caret: number,
+  edits: ShapeEdit[],
+): number[] {
+  const out = new Set<number>();
+  const walk = (text: string, carets: number[], index: number) => {
+    if (index === edits.length) {
+      if (text === end) for (const c of carets) out.add(c);
+      return;
+    }
+    const edit = edits[index];
+    const n = "insert" in edit ? edit.insert.length : edit.remove.length;
+    const letters = !NODE.test("insert" in edit ? edit.insert : edit.remove);
+    const typed = new Set<string>();
+    if ("insert" in edit && letters) {
+      for (let i = 0; i + n <= end.length; i += 1) {
+        if (!NODE.test(end.slice(i, i + n))) typed.add(end.slice(i, i + n));
+      }
+    } else if ("insert" in edit) typed.add(edit.insert);
+    for (let at = 0; at <= text.length; at += 1) {
+      for (const insert of typed) {
+        walk(
+          text.slice(0, at) + insert + text.slice(at),
+          carets.flatMap((c) => (c < at ? [c] : c > at ? [c + n] : [c, c + n])),
+          index + 1,
+        );
+      }
+      const removed = text.slice(at, at + n);
+      if (
+        "remove" in edit &&
+        removed.length === n &&
+        (letters ? !NODE.test(removed) : removed === edit.remove)
+      ) {
+        walk(
+          text.slice(0, at) + text.slice(at + n),
+          carets.map((c) => (c <= at ? c : c >= at + n ? c - n : at)),
+          index + 1,
+        );
+      }
+    }
+  };
+  walk(start, [caret], 0);
+  return [...out].sort((x, y) => x - y);
+}
+
+/**
+ * `REMOTE_CARET_FUZZ_SEEDS=n` runs seeds 1 to `n` per alphabet in the
+ * one-change fuzz (150 by default).
+ */
+const FUZZ_SEEDS = Number(process.env.REMOTE_CARET_FUZZ_SEEDS) || 150;
+
 describe("a collaborator's inline node before your caret", () => {
   for (const node of ["|", "@"] as const) {
     const name = node === "|" ? "hard break" : "smart chip";
@@ -239,6 +305,54 @@ describe("a collaborator's inline node before your caret", () => {
         at,
         node,
         edit,
+        text: expected,
+      });
+      for (const site of open.splice(0)) site.destroy();
+    }
+  });
+
+  it("breaks a tie in a run of one letter as upstream did when Yjs lost your caret's letter", () => {
+    // In `aaaa` an edit reads as before or after the caret alike. A node
+    // next to the caret splits its Yjs text (#445) and re-creates the
+    // caret's letter, so Yjs's offset is one place off and can't break the
+    // tie; upstream's recovery (the old block offset) can.
+    for (const [start, caret, ops, expected] of [
+      ["aaaaaaaaaa", 2, "|@3,a@10", "aa!a|aaaaaaaa"],
+      ["aaaaaaaaaa", 3, "|@4,a@10", "aaa!a|aaaaaaa"],
+      ["          ", 2, "|@3, @10", "  ! |        "],
+      // `Hi|al|l`: the break and the last `l` deleted.
+      ["Hi|all", 5, "del@2,del@5", "Hial!"],
+      // The caret at a text's start follows no letter: the collaborator's
+      // window rewrote the block and emptied the caret's Yjs text, whose
+      // start now comes after the second chip.
+      ["aa@aa", 0, "@@0,aa@4", "!@aa@aaaa"],
+    ] as const) {
+      const { a, b } = twoWindows([paragraph(start)]);
+      a.editor.commands.setTextSelection(BODY + caret);
+      b.editor
+        .chain()
+        .command(({ tr }) => {
+          for (const op of ops.split(",")) {
+            const what = op.slice(0, op.lastIndexOf("@"));
+            const pos = tr.mapping.map(
+              BODY + Number(op.slice(op.lastIndexOf("@") + 1)),
+            );
+            if (what === "del") tr.delete(pos, pos + 1);
+            else if (what === "|")
+              tr.insert(pos, b.editor.schema.nodes.hardBreak.create());
+            else if (what === "@")
+              tr.insert(pos, b.editor.schema.nodes.docChip.create(CHIP.attrs));
+            else tr.insertText(what, pos);
+          }
+          return true;
+        })
+        .run();
+      press(a, "!");
+      expectConverged(a, b);
+      expect({ start, caret, ops, text: bodyShape(a) }).toEqual({
+        start,
+        caret,
+        ops,
         text: expected,
       });
       for (const site of open.splice(0)) site.destroy();
@@ -450,4 +564,116 @@ describe("a collaborator's inline node before your caret", () => {
     }
     // Work-bound, not a time budget (about 1 s alone).
   }, 30_000);
+
+  for (const alphabet of ["a", "ab", "quickbrown"]) {
+    it(`maps your caret through one remote change over the letters "${alphabet}"`, () => {
+      // One remote change: a node added or deleted, and maybe text added or
+      // deleted anywhere. Where the text places the caret (one reading of
+      // its edit), it goes there and, unless the change left a different
+      // number of nodes at that offset, to a place some reading of the whole
+      // change gives. Where repeated letters make a tie (in `aaaa` an edit
+      // reads as before or after the caret alike), no client can tell which
+      // letter the collaborator meant: the caret goes where Yjs put it if
+      // Yjs kept the letter it follows, else where upstream put it (the
+      // pinned cases above, and Limits in the upstream report).
+      for (let seed = 1; seed <= FUZZ_SEEDS; seed += 1) {
+        const rng = seededRng(seed);
+        let start = "";
+        for (let i = randInt(rng, 4, 10); i > 0; i -= 1) {
+          start += alphabet[randInt(rng, 0, alphabet.length - 1)];
+        }
+        for (let i = randInt(rng, 0, 2); i > 0; i -= 1) {
+          const at = randInt(rng, 0, start.length);
+          start = `${start.slice(0, at)}${randInt(rng, 0, 1) ? "|" : "@"}${start.slice(at)}`;
+        }
+        const { a, b } = twoWindows([paragraph(start)]);
+        const size = a.editor.state.doc.child(1).content.size;
+        const caret = randInt(rng, 0, size);
+        a.editor.commands.setTextSelection(BODY + caret);
+        const edits: ShapeEdit[] = [];
+        b.editor
+          .chain()
+          .command(({ tr }) => {
+            const leaves: number[] = [];
+            tr.doc.child(1).forEach((child, pos) => {
+              if (!child.isText) leaves.push(pos);
+            });
+            if (leaves.length > 0 && randInt(rng, 0, 1) === 0) {
+              const pos = leaves[randInt(rng, 0, leaves.length - 1)];
+              edits.push({ remove: start[pos] });
+              tr.delete(BODY + pos, BODY + pos + 1);
+            } else {
+              const node = randInt(rng, 0, 1) === 0 ? "|" : "@";
+              edits.push({ insert: node });
+              tr.insert(
+                BODY + randInt(rng, 0, size),
+                node === "|"
+                  ? b.editor.schema.nodes.hardBreak.create()
+                  : b.editor.schema.nodes.docChip.create(CHIP.attrs),
+              );
+            }
+            const edit = randInt(rng, 0, 2);
+            const at = tr.mapping.map(BODY + randInt(rng, 0, size));
+            const $at = tr.doc.resolve(at);
+            if (edit === 1) {
+              let typed = "";
+              for (let i = randInt(rng, 1, 2); i > 0; i -= 1) {
+                typed += alphabet[randInt(rng, 0, alphabet.length - 1)];
+              }
+              edits.push({ insert: typed });
+              tr.insertText(typed, at);
+            } else if (edit === 2 && $at.nodeBefore?.isText) {
+              edits.push({
+                remove: $at.parent.textBetween(
+                  at - 1 - $at.start(),
+                  at - $at.start(),
+                ),
+              });
+              tr.delete(at - 1, at);
+            }
+            return true;
+          })
+          .run();
+        const end = bodyShape(a);
+        const { $from } = a.editor.state.selection;
+        const now =
+          $from.parent === a.editor.state.doc.child(1)
+            ? $from.parentOffset
+            : -1;
+        expectConverged(a, b);
+        const text = (shape: string) => shape.replace(/[|@]/g, "");
+        const textEdits = edits.filter(
+          (edit) => !NODE.test(Object.values(edit)[0]),
+        );
+        const [offset, ...tie] = readings(
+          text(start),
+          text(end),
+          text(start.slice(0, caret)).length,
+          textEdits,
+        );
+        if (tie.length > 0) {
+          for (const site of open.splice(0)) site.destroy();
+          continue;
+        }
+        const nodesAt = (shape: string, at: number) =>
+          shape.match(new RegExp(`^(?:[|@]*[^|@]){${at}}([|@]*)`))?.[1].length;
+        const allowed = readings(start, end, caret, edits);
+        const sameNodes =
+          nodesAt(start, text(start.slice(0, caret)).length) ===
+          nodesAt(end, offset);
+        expect({
+          seed,
+          start,
+          caret,
+          edits,
+          end,
+          now,
+          offset: text(end.slice(0, Math.max(now, 0))).length,
+          ok: !sameNodes || allowed.includes(now),
+        }).toMatchObject({ offset, ok: true });
+        for (const site of open.splice(0)) site.destroy();
+      }
+      // Work-bound, not a time budget.
+    }, 60_000);
+  }
 });

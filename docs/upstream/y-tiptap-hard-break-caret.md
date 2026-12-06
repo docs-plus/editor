@@ -140,9 +140,19 @@ added or deleted:
 1. Map the position's offset in the block's **text** (inline nodes left
    out) through the block's text edit, if there is one. Find the edit from
    both ends, because repeated letters can put it anywhere between the two
-   readings. Keep Yjs's offset when one reading agrees with it. Otherwise
+   readings. Keep Yjs's offset when one reading agrees with it and Yjs
+   still has the letter the position follows (its relative position's
+   item, or at a text's start the text and its first letter). Otherwise
    use the offset every reading agrees on. Otherwise leave the position to
    the recovery.
+
+   The letter check matters because writing the block can re-create the
+   letter: a node added or deleted next to it can split, merge or empty
+   its `Y.XmlText`. Yjs then resolves to the other side of the node, one
+   place off, and that offset can match the wrong reading. In
+   `aaaaaaaaaa` with the caret at 2, one change that adds a break at 3 and
+   appends `a` would otherwise give `aaa|!aaaaaaaa` instead of
+   `aa!a|aaaaaaaa`.
 2. Place the position at that text offset. Unless a node was added or
    deleted at exactly that offset, keep it on the same side of the inline
    nodes there, which for hard breaks is the line it is on. Where one was,
@@ -153,10 +163,14 @@ added or deleted:
 
 Two properties keep the change small:
 
-- If the block is the same node, nothing in it changed. The function
+- If the block is the same node, no remote change touched it. The function
   returns before doing any work, so the common case of remote edits
   elsewhere allocates nothing.
-- In a block without inline nodes, the step never runs.
+- Otherwise it makes two passes over the block's children and compares
+  the inline nodes with their text offsets. The mapping runs only when
+  they differ: a node was added or deleted, or text typed before a node
+  moved it in the text. A block with no inline nodes before or after the
+  change never gets past the compare.
 
 The recovery's own result is computed at most once and passed to
 `isMisresolvedAfterStructuralChange` through an optional parameter.
@@ -210,9 +224,9 @@ const positionsAtTextOffset = (block: PModel.Node, target: number) => {
 
 /**
  * The offset in the new text of offset `t` in the old text, given Yjs's
- * offset `y`. The texts differ by at most one edit, found from either end:
- * Yjs's offset when one placement agrees with it, else the one every
- * placement agrees on, else null.
+ * offset `y` (-1 when Yjs lost the position's letter). The texts differ by
+ * at most one edit, found from either end: Yjs's offset when one placement
+ * agrees with it, else the one every placement agrees on, else null.
  */
 const mapTextOffset = (oldText: string, newText: string, t: number, y: number) => {
   if (oldText === newText) {
@@ -244,12 +258,34 @@ const mapTextOffset = (oldText: string, newText: string, t: number, y: number) =
   return null
 }
 
-/** The block's inline nodes changed: its layouts and the mapped offset, else null. */
+/**
+ * Whether the letter a relative position follows (or, at a text's start,
+ * the text and its first letter) survived the change, so that Yjs's offset
+ * is exact.
+ */
+const relativePositionKept = (ydoc: Y.Doc, relPos: Y.RelativePosition) => {
+  try {
+    if (relPos.item !== null) {
+      return !Y.getItem(ydoc.store, relPos.item).deleted
+    }
+    if (relPos.type === null) {
+      return false
+    }
+    const text = Y.getItem(ydoc.store, relPos.type) as Y.Item
+    const first = text.deleted ? null : (text.content as Y.ContentType).type._start
+    return first !== null && !first.deleted
+  } catch {
+    return false
+  }
+}
+
+/** The block's inline nodes changed or moved: its layouts and the mapped offset, else null. */
 const inlineNodesMoved = (
   newDoc: PModel.Node,
   oldDoc: PModel.Node,
   oldAbs: number,
   resolved: number,
+  kept: () => boolean,
 ) => {
   const $old = oldDoc.resolve(oldAbs)
   const $new = newDoc.resolve(resolved)
@@ -261,7 +297,12 @@ const inlineNodesMoved = (
   if (before.nodes === after.nodes) {
     return null
   }
-  const target = mapTextOffset(before.text, after.text, before.textOffset, after.textOffset)
+  const target = mapTextOffset(
+    before.text,
+    after.text,
+    before.textOffset,
+    kept() ? after.textOffset : -1,
+  )
   return target === null ? null : { $old, $new, before, after, target }
 }
 
@@ -283,12 +324,13 @@ const recoverSelectionEndpoint = (
   oldDoc: PModel.Node,
   oldAbs: number | null | undefined,
   resolved: number | null,
+  kept: () => boolean,
 ) => {
   if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) {
     return resolved
   }
   let expected: number | null | undefined
-  const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved)
+  const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved, kept)
   if (moved !== null) {
     expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs)
     if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) {
@@ -310,6 +352,17 @@ const recoverSelectionEndpoint = (
 }
 ```
 
+`restoreRelativeSelection` passes each end's check:
+
+```ts
+anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, () =>
+  relativePositionKept(binding.doc, relSel.anchor),
+)
+head = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () =>
+  relativePositionKept(binding.doc, relSel.head),
+)
+```
+
 `isMisresolvedAfterStructuralChange` takes the optional `knownExpected`
 and uses it in place of its own `findAbsolutePositionAfterStructuralChange`
 call when it is given.
@@ -319,10 +372,14 @@ Notes:
 - When a node is inserted exactly at the caret, the caret keeps its text
   offset, and Yjs decides which side of the new node it lands on. That
   matches what happens when a collaborator types at the caret.
-- The cost is two passes over the children of the caret's block, a text
-  compare, and the existing `findAbsolutePositionAfterStructuralChange`
-  call (made once now). All of it happens only when the block's inline
-  nodes changed.
+- The cost is two passes over the children of the caret's block whenever
+  a remote change touched that block, including a collaborator typing in
+  it. When the inline nodes changed or moved, it adds a text compare, a
+  Yjs item lookup and the existing
+  `findAbsolutePositionAfterStructuralChange` call (made once now). On a
+  5,000-character paragraph with 190 children, the passes and the compare
+  take a few microseconds each. That is about as long as the two
+  `textContent` reads in `isMisresolvedAfterStructuralChange`.
 - We ran `main`'s `undo-selection`, `nested-selection` and
   `concurrent-block-start` tests against 3.3.1 under Bun with happy-dom.
   Some of them fail on 3.3.1 itself in that setup. The same tests pass and
@@ -339,14 +396,35 @@ These cases are left as upstream handles them:
   at 5, gives `XYqu|!ickbroZwn` (3.3.1 gives the same). Mapping through a
   real text diff would cover it. Tracked as docs-plus/editor#496.
 - **Text added at the caret's own text offset on the far side of a node
-  next to the caret.** The text can't tell the two sides apart, so Yjs
-  decides, as it does for a node added at the caret.
+  next to the caret, or text deleted between a node and the caret.** The
+  text can't tell the two sides apart, so Yjs decides, as it does for a
+  node added at the caret.
+- **An edit in a run of one letter, when Yjs lost the letter the caret
+  follows.** In `aaaa` an edit reads as before or after the caret alike,
+  and no client can tell which letter the collaborator changed. The
+  position goes to the recovery, which restores the old block offset.
+  With a node added before the caret, that can pick the reading the
+  collaborator didn't make. For example, `aaaaaaaaaa` with the caret at 6,
+  and one change that adds a break at 0 and deletes the `a` after the
+  caret, gives `|aaaaa^aaaa` (`^` the caret) instead of `|aaaaaa^aaa`.
+  3.3.1 gives the same. Where Yjs kept the letter, its offset breaks the
+  tie. That follows the collaborator's Yjs diff, which can place the edit
+  in another letter of the run than the one they typed at.
 
 ## Downstream
 
 TinyDocy (docs.plus) ships this as part of its `bun patch` of 3.3.1, with
 two-editor unit tests that cover hard breaks and an inline atom node, the
 caret before and after the node, deletes, several nodes, text edited in
-the same change, a range selection, nested blocks and a moved block. A
-200-seed fuzz checks that the caret keeps its offset in the text and its
-side of the nodes there. A Playwright test covers two browser windows.
+the same change, ties in a run of one letter, a range selection, nested
+blocks and a moved block. A 200-seed fuzz checks that the caret keeps its
+offset in the text and its side of the nodes there. A second fuzz runs one
+remote change (a node added or deleted, plus text added or deleted
+anywhere) over the letters `a`, `ab` and `quickbrown`. Wherever the text
+places the caret, that fuzz checks the caret against every reading of the
+change. A Playwright test covers two browser windows.
+
+At 3,000 seeds per alphabet, 3.3.1 misplaces the caret in about a third of
+these cases. With the patch, no case places the caret where 3.3.1 placed it
+right, counting both readings in a tie as right. The cases still off are
+the ties above, where 3.3.1 is off too.
