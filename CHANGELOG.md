@@ -21,9 +21,13 @@ since the previous tag.
   a misplaced one and put it back at its old offset in the paragraph. A
   break near the end of the paragraph also moved the caret before it.
   The y-tiptap patch now keeps the caret's (and a selection's) offset in
-  the paragraph's text whenever only inline nodes moved in it
-  (`placeByTextOffset`). Upstream has the same bug; the report is ready
-  to file in `docs/upstream/y-tiptap-hard-break-caret.md`.
+  the paragraph's text when a collaborator adds or deletes inline nodes
+  in it, and the side of the nodes it was on (the line, for breaks). Text
+  the same change edits on one side of the caret is mapped through, as
+  when offline edits arrive in one update (`placeByTextOffset`). Text
+  edited on both sides of the caret in that one change can still move it,
+  as before (#496). Upstream has the same bug; the report is ready to
+  file in `docs/upstream/y-tiptap-hard-break-caret.md`.
 
 #### Deploy
 
