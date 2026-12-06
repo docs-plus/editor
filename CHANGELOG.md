@@ -9,6 +9,45 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#523)
+
+#### Fixed
+
+- **A collaborator's Enter or paste of paragraphs before your caret in
+  your paragraph moved your caret to the end of the first half**: with
+  your caret after `quick` in `quickbrown`, a collaborator's Enter after
+  `qu` made your next keystroke give `qu!` / `ickbrown`, and a paste of
+  `X` / `Y` there gave `qu!X` / `Yickbrown`. They now give `qu` /
+  `ick!brown` and `quX` / `Yick!brown`. y-tiptap writes a split by typing
+  one half's letters again in a new Yjs text, so Yjs left your caret at
+  the split, and upstream's recovery kept it there.
+- **A collaborator's Backspace at the start of your paragraph (or Delete
+  at the end of the one before, or a deletion into it) sent your caret to
+  the end of the document**: Yjs lost the caret along with the joined
+  paragraph. It now stays before the same letter (`abcdqui!ckbrown`).
+- The y-tiptap patch maps such a caret (and both ends of a selection)
+  through the text blocks the change replaced and made around it, with a
+  block boundary as one more token, using #520's edit mapping
+  (`blockSplitOrJoined`, `blocksAround`). A remote keystroke inside your
+  paragraph costs four extra node lookups. A split or join in a
+  50,000-character paragraph costs about 0.3 ms more. On a new
+  10,000-case judge fuzz of splits, joins, pastes and cross-block
+  deletions, 2,413 cases are fixed and 119 got worse. Most of the worse
+  cases are a caret inside a span the collaborator deleted, or repeated
+  letters, where any of several places fits the change equally well. The
+  in-block judge is unchanged (1 fixed, 0 worse in 10,000). Upstream has
+  the same bug; the report is in
+  `docs/upstream/y-tiptap-block-split-caret.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 826 B gz with production's
+flags and 822 B in the default build (y-tiptap's sync plugin is eager).
+This was measured with clean builds on batch 8 at 04f392e and recorded in
+the D23 ledger: `EDITOR_CHUNK_LEDGER_BYTES` 30,227 → 31,053 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,091 → 8,095 B. The library chunk
+group measures 4 B smaller (123,279 → 123,275 B gz), and its fence stays.
+
 ### Changed: batch 8 lands #520, #519 and #521 on batch 7
 
 #### Changed
