@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: task-list checkboxes show again (#501)
+
+#### Fixed
+
+- **Task-list checkboxes were invisible in every editor** (the sandbox, My
+  documents and desktop) since the Tiptap 3.33.0 update (2026-11-08), not
+  only since 3.35.1 as #500 first thought. Tiptap's task item now hides the
+  span inside the checkbox label with an inline style and keeps the
+  checkbox's accessible label text there. Our styles drew the box and tick
+  on that span, and the real input is invisible, so nothing showed.
+- The box and tick are now drawn on the label (`::before` and `::after`),
+  keyed on the item's `data-checked`, with the same size, colours, dark mode
+  and right-to-left side as before. The invisible input lies over the box,
+  so a press lands on it and Tiptap cancels its mousedown: in Firefox, a
+  press in a right-to-left task list otherwise moved the selection and the
+  click never reached the label. A keyboard-focused checkbox shows a focus
+  ring. A read-only editor still never toggles a task.
+- `tests/e2e/task-list.spec.ts` checks the box is drawn and sized, sits on
+  the inline-start side, toggles its own task only, keeps the accessible
+  label, and has a focus ring. It passes in Chromium, Firefox and WebKit.
+  The classic metrics snapshot and the Linux Chromium visual baselines were
+  made while the boxes were missing; they now include them (a task row is
+  22 px tall again).
+- Editor chunk group +35 B gz and library group +2 B, both builds; both
+  recorded in the ledgers.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Added: bundle fences on the build production ships (#491)
 
 #### Added
