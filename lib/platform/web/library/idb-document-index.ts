@@ -519,6 +519,16 @@ export class IdbDocumentIndex implements LibraryIndex {
     return this.entry(row);
   }
 
+  /**
+   * A document's frozen lineage (`docs.lineage`), trashed ones included,
+   * or null when there is no such row. It keys this browser's comment
+   * author id in the document (comments design §6.1, SEC-002). Read from
+   * the rows held here: a new document's row is saved after it opens.
+   */
+  lineageOf(id: string): string | null {
+    return this.docs.get(id)?.lineage ?? null;
+  }
+
   rename(id: string, title: string): void {
     const row = this.docs.get(id);
     if (!this.writable() || !row || !isLive(row) || row.title === title) return;

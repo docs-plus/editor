@@ -49,6 +49,9 @@ test.beforeAll(async () => {
   hocus = await spawnHocusAt(Number(HOCUS_PORT), {
     HOCUS_SHARES: "on",
     DB_PATH: dbPath,
+    // Production's socket gate (ecosystem.config.cjs): the live document's
+    // socket opens from the app's window, `Origin: app://tinydocy`.
+    HOCUS_ALLOWED_ORIGINS: "https://tiny.docs.plus,app://tinydocy",
   });
 });
 test.afterAll(async () => {

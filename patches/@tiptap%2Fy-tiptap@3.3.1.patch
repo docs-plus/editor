@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c4449248d841 100644
+index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..167d1681ba8a7a274cac10f58e65d8f17ca5a2e4 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -758,22 +758,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
@@ -34,103 +34,274 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c444
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1119,6 +1101,65 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1119,6 +1101,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
-+//#region src/lib/utils/reconciliation/alignTextRuns.ts
++//#region src/lib/utils/reconciliation/alignInlineChildren.ts
 +/**
-+ * Cuts a ProseMirror text group into one piece per Yjs text in a run of
-+ * adjacent texts. Two clients typing first into one empty block each add a
-+ * Yjs text; ProseMirror joins them into one text node, and rewriting the
-+ * first Yjs text with all of it while deleting the second lost the other
-+ * client's keystrokes still landing there (docs-plus/editor#436). Each Yjs
-+ * text keeps its own characters and takes the edits that fall inside it; an
-+ * insert at a boundary goes to the left text. The texts are never merged or
-+ * deleted, even when emptied: deleting one loses the concurrent edits and
-+ * the carets anchored in it.
++ * Writes a textblock's inline children to Yjs as in-place edits, without
++ * rewriting a Yjs text another client may still be typing into.
++ *
++ * Two clients typing first into one empty block each add a Yjs text, so the
++ * block holds texts side by side that ProseMirror joins into one text node
++ * (docs-plus/editor#436), and an inline node added in or next to a text
++ * changes the children's shape too (#445). Upstream wrote both by rewriting
++ * the block's first Yjs text and deleting the rest: keystrokes crossing that
++ * in a deleted text were lost, and two clients splitting one text at once
++ * each moved everything after their split, doubling the overlap.
++ *
++ * Both sides are read as one sequence of tokens (a character, or an element
++ * of one node name) and compared from both ends, as `simpleDiff` does for one
++ * text. The one changed range then becomes in-place edits:
++ * - A Yjs text keeps its characters outside the range and takes the edits
++ *   inside it; text inserted at a boundary joins the left text. A text is
++ *   never deleted, even when emptied.
++ * - A Yjs element inside the range is deleted; one outside it is updated in
++ *   place.
++ * - New elements go in as children between the texts. One that lands inside
++ *   a text splits only that text and moves its shorter side to a new text,
++ *   so two splits on either side of its middle move no character twice.
++ * Children that already line up one to one (plain typing) keep upstream's
++ * path. The walk is linear in the block's length.
 + */
-+const splitTextRun = (ptexts, ytexts) => {
-+	const strs = ytexts.map((ytext) => ytextTrans(ytext).str);
-+	const { index, remove, insert } = (0, lib0_diff.simpleDiff)(strs.join(""), ptexts.map((p) => p.text ?? "").join(""));
-+	let start = 0;
-+	let inserted = false;
-+	const lengths = strs.map((str, i) => {
-+		const end = start + str.length;
-+		let length = str.length - Math.max(0, Math.min(end, index + remove) - Math.max(start, index));
-+		if (!inserted && (index <= end || i === strs.length - 1)) {
-+			length += insert.length;
-+			inserted = true;
++const tokenLength = (segment) => typeof segment === "string" ? segment.length : 1;
++/** Counts the tokens both sides share from the start (or, `back`, the end), never half a surrogate pair. */
++const commonTokens = (ySegs, pSegs, limit, back) => {
++	const step = back ? -1 : 1;
++	let yi = back ? ySegs.length - 1 : 0;
++	let pi = back ? pSegs.length - 1 : 0;
++	let yo = 0;
++	let po = 0;
++	let count = 0;
++	let last = -1;
++	while (count < limit) {
++		while (typeof ySegs[yi] === "string" && yo === ySegs[yi].length) {
++			yi += step;
++			yo = 0;
 +		}
-+		start = end;
-+		return length;
++		while (typeof pSegs[pi] === "string" && po === pSegs[pi].length) {
++			pi += step;
++			po = 0;
++		}
++		const ySeg = ySegs[yi];
++		const pSeg = pSegs[pi];
++		if (ySeg === void 0 || pSeg === void 0) break;
++		if (typeof ySeg !== "string" || typeof pSeg !== "string") {
++			if (typeof ySeg === "string" || typeof pSeg === "string" || ySeg.nodeName !== pSeg.type.name) break;
++			yi += step;
++			pi += step;
++			count += 1;
++			last = -1;
++			continue;
++		}
++		const max = Math.min(ySeg.length - yo, pSeg.length - po, limit - count);
++		const yAt = back ? ySeg.length - 1 - yo : yo;
++		const pAt = back ? pSeg.length - 1 - po : po;
++		let k = 0;
++		while (k < max && ySeg.charCodeAt(yAt + step * k) === pSeg.charCodeAt(pAt + step * k)) k += 1;
++		if (k > 0) last = ySeg.charCodeAt(yAt + step * (k - 1));
++		yo += k;
++		po += k;
++		count += k;
++		if (k < max) break;
++	}
++	return count > 0 && (back ? last >= 56320 && last <= 57343 : last >= 55296 && last <= 56319) ? count - 1 : count;
++};
++/** Removes `remove` characters at `index` of a Yjs text, inserts `insert` there and sets the marks of `ptexts`. */
++const editYText = (ytext, nAttrs, index, remove, insert, ptexts, meta) => {
++	const unchanged = remove === 0 && insert === "" && (mappedIdentity(meta.mapping.get(ytext), ptexts) || equalYTextPText(ytext, ptexts));
++	meta.mapping.set(ytext, ptexts);
++	if (unchanged) return;
++	if (remove > 0) ytext.delete(index, remove);
++	if (insert !== "") ytext.insert(index, insert);
++	ytext.applyDelta(ptexts.map((p) => ({
++		retain: p.text.length,
++		attributes: Object.assign({}, nAttrs, marksToAttributes(p.marks, meta))
++	})));
++};
++/** Writes a textblock's inline children when they don't line up one to one with its Yjs children; false leaves them to upstream's path. */
++const alignInlineChildren = (y, yDomFragment, pNode, pChildren, yChildren, meta) => {
++	if (!pNode.type.inlineContent || yChildren.length === pChildren.length && yChildren.every((yChild, i) => yChild instanceof yjs.XmlText ? pChildren[i] instanceof Array : yChild instanceof yjs.XmlElement && matchNodeName(yChild, pChildren[i]))) return false;
++	const ySegs = [];
++	const yAttrs = [];
++	for (const yChild of yChildren) if (yChild instanceof yjs.XmlText) {
++		const { str, nAttrs } = ytextTrans(yChild);
++		if (str.length !== yChild.length) return false;
++		ySegs.push(str);
++		yAttrs.push(nAttrs);
++	} else if (yChild instanceof yjs.XmlElement) {
++		ySegs.push(yChild);
++		yAttrs.push(null);
++	} else return false;
++	const pSegs = pChildren.map((pChild) => pChild instanceof Array ? pChild.map((p) => p.text).join("") : pChild);
++	const yLen = ySegs.reduce((sum, seg) => sum + tokenLength(seg), 0);
++	const pLen = pSegs.reduce((sum, seg) => sum + tokenLength(seg), 0);
++	const a = commonTokens(ySegs, pSegs, Math.min(yLen, pLen), false);
++	const b = commonTokens(ySegs, pSegs, Math.min(yLen, pLen) - a, true);
++	// Yjs tokens [a, yEnd) become ProseMirror tokens [a, pEnd); tokens after them move by `shift`.
++	const yEnd = yLen - b;
++	const pEnd = pLen - b;
++	const shift = pLen - yLen;
++	// ProseMirror's side: text before the first element (head), then the elements and the text between them, then text after the last (tail).
++	const middle = [];
++	let pos = 0;
++	pSegs.forEach((seg) => {
++		const end = pos + tokenLength(seg);
++		const from = Math.max(pos, a);
++		const to = Math.min(end, pEnd);
++		if (from < to) middle.push({
++			from,
++			to,
++			text: typeof seg === "string",
++			str: typeof seg === "string" ? seg.slice(from - pos, to - pos) : ""
++		});
++		pos = end;
 +	});
-+	let node = 0;
-+	let offset = 0;
-+	return lengths.map((length) => {
-+		const piece = [];
-+		while (length > 0) {
-+			const ptext = ptexts[node];
++	const head = middle.length > 0 && middle[0].text ? middle.shift() : null;
++	const tail = middle.length > 0 && middle[middle.length - 1].text ? middle.pop() : null;
++	// The texts holding the last token before the range (left) and the first after it (right), and the first
++	// text the range empties, which takes inserted text when neither exists.
++	const starts = [];
++	let left = -1;
++	let right = -1;
++	let emptied = -1;
++	pos = 0;
++	ySegs.forEach((seg, i) => {
++		const end = pos + tokenLength(seg);
++		starts.push(pos);
++		if (typeof seg === "string") {
++			if (pos < a && a <= end) left = i;
++			if (pos <= yEnd && yEnd < end) right = i;
++			if (emptied < 0 && a <= pos && end <= yEnd) emptied = i;
++		}
++		pos = end;
++	});
++	const textOnly = middle.length === 0;
++	const headTo = left >= 0 ? left : !textOnly ? -1 : right >= 0 ? right : emptied;
++	const tailTo = textOnly ? -1 : right;
++	const split = !textOnly && left >= 0 && left === right;
++	const moveBefore = split && a - starts[left] < starts[left] + ySegs[left].length - yEnd;
++	const before = [];
++	const after = [];
++	ySegs.forEach((seg, i) => {
++		const s = starts[i];
++		const e = s + tokenLength(seg);
++		const slot = {
++			y: yChildren[i],
++			nAttrs: yAttrs[i],
++			from: -1
++		};
++		(s < a ? before : after).push(slot);
++		if (typeof seg !== "string") {
++			slot.from = e <= a ? s : s >= yEnd ? s + shift : -1;
++			return;
++		}
++		// The split text also loses the side that moves to a new text.
++		const splits = split && i === left;
++		const d0 = splits && moveBefore ? 0 : Math.min(Math.max(a, s), e) - s;
++		const d1 = splits && !moveBefore ? e - s : Math.min(Math.max(yEnd, s), e) - s;
++		const ins = splits ? moveBefore ? tail : head : i === headTo ? head : i === tailTo ? tail : null;
++		slot.d0 = d0;
++		slot.d1 = d1;
++		slot.ins = ins;
++		if (d0 === 0 && d1 === e - s && ins === null) return;
++		slot.from = d0 > 0 ? s : ins !== null ? ins.from : s + d1 + shift;
++		slot.to = d1 < e - s ? e + shift : ins !== null ? ins.to : s + d0;
++	});
++	const added = [];
++	if (split && moveBefore) added.push({
++		from: starts[left],
++		to: head !== null ? head.to : a,
++		text: true
++	});
++	else if (headTo < 0 && head !== null) added.push(head);
++	added.push(...middle);
++	if (split && !moveBefore) added.push({
++		from: tail !== null ? tail.from : pEnd,
++		to: starts[left] + ySegs[left].length + shift,
++		text: true
++	});
++	else if (!split && !textOnly && tailTo < 0 && tail !== null) added.push(tail);
++	const slots = split && moveBefore ? [
++		...before.slice(0, -1),
++		...added,
++		before[before.length - 1],
++		...after
++	] : [
++		...before,
++		...added,
++		...after
++	];
++	// A cursor over ProseMirror's tokens; the slots take them in order.
++	let ci = 0;
++	let ni = 0;
++	let no = 0;
++	let at = 0;
++	const seek = (target, pieces) => {
++		while (at < target) {
++			const pChild = pChildren[ci];
++			if (!(pChild instanceof Array)) {
++				ci += 1;
++				at += 1;
++				continue;
++			}
++			const ptext = pChild[ni];
 +			const size = ptext.text.length;
-+			const take = Math.min(length, size - offset);
-+			piece.push(offset === 0 && take === size ? ptext : ptext.cut(offset, offset + take));
-+			length -= take;
-+			offset += take;
-+			if (offset === size) {
-+				node += 1;
-+				offset = 0;
++			const step = Math.min(size - no, target - at);
++			if (pieces) pieces.push(no === 0 && step === size ? ptext : ptext.cut(no, no + step));
++			no += step;
++			at += step;
++			if (no === size) {
++				no = 0;
++				ni += 1;
++				if (ni === pChild.length) {
++					ni = 0;
++					ci += 1;
++				}
 +			}
 +		}
-+		return piece;
-+	});
-+};
-+/** Gives each Yjs text in a run of adjacent texts its own ProseMirror text group, when the children line up. */
-+const alignTextRuns = (pChildren, yChildren) => {
-+	if (yChildren.length <= pChildren.length) return pChildren;
-+	const yGroups = [];
-+	for (const yChild of yChildren) {
-+		const last = yGroups[yGroups.length - 1];
-+		if (yChild instanceof yjs.XmlText && Array.isArray(last)) last.push(yChild);
-+		else yGroups.push(yChild instanceof yjs.XmlText ? [yChild] : yChild);
-+	}
-+	if (yGroups.length === yChildren.length || yGroups.length !== pChildren.length || yGroups.some((group, i) => Array.isArray(group) !== Array.isArray(pChildren[i]))) return pChildren;
-+	return pChildren.flatMap((pChild, i) => Array.isArray(pChild) && yGroups[i].length > 1 ? splitTextRun(pChild, yGroups[i]) : [pChild]);
++		return pieces;
++	};
++	const take = (slot) => {
++		seek(slot.from);
++		if (slot.y instanceof yjs.XmlText || slot.text) return seek(slot.to, []);
++		at += 1;
++		return pChildren[ci++];
++	};
++	y.transact(() => {
++		let index = 0;
++		for (const slot of slots) {
++			if (slot.y === void 0) {
++				yDomFragment.insert(index, [createTypeFromTextOrElementNode(take(slot), meta)]);
++				index += 1;
++			} else if (slot.y instanceof yjs.XmlText) {
++				editYText(slot.y, slot.nAttrs, slot.d0, slot.d1 - slot.d0, slot.ins !== null ? slot.ins.str : "", slot.from < 0 ? [] : take(slot), meta);
++				index += 1;
++			} else if (slot.from < 0) {
++				deleteMapping(meta.mapping, slot.y);
++				yDomFragment.delete(index, 1);
++			} else {
++				updateMatchingYChild(y, slot.y, take(slot), meta, updateYFragment);
++				index += 1;
++			}
++		}
++	}, ySyncPluginKey);
++	return true;
 +};
 +//#endregion
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1136,9 +1177,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
- 		}
- 		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
- 	}
--	const pChildren = normalizePNodeContent(pNode);
--	const pChildCnt = pChildren.length;
+@@ -1139,6 +1373,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 	const pChildren = normalizePNodeContent(pNode);
+ 	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
-+	const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);
-+	const pChildCnt = pChildren.length;
++	if (alignInlineChildren(y, yDomFragment, pNode, pChildren, yChildren, meta)) return;
  	const yChildCnt = yChildren.length;
  	const minCnt = lib0_math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1199,10 +1240,13 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
- 			left += 1;
- 		}
- 		const yDelLen = yChildCnt - left - right;
--		if (yChildCnt === 1 && pChildCnt === 0 && yChildren[0] instanceof yjs.XmlText) {
--			deleteMapping(meta.mapping, yChildren[0]);
--			yChildren[0].delete(0, yChildren[0].length);
--		} else if (yDelLen > 0) {
-+		// An emptied block keeps its Yjs texts, emptied in place: deleting a text loses the
-+		// keystrokes another client is still typing into it (docs-plus/editor#436).
-+		if (pChildCnt === 0 && yChildren.every((yChild) => yChild instanceof yjs.XmlText)) yChildren.forEach((ytext) => {
-+			deleteMapping(meta.mapping, ytext);
-+			ytext.delete(0, ytext.length);
-+		});
-+		else if (yDelLen > 0) {
- 			yDomFragment.slice(left, left + yDelLen).forEach((type) => deleteMapping(meta.mapping, type));
- 			yDomFragment.delete(left, yDelLen);
- 		}
-@@ -1250,7 +1294,6 @@ var ProsemirrorBinding = class {
+@@ -1250,7 +1485,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -138,7 +309,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c444
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1260,9 +1303,6 @@ var ProsemirrorBinding = class {
+@@ -1260,9 +1494,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -148,7 +319,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c444
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1321,7 +1361,6 @@ var ProsemirrorBinding = class {
+@@ -1321,7 +1552,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -156,7 +327,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c444
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof yjs.XmlElement)) throw lib0_error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1331,7 +1370,6 @@ var ProsemirrorBinding = class {
+@@ -1331,7 +1561,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -164,7 +335,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c444
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1430,8 +1468,7 @@ var ProsemirrorBinding = class {
+@@ -1430,8 +1659,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -174,7 +345,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c444
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1549,7 +1586,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1549,7 +1777,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
@@ -184,7 +355,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..4277824fb02410d0d3981e39ee11c444
  				pluginState.isUndoRedoOperation = change !== void 0 && !!change.isChangeOrigin && !!change.isUndoRedoOperation;
  				if (binding.prosemirrorView === null || change === void 0 || change.snapshot == null && change.prevSnapshot == null) return pluginState;
 diff --git a/dist/index.js b/dist/index.js
-index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cced470c45 100644
+index 186b363b7d87eb2e935882ca3b72919378df1041..49859ca6fe38e32c3784028c47be5e19e1e6f7a0 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -725,22 +725,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
@@ -219,103 +390,274 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cc
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1086,6 +1068,65 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1086,6 +1068,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
-+//#region src/lib/utils/reconciliation/alignTextRuns.ts
++//#region src/lib/utils/reconciliation/alignInlineChildren.ts
 +/**
-+ * Cuts a ProseMirror text group into one piece per Yjs text in a run of
-+ * adjacent texts. Two clients typing first into one empty block each add a
-+ * Yjs text; ProseMirror joins them into one text node, and rewriting the
-+ * first Yjs text with all of it while deleting the second lost the other
-+ * client's keystrokes still landing there (docs-plus/editor#436). Each Yjs
-+ * text keeps its own characters and takes the edits that fall inside it; an
-+ * insert at a boundary goes to the left text. The texts are never merged or
-+ * deleted, even when emptied: deleting one loses the concurrent edits and
-+ * the carets anchored in it.
++ * Writes a textblock's inline children to Yjs as in-place edits, without
++ * rewriting a Yjs text another client may still be typing into.
++ *
++ * Two clients typing first into one empty block each add a Yjs text, so the
++ * block holds texts side by side that ProseMirror joins into one text node
++ * (docs-plus/editor#436), and an inline node added in or next to a text
++ * changes the children's shape too (#445). Upstream wrote both by rewriting
++ * the block's first Yjs text and deleting the rest: keystrokes crossing that
++ * in a deleted text were lost, and two clients splitting one text at once
++ * each moved everything after their split, doubling the overlap.
++ *
++ * Both sides are read as one sequence of tokens (a character, or an element
++ * of one node name) and compared from both ends, as `simpleDiff` does for one
++ * text. The one changed range then becomes in-place edits:
++ * - A Yjs text keeps its characters outside the range and takes the edits
++ *   inside it; text inserted at a boundary joins the left text. A text is
++ *   never deleted, even when emptied.
++ * - A Yjs element inside the range is deleted; one outside it is updated in
++ *   place.
++ * - New elements go in as children between the texts. One that lands inside
++ *   a text splits only that text and moves its shorter side to a new text,
++ *   so two splits on either side of its middle move no character twice.
++ * Children that already line up one to one (plain typing) keep upstream's
++ * path. The walk is linear in the block's length.
 + */
-+const splitTextRun = (ptexts, ytexts) => {
-+	const strs = ytexts.map((ytext) => ytextTrans(ytext).str);
-+	const { index, remove, insert } = simpleDiff(strs.join(""), ptexts.map((p) => p.text ?? "").join(""));
-+	let start = 0;
-+	let inserted = false;
-+	const lengths = strs.map((str, i) => {
-+		const end = start + str.length;
-+		let length = str.length - Math.max(0, Math.min(end, index + remove) - Math.max(start, index));
-+		if (!inserted && (index <= end || i === strs.length - 1)) {
-+			length += insert.length;
-+			inserted = true;
++const tokenLength = (segment) => typeof segment === "string" ? segment.length : 1;
++/** Counts the tokens both sides share from the start (or, `back`, the end), never half a surrogate pair. */
++const commonTokens = (ySegs, pSegs, limit, back) => {
++	const step = back ? -1 : 1;
++	let yi = back ? ySegs.length - 1 : 0;
++	let pi = back ? pSegs.length - 1 : 0;
++	let yo = 0;
++	let po = 0;
++	let count = 0;
++	let last = -1;
++	while (count < limit) {
++		while (typeof ySegs[yi] === "string" && yo === ySegs[yi].length) {
++			yi += step;
++			yo = 0;
 +		}
-+		start = end;
-+		return length;
++		while (typeof pSegs[pi] === "string" && po === pSegs[pi].length) {
++			pi += step;
++			po = 0;
++		}
++		const ySeg = ySegs[yi];
++		const pSeg = pSegs[pi];
++		if (ySeg === void 0 || pSeg === void 0) break;
++		if (typeof ySeg !== "string" || typeof pSeg !== "string") {
++			if (typeof ySeg === "string" || typeof pSeg === "string" || ySeg.nodeName !== pSeg.type.name) break;
++			yi += step;
++			pi += step;
++			count += 1;
++			last = -1;
++			continue;
++		}
++		const max = Math.min(ySeg.length - yo, pSeg.length - po, limit - count);
++		const yAt = back ? ySeg.length - 1 - yo : yo;
++		const pAt = back ? pSeg.length - 1 - po : po;
++		let k = 0;
++		while (k < max && ySeg.charCodeAt(yAt + step * k) === pSeg.charCodeAt(pAt + step * k)) k += 1;
++		if (k > 0) last = ySeg.charCodeAt(yAt + step * (k - 1));
++		yo += k;
++		po += k;
++		count += k;
++		if (k < max) break;
++	}
++	return count > 0 && (back ? last >= 56320 && last <= 57343 : last >= 55296 && last <= 56319) ? count - 1 : count;
++};
++/** Removes `remove` characters at `index` of a Yjs text, inserts `insert` there and sets the marks of `ptexts`. */
++const editYText = (ytext, nAttrs, index, remove, insert, ptexts, meta) => {
++	const unchanged = remove === 0 && insert === "" && (mappedIdentity(meta.mapping.get(ytext), ptexts) || equalYTextPText(ytext, ptexts));
++	meta.mapping.set(ytext, ptexts);
++	if (unchanged) return;
++	if (remove > 0) ytext.delete(index, remove);
++	if (insert !== "") ytext.insert(index, insert);
++	ytext.applyDelta(ptexts.map((p) => ({
++		retain: p.text.length,
++		attributes: Object.assign({}, nAttrs, marksToAttributes(p.marks, meta))
++	})));
++};
++/** Writes a textblock's inline children when they don't line up one to one with its Yjs children; false leaves them to upstream's path. */
++const alignInlineChildren = (y, yDomFragment, pNode, pChildren, yChildren, meta) => {
++	if (!pNode.type.inlineContent || yChildren.length === pChildren.length && yChildren.every((yChild, i) => yChild instanceof Y.XmlText ? pChildren[i] instanceof Array : yChild instanceof Y.XmlElement && matchNodeName(yChild, pChildren[i]))) return false;
++	const ySegs = [];
++	const yAttrs = [];
++	for (const yChild of yChildren) if (yChild instanceof Y.XmlText) {
++		const { str, nAttrs } = ytextTrans(yChild);
++		if (str.length !== yChild.length) return false;
++		ySegs.push(str);
++		yAttrs.push(nAttrs);
++	} else if (yChild instanceof Y.XmlElement) {
++		ySegs.push(yChild);
++		yAttrs.push(null);
++	} else return false;
++	const pSegs = pChildren.map((pChild) => pChild instanceof Array ? pChild.map((p) => p.text).join("") : pChild);
++	const yLen = ySegs.reduce((sum, seg) => sum + tokenLength(seg), 0);
++	const pLen = pSegs.reduce((sum, seg) => sum + tokenLength(seg), 0);
++	const a = commonTokens(ySegs, pSegs, Math.min(yLen, pLen), false);
++	const b = commonTokens(ySegs, pSegs, Math.min(yLen, pLen) - a, true);
++	// Yjs tokens [a, yEnd) become ProseMirror tokens [a, pEnd); tokens after them move by `shift`.
++	const yEnd = yLen - b;
++	const pEnd = pLen - b;
++	const shift = pLen - yLen;
++	// ProseMirror's side: text before the first element (head), then the elements and the text between them, then text after the last (tail).
++	const middle = [];
++	let pos = 0;
++	pSegs.forEach((seg) => {
++		const end = pos + tokenLength(seg);
++		const from = Math.max(pos, a);
++		const to = Math.min(end, pEnd);
++		if (from < to) middle.push({
++			from,
++			to,
++			text: typeof seg === "string",
++			str: typeof seg === "string" ? seg.slice(from - pos, to - pos) : ""
++		});
++		pos = end;
 +	});
-+	let node = 0;
-+	let offset = 0;
-+	return lengths.map((length) => {
-+		const piece = [];
-+		while (length > 0) {
-+			const ptext = ptexts[node];
++	const head = middle.length > 0 && middle[0].text ? middle.shift() : null;
++	const tail = middle.length > 0 && middle[middle.length - 1].text ? middle.pop() : null;
++	// The texts holding the last token before the range (left) and the first after it (right), and the first
++	// text the range empties, which takes inserted text when neither exists.
++	const starts = [];
++	let left = -1;
++	let right = -1;
++	let emptied = -1;
++	pos = 0;
++	ySegs.forEach((seg, i) => {
++		const end = pos + tokenLength(seg);
++		starts.push(pos);
++		if (typeof seg === "string") {
++			if (pos < a && a <= end) left = i;
++			if (pos <= yEnd && yEnd < end) right = i;
++			if (emptied < 0 && a <= pos && end <= yEnd) emptied = i;
++		}
++		pos = end;
++	});
++	const textOnly = middle.length === 0;
++	const headTo = left >= 0 ? left : !textOnly ? -1 : right >= 0 ? right : emptied;
++	const tailTo = textOnly ? -1 : right;
++	const split = !textOnly && left >= 0 && left === right;
++	const moveBefore = split && a - starts[left] < starts[left] + ySegs[left].length - yEnd;
++	const before = [];
++	const after = [];
++	ySegs.forEach((seg, i) => {
++		const s = starts[i];
++		const e = s + tokenLength(seg);
++		const slot = {
++			y: yChildren[i],
++			nAttrs: yAttrs[i],
++			from: -1
++		};
++		(s < a ? before : after).push(slot);
++		if (typeof seg !== "string") {
++			slot.from = e <= a ? s : s >= yEnd ? s + shift : -1;
++			return;
++		}
++		// The split text also loses the side that moves to a new text.
++		const splits = split && i === left;
++		const d0 = splits && moveBefore ? 0 : Math.min(Math.max(a, s), e) - s;
++		const d1 = splits && !moveBefore ? e - s : Math.min(Math.max(yEnd, s), e) - s;
++		const ins = splits ? moveBefore ? tail : head : i === headTo ? head : i === tailTo ? tail : null;
++		slot.d0 = d0;
++		slot.d1 = d1;
++		slot.ins = ins;
++		if (d0 === 0 && d1 === e - s && ins === null) return;
++		slot.from = d0 > 0 ? s : ins !== null ? ins.from : s + d1 + shift;
++		slot.to = d1 < e - s ? e + shift : ins !== null ? ins.to : s + d0;
++	});
++	const added = [];
++	if (split && moveBefore) added.push({
++		from: starts[left],
++		to: head !== null ? head.to : a,
++		text: true
++	});
++	else if (headTo < 0 && head !== null) added.push(head);
++	added.push(...middle);
++	if (split && !moveBefore) added.push({
++		from: tail !== null ? tail.from : pEnd,
++		to: starts[left] + ySegs[left].length + shift,
++		text: true
++	});
++	else if (!split && !textOnly && tailTo < 0 && tail !== null) added.push(tail);
++	const slots = split && moveBefore ? [
++		...before.slice(0, -1),
++		...added,
++		before[before.length - 1],
++		...after
++	] : [
++		...before,
++		...added,
++		...after
++	];
++	// A cursor over ProseMirror's tokens; the slots take them in order.
++	let ci = 0;
++	let ni = 0;
++	let no = 0;
++	let at = 0;
++	const seek = (target, pieces) => {
++		while (at < target) {
++			const pChild = pChildren[ci];
++			if (!(pChild instanceof Array)) {
++				ci += 1;
++				at += 1;
++				continue;
++			}
++			const ptext = pChild[ni];
 +			const size = ptext.text.length;
-+			const take = Math.min(length, size - offset);
-+			piece.push(offset === 0 && take === size ? ptext : ptext.cut(offset, offset + take));
-+			length -= take;
-+			offset += take;
-+			if (offset === size) {
-+				node += 1;
-+				offset = 0;
++			const step = Math.min(size - no, target - at);
++			if (pieces) pieces.push(no === 0 && step === size ? ptext : ptext.cut(no, no + step));
++			no += step;
++			at += step;
++			if (no === size) {
++				no = 0;
++				ni += 1;
++				if (ni === pChild.length) {
++					ni = 0;
++					ci += 1;
++				}
 +			}
 +		}
-+		return piece;
-+	});
-+};
-+/** Gives each Yjs text in a run of adjacent texts its own ProseMirror text group, when the children line up. */
-+const alignTextRuns = (pChildren, yChildren) => {
-+	if (yChildren.length <= pChildren.length) return pChildren;
-+	const yGroups = [];
-+	for (const yChild of yChildren) {
-+		const last = yGroups[yGroups.length - 1];
-+		if (yChild instanceof Y.XmlText && Array.isArray(last)) last.push(yChild);
-+		else yGroups.push(yChild instanceof Y.XmlText ? [yChild] : yChild);
-+	}
-+	if (yGroups.length === yChildren.length || yGroups.length !== pChildren.length || yGroups.some((group, i) => Array.isArray(group) !== Array.isArray(pChildren[i]))) return pChildren;
-+	return pChildren.flatMap((pChild, i) => Array.isArray(pChild) && yGroups[i].length > 1 ? splitTextRun(pChild, yGroups[i]) : [pChild]);
++		return pieces;
++	};
++	const take = (slot) => {
++		seek(slot.from);
++		if (slot.y instanceof Y.XmlText || slot.text) return seek(slot.to, []);
++		at += 1;
++		return pChildren[ci++];
++	};
++	y.transact(() => {
++		let index = 0;
++		for (const slot of slots) {
++			if (slot.y === void 0) {
++				yDomFragment.insert(index, [createTypeFromTextOrElementNode(take(slot), meta)]);
++				index += 1;
++			} else if (slot.y instanceof Y.XmlText) {
++				editYText(slot.y, slot.nAttrs, slot.d0, slot.d1 - slot.d0, slot.ins !== null ? slot.ins.str : "", slot.from < 0 ? [] : take(slot), meta);
++				index += 1;
++			} else if (slot.from < 0) {
++				deleteMapping(meta.mapping, slot.y);
++				yDomFragment.delete(index, 1);
++			} else {
++				updateMatchingYChild(y, slot.y, take(slot), meta, updateYFragment);
++				index += 1;
++			}
++		}
++	}, ySyncPluginKey);
++	return true;
 +};
 +//#endregion
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1103,9 +1144,9 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
- 		}
- 		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
- 	}
--	const pChildren = normalizePNodeContent(pNode);
--	const pChildCnt = pChildren.length;
+@@ -1106,6 +1340,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 	const pChildren = normalizePNodeContent(pNode);
+ 	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
-+	const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);
-+	const pChildCnt = pChildren.length;
++	if (alignInlineChildren(y, yDomFragment, pNode, pChildren, yChildren, meta)) return;
  	const yChildCnt = yChildren.length;
  	const minCnt = math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1166,10 +1207,13 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
- 			left += 1;
- 		}
- 		const yDelLen = yChildCnt - left - right;
--		if (yChildCnt === 1 && pChildCnt === 0 && yChildren[0] instanceof Y.XmlText) {
--			deleteMapping(meta.mapping, yChildren[0]);
--			yChildren[0].delete(0, yChildren[0].length);
--		} else if (yDelLen > 0) {
-+		// An emptied block keeps its Yjs texts, emptied in place: deleting a text loses the
-+		// keystrokes another client is still typing into it (docs-plus/editor#436).
-+		if (pChildCnt === 0 && yChildren.every((yChild) => yChild instanceof Y.XmlText)) yChildren.forEach((ytext) => {
-+			deleteMapping(meta.mapping, ytext);
-+			ytext.delete(0, ytext.length);
-+		});
-+		else if (yDelLen > 0) {
- 			yDomFragment.slice(left, left + yDelLen).forEach((type) => deleteMapping(meta.mapping, type));
- 			yDomFragment.delete(left, yDelLen);
- 		}
-@@ -1217,7 +1261,6 @@ var ProsemirrorBinding = class {
+@@ -1217,7 +1452,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -323,7 +665,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cc
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1227,9 +1270,6 @@ var ProsemirrorBinding = class {
+@@ -1227,9 +1461,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -333,7 +675,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cc
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1288,7 +1328,6 @@ var ProsemirrorBinding = class {
+@@ -1288,7 +1519,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -341,7 +683,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cc
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof Y.XmlElement)) throw error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1298,7 +1337,6 @@ var ProsemirrorBinding = class {
+@@ -1298,7 +1528,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -349,7 +691,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cc
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1397,8 +1435,7 @@ var ProsemirrorBinding = class {
+@@ -1397,8 +1626,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -359,7 +701,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..6ab963d9cdcdb51ddc07f9942ab888cc
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1516,7 +1553,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1516,7 +1744,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);

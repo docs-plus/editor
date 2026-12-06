@@ -319,6 +319,8 @@ describe("findDisallowedSchemaNames (B2)", () => {
 
   it("names unknown elements and marks", () => {
     expect(findDisallowedSchemaNames(craft(["zzz"], []))).toEqual(["zzz"]);
+    // Text is a Y.XmlText; an element named `text` is never honest (#450).
+    expect(findDisallowedSchemaNames(craft(["text"], []))).toEqual(["text"]);
     expect(findDisallowedSchemaNames(craft([], ["zzz--abcd1234"]))).toEqual([
       "zzz",
     ]);

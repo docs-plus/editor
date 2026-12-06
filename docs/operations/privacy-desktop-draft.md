@@ -77,8 +77,14 @@ another site only when you ask it to:
 Spelling is checked on your computer. Fonts and help pages are built into
 the app.
 
-**Crash reports.** The app itself sends no crash reports; your operating
-system's crash reporting follows your system settings.
+**Crash reports.** When the app crashes, it saves a crash report on your
+computer, in its own data folder. It never sends one. A crash report can
+contain parts of what was open at the time, including document text, so it
+leaves your computer only if you attach it to an email yourself. The app
+keeps at most the 10 newest crash reports and deletes any older than 30
+days each time it starts. Uninstalling the app doesn't delete them; they
+are in the app's data folder with your documents' folder. Your operating
+system's own crash reporting follows your system settings.
 
 **Reporting a problem.** Help › Report a Problem… opens an email to
 **[feedback address]** in your own mail app, with a short form and the app
@@ -110,9 +116,9 @@ sharing ships, Gate 4.)*
 | Spelling on the computer | macOS and Windows use the OS spellchecker; Linux uses bundled dictionaries with downloads off (#100, `desktop/main/spellcheck.ts`) | built |
 | Fonts built in | P2.9c-2: bundled fonts, no network request on desktop | built |
 | Help pages built in | P2.9b bundled Help | **planned**; today Help opens the README on GitHub, which *does* go online when chosen |
-| The app sends no crash reports | nothing calls `crashReporter`, so the app collects and sends nothing; if it's added, it starts with `uploadToServer: false` (strategy §4.6). The OS's own crash reporting (Apple, Windows Error Reporting, distribution tools) is outside the app | built |
+| Crash reports are saved on the computer and never sent | `desktop/main/crash-reports.ts`: `crashReporter.start({ uploadToServer: false })` with no `submitURL` (strategy §4.6); minidumps go to `app.getPath('crashDumps')`, the `Crashpad` folder in `userData`, except on Windows, where they stay in the local `%LOCALAPPDATA%\TinyDocy\Crashpad`, never the roaming profile. Retention: each start keeps the newest 10 and deletes any older than 30 days (`pruneCrashDumps()`). Evidence: `tests/electron/crash-reports.spec.ts` (a crash's dump in `userData` with uploads off, and the pruning, on every OS; the Windows `%LOCALAPPDATA%` folder on the Windows runner) and `tests/unit/desktop/shell/crash-reports.test.ts`. A minidump holds process memory, so it can contain document text. The OS's own crash reporting (Apple, Windows Error Reporting, distribution tools) is outside the app | built |
 | Report a Problem | `desktop/main/report-problem.ts`: a `mailto:` with versions only, or the GitHub form (#239) | built |
-| No sharing yet | desktop documents are local; sharing is Phase 4 | built |
+| No sharing yet | **No longer true from the release that turns sharing on (#469):** release builds share by default through `wss://ws.tiny.docs.plus`. Nothing reaches the server until the person shares a document (Share asks `/api/info`, then uploads it) or opens a share link; a live document's content then syncs with the server. The Sharing paragraph must become the `#shared-documents` link before that build (open item 5) | **changes** |
 
 ## Open items for the owner
 
@@ -124,10 +130,15 @@ sharing ships, Gate 4.)*
    long feedback emails are kept.
 4. **The update host:** who operates it (plan §8.3, the owner-controlled
    host), and whether its provider is a processor to name.
-5. **Lawful basis** (GDPR Art. 13), if the owner's counsel wants it stated:
+5. **Shared documents:** desktop sharing is on in release builds (#469), so
+   the "Sharing" paragraph and the "Nothing from your documents" summary
+   cell are wrong for a build with it. Write the `#shared-documents`
+   section (what a live document sends, who can read it, retention and the
+   report path) before the first release with sharing on.
+6. **Lawful basis** (GDPR Art. 13), if the owner's counsel wants it stated:
    legitimate interest for update checks and security logs; the person's
    own request for problem reports.
-6. **Planned claims:** keep, reword or drop each **planned** row above
+7. **Planned claims:** keep, reword or drop each **planned** row above
    depending on what ships in the Gate 3 build.
-7. **Children, transfers and changes to this policy:** whatever the rest of
+8. **Children, transfers and changes to this policy:** whatever the rest of
    the page says, so the desktop section doesn't need its own.
