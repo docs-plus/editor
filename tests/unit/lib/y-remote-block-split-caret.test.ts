@@ -335,3 +335,25 @@ describe("another block with your paragraph's text", () => {
     }
   });
 });
+
+describe("a paste or deletion past the table budget", () => {
+  // More tokens than the selection's MAX_EDIT_CELLS: the change only adds
+  // (or only removes) them, so its cost needs no table.
+  const big = "x".repeat(70_000);
+
+  it("keeps your caret before the same letter through a huge paste before it", () => {
+    const got = afterRemote([paragraph("quickbrown")], BODY + 5, (b) =>
+      pasteParagraphs(b, BODY + 2, [big, "Y"]),
+    );
+    expect(got).toBe(`qu${big}§Yick!brown`);
+  });
+
+  it("keeps your caret before the same letter through a huge deletion before it", () => {
+    const blocks = [paragraph("abcd"), paragraph(big), paragraph("quickbrown")];
+    const third = second(4) + big.length + 2;
+    const got = afterRemote(blocks, third + 5, (b) =>
+      b.editor.commands.deleteRange({ from: BODY + 2, to: third + 2 }),
+    );
+    expect(got).toBe("abick!brown");
+  });
+});
