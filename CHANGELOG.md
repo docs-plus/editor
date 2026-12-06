@@ -9,6 +9,41 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a collaborator's hard break before your caret no longer moves your next keystroke (#493)
+
+#### Fixed
+
+- **A collaborator's Shift+Enter earlier in your paragraph moved your
+  next keystroke one place early** (#470): with your caret at the end of
+  `quickbrown` and a break added after `qu`, typing `!` gave
+  `qu⏎ickbrow!n`. A hard break (or a smart chip) takes a position but no
+  text, and y-tiptap's selection recovery took the caret's new offset for
+  a misplaced one and put it back at its old offset in the paragraph. A
+  break near the end of the paragraph also moved the caret before it.
+  The y-tiptap patch now keeps the caret's (and a selection's) offset in
+  the paragraph's text when a collaborator adds or deletes inline nodes
+  in it, and the side of the nodes it was on (the line, for breaks). Text
+  the same change edits on one side of the caret is mapped through, as
+  when offline edits arrive in one update (`placeByTextOffset`). In a run
+  of one letter (`aaaa`, the `ll` in `all`), where that edit reads as
+  before or after the caret, the caret goes where Yjs puts it only while
+  the item it is anchored to survived. A small share of cases (about 0.5%
+  of a 25,000-case fuzz) now land worse than before, where that check reads
+  a deleted node or a rewritten text as lost; they and text edited on both
+  sides of the caret in that one change are #496. Upstream has the same
+  bug; the report is ready to file in
+  `docs/upstream/y-tiptap-hard-break-caret.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 664 B gz with production's
+flags and 643 B in the default build (y-tiptap's sync plugin is eager),
+measured with clean builds on `main` at 80fec89 and recorded in the D23
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 → 26,398 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,237 B. The library chunk
+group shrinks 1 B with production's flags (122,799 → 122,798 B), so
+`LIBRARY_CHUNK_LEDGER_BYTES` stays at 101,655 B.
+
 ### Changed: a Hocus that ignores sync checks is told in one round trip (#494)
 
 #### Changed
