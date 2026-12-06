@@ -717,6 +717,18 @@ describe("deleted content at Bob's offline clocks with his predicted placement (
   );
 });
 
+/** The document name a frame is addressed to, or null. */
+function frameName(data: unknown): string | null {
+  try {
+    const bytes =
+      data instanceof Uint8Array ? data : new Uint8Array(data as ArrayBuffer);
+    if (bytes.length === 1) return null; // connection-level ping
+    return decoding.readVarString(decoding.createDecoder(bytes));
+  } catch {
+    return null;
+  }
+}
+
 describe("the unsent-clock check against a real Hocus (#457 review)", () => {
   for (const peerDeletes of [false, true])
     it(
@@ -823,6 +835,95 @@ describe("the unsent-clock check against a real Hocus (#457 review)", () => {
       expect(text(bob)).toBe(await stored(name));
       // Their order follows the fresh id, which is random.
       expect(["some textbcZZ", "some textZZbc"]).toContain(text(bob));
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "the re-sync after a re-issue keeps the provider's count: never saved before the re-issued text lands (#458)",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      paragraphText(bob).insert(9, "b");
+      paragraphText(bob).insert(10, "c");
+      const mallory = await client(name);
+      sendRaw(
+        mallory,
+        encodeUpdate([
+          {
+            client: before,
+            clock: next,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next - 1 },
+                content: { k: "deleted", len: 2 },
+              },
+            ],
+          },
+        ]),
+      );
+      await waitFor(
+        () => Y.getState(mallory.document.store, before) === next + 2,
+        "plant",
+      );
+      // From the server's sync step 1 on, Bob's uplink stalls: the frames
+      // the re-issue sends wait; the queued offline frames already went.
+      const realSend = socket.send.bind(socket);
+      const stalled: unknown[] = [];
+      let stall = false;
+      socket.send = (message: unknown) =>
+        stall ? void stalled.push(message) : realSend(message);
+      const incoming = socket as unknown as {
+        emit: (event: string, ...args: unknown[]) => unknown;
+      };
+      const emit = incoming.emit.bind(socket);
+      incoming.emit = (event: string, ...args: unknown[]) => {
+        if (event === "message" && !stall) {
+          const data = (args[0] as { data?: unknown } | undefined)?.data;
+          if (frameName(data) === name) {
+            const decoder = decoding.createDecoder(
+              new Uint8Array(data as ArrayBuffer),
+            );
+            decoding.readVarString(decoder);
+            if (
+              decoding.readVarUint(decoder) === 0 &&
+              decoding.readVarUint(decoder) === 0
+            )
+              stall = true;
+          }
+        }
+        return emit(event, ...args);
+      };
+      let savedEarly = false;
+      session.provider.on(
+        "unsyncedChanges",
+        ({ number }: { number: number }) => {
+          if (stall && stalled.length > 0 && number === 0) savedEarly = true;
+        },
+      );
+      void socket.connect();
+      await waitFor(() => bob.clientID !== before && stall, "re-issued");
+      // Every acknowledgement of what went before the stall arrives.
+      await Bun.sleep(1_500);
+      expect(await stored(name)).toBe("some text");
+      expect(savedEarly).toBe(false);
+      expect(session.provider.hasUnsyncedChanges).toBe(true);
+      socket.send = realSend;
+      incoming.emit = emit;
+      for (const message of stalled.splice(0)) realSend(message);
+      await waitFor(
+        () =>
+          !session.provider.hasUnsyncedChanges && text(bob) === "some textbc",
+        "Bob saved",
+      );
+      expect(await stored(name)).toBe("some textbc");
     },
     TIMEOUT_MS,
   );
