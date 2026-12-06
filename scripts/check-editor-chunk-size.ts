@@ -594,8 +594,20 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   lines, rounding). Clean builds of the batch: production's flags
  *   +42,657 B (420,545 B gz), default +34,763 B (412,651 B gz), against
  *   `main`'s +41,018 and +33,802 B. 25,734 + 1,008 + 631 = 27,373.
+ * - Typing while a slow palette open loads (#476,
+ *   `t3/fix-palette-slow-load-focus`): +831 B. `CommandPaletteHost`
+ *   (eager) holds what the writer types after Alt+/ while the palette's
+ *   chunks load, until the palette's first frame puts it in the search
+ *   (never the document). Esc drops the open; any other local input (a
+ *   caret move, a modified key, IME, a paste, an undo or redo, a mark
+ *   toggled at the caret, focus moving to another field) or a failed load
+ *   drops it and puts what was held back in the document at the caret.
+ *   Clean builds on `main` at 646240c (past the module id step, so no
+ *   width jump): production's flags +42,657 → +43,488 B (420,545 →
+ *   421,376 B gz), P = 831; default +34,763 → +35,619 B (412,651 →
+ *   413,507 B gz), D = 856. 27,373 + 831 = 28,204.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 27_373;
+export const EDITOR_CHUNK_LEDGER_BYTES = 28_204;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -613,14 +625,15 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * production build 664 B and the default build 643 B: 21 B. Sandbox
  * `?doc=` links (#497): P 30 − D 5 = 25 B. Task-list checkboxes (#501):
  * P = D, 0 B. #468 (#495): +40 − +37 = 3 B. Batch 5's module id step:
- * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894.
+ * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894. #476's
+ * typed-ahead palette search: 831 − 856 = −25 B (7,869).
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_894;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_869;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

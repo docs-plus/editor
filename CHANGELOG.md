@@ -28,10 +28,10 @@ since the previous tag.
   moving into another text field. A failed load puts it back too. The
   palette never lands later and takes focus mid-word. A collaborator's
   edit keeps the open. A wait past 400 ms says "Opening actions…" once.
-- **Editor chunk ledger:** +837 B gz with production's flags, +855 B in the
-  default build (`EDITOR_CHUNK_LEDGER_BYTES` 26,571,
-  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,198); the library chunk −2 B
-  with production's flags, so its ledger is unchanged.
+- **Editor chunk ledger:** +831 B gz with production's flags, +856 B in the
+  default build (`EDITOR_CHUNK_LEDGER_BYTES` 28,204,
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,869); the library chunk is
+  unchanged.
 
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 
