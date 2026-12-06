@@ -1,12 +1,16 @@
 "use client";
 
 import type { Editor } from "@tiptap/core";
-import type { Transaction } from "@tiptap/pm/state";
+import {
+  type Selection,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import { useCurrentEditor } from "@tiptap/react";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 
-import { announceLater } from "@/lib/announce-later";
+import { announceLater, dismissLater } from "@/lib/announce-later";
 import { emitUiIntent, onUiIntent } from "@/lib/editor-actions/ui-intents";
 import { loadV11Engine } from "@/lib/editor-actions/v11-actions";
 import { lazyWithMessages } from "@/lib/i18n/lazy-messages";
@@ -56,26 +60,30 @@ let CommandPalette = lazy(loadPalette);
  * The hold (#476): while an open waits for the palette's chunks, Alt+/ has
  * asked for the palette, so what the writer types next is its query.
  * Characters (Option and AltGr ones too) and a plain Backspace edit `text`,
- * never the document, and a plain Enter waits for the list (dropped:
- * nothing runs unseen). The palette takes `text` in its first frame
+ * never the document. A plain Enter, ↑, ↓, Page Up or Page Down is meant
+ * for the list, so it is dropped: nothing runs or moves unseen, and the
+ * open stays. The palette takes `text` in its first frame
  * (`takeTypedAhead`), which ends the hold; until then keys keep coming
  * here, so none typed while the chunk lands is lost or reaches an
  * unfiltered list.
  *
  * Esc, or Alt+/ again, drops the open and what was held: the writer said
  * never mind. Any other local input drops the open, puts what was held
- * back in the document where the caret was (so a cancel never loses a
+ * back in the document (`putBack`: a cancel never loses or replaces a
  * character), and keeps its own effect:
- * - a key the hold can't take: an arrow, a shortcut, a modified Enter or
+ * - a key the hold can't take: ← or →, a shortcut, a modified Enter or
  *   Backspace, a dead key, IME input (`isComposing`, keyCode 229);
  * - an edit or caret move without a key: a click, a paste, dictation, an
- *   undo or redo (the Yjs undo manager's, applied as a sync transaction),
- *   a mark toggled at the caret from the toolbar;
- * - focus moving into another text field or a dialog.
+ *   undo or redo (the Yjs undo manager's, applied as a sync transaction;
+ *   from the keyboard too, so the text goes back after the undo and is
+ *   not undone with it), a mark toggled at the caret from the toolbar;
+ * - focus moving into another text field or a dialog;
+ * - a tab switch (the text goes back into the document left behind) or a
+ *   failed load.
  * A collaborator's edit only remaps the caret, so it keeps the open. An
  * open slash menu keeps its own keys (its capture listener comes first).
  * The writer hears "Opening actions…" if the wait passes
- * `OPENING_ANNOUNCE_MS`.
+ * `OPENING_ANNOUNCE_MS`; its pill goes when the hold ends.
  */
 interface Hold {
   editor: Editor;
@@ -102,25 +110,48 @@ const MODIFIERS = new Set([
 ]);
 const OPENING_ANNOUNCE_MS = 400;
 
+/** Where typing goes: the caret, or the end of a selected range. */
+const caretOf = (selection: Selection) =>
+  selection.empty ? selection.head : selection.to;
+
 /**
- * Puts `text` back in the document: at the caret, or at `at` (an edit
- * already moved things), keeping marks toggled at the caret for what the
- * writer types next. After the current event or transaction, so y-tiptap
- * records it (it ignores edits made while it applies one).
+ * Puts `text` back in the document, inserted, never over a selection: at
+ * `at` (where the caret was, mapped through an edit that moved things),
+ * else at the caret or after a selected range, which stays selected. A
+ * position an edit left outside text (an undo rewrites whole blocks) falls
+ * back to the caret, then to the nearest text. Marks toggled at the caret
+ * stay for what the writer types next. After the current event or
+ * transaction, so y-tiptap records it (it ignores edits made while it
+ * applies one).
  */
 function putBack(editor: Editor, text: string, at?: number): void {
   queueMicrotask(() => {
     if (editor.isDestroyed || !editor.isEditable) return;
     const { state } = editor;
-    if (at === undefined) {
-      editor.view.dispatch(state.tr.insertText(text).scrollIntoView());
-      return;
+    const { doc, selection, storedMarks } = state;
+    const caret = caretOf(selection);
+    const inText = (pos: number) => {
+      const $pos = doc.resolve(Math.min(pos, doc.content.size));
+      return $pos.parent.inlineContent ? $pos : null;
+    };
+    const $pos =
+      (at === undefined ? null : inText(at)) ??
+      inText(caret) ??
+      (
+        TextSelection.findFrom(doc.resolve(caret), -1, true) ??
+        TextSelection.findFrom(doc.resolve(caret), 1, true)
+      )?.$head;
+    if (!$pos) return;
+    const atCaret = at === undefined && $pos.pos === caret;
+    const marks = (atCaret && storedMarks) || $pos.marks();
+    const tr = state.tr.insert($pos.pos, state.schema.text(text, marks));
+    if (!selection.empty && $pos.pos === caret) {
+      tr.setSelection(
+        TextSelection.create(tr.doc, selection.anchor, selection.head),
+      );
     }
-    const $at = state.doc.resolve(Math.min(at, state.doc.content.size));
-    if (!$at.parent.inlineContent) return;
-    const tr = state.tr.insert($at.pos, state.schema.text(text, $at.marks()));
-    if (state.storedMarks) tr.setStoredMarks(state.storedMarks);
-    editor.view.dispatch(tr);
+    if (storedMarks) tr.setStoredMarks(storedMarks);
+    editor.view.dispatch(atCaret ? tr.scrollIntoView() : tr);
   });
 }
 
@@ -146,6 +177,21 @@ function cancelOpen(back: boolean, at?: number): void {
   closePalette();
 }
 
+/** Keys for the list: dropped while it loads (see the hold). */
+const LIST_KEYS = new Set([
+  "Enter",
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+]);
+
+/** Undo or redo from the keyboard: its own transaction ends the hold. */
+const isHistoryKey = (event: KeyboardEvent) =>
+  (event.ctrlKey || event.metaKey) &&
+  !event.altKey &&
+  /^[yz]$/i.test(event.key);
+
 const isTextInput = (event: KeyboardEvent, mac: boolean) =>
   event.key.length === 1 &&
   !event.isComposing &&
@@ -170,7 +216,7 @@ function startHold(editor: Editor): void {
       transaction.storedMarksSet ||
       !editor.state.selection.eq(selection)
     ) {
-      cancelOpen(true, transaction.mapping.map(selection.from, -1));
+      cancelOpen(true, transaction.mapping.map(caretOf(selection), -1));
     }
   };
   const onKey = (event: KeyboardEvent) => {
@@ -179,7 +225,7 @@ function startHold(editor: Editor): void {
     const char = isTextInput(event, mac);
     const plain =
       !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-    const held = char || (plain && (key === "Backspace" || key === "Enter"));
+    const held = char || (plain && (key === "Backspace" || LIST_KEYS.has(key)));
     const target = event.target;
     if (target instanceof Element && target.closest("[data-command-palette]")) {
       // Mounted, before its first frame took the text: keep the order of
@@ -191,7 +237,7 @@ function startHold(editor: Editor): void {
       cancelOpen(false);
       return;
     } else if (!held || !shouldHandlePaletteKey(target)) {
-      cancelOpen(true);
+      if (!isHistoryKey(event)) cancelOpen(true);
       return;
     }
     event.preventDefault();
@@ -201,22 +247,24 @@ function startHold(editor: Editor): void {
   };
   const onFocus = (event: FocusEvent) => {
     if (!shouldHandlePaletteKey(event.target)) {
-      cancelOpen(true, selection.from);
+      cancelOpen(true, caretOf(selection));
     }
   };
-  // Closed some other way (Alt+/ again, a tab switch): drop what was held.
+  // Closed some other way (Alt+/ again): drop what was held.
   const unsubscribe = subscribePalette(() => {
     if (getPaletteState().editor !== editor) endHold();
   });
-  const announce = setTimeout(
-    () => announceLater(t("core.load.paletteOpening", "Opening actions…")),
-    OPENING_ANNOUNCE_MS,
-  );
+  let opening = "";
+  const announce = setTimeout(() => {
+    opening = t("core.load.paletteOpening", "Opening actions…");
+    announceLater(opening);
+  }, OPENING_ANNOUNCE_MS);
   editor.on("transaction", onTransaction);
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("focusin", onFocus, true);
   current.stop = () => {
     clearTimeout(announce);
+    if (opening) dismissLater(opening);
     unsubscribe();
     editor.off("transaction", onTransaction);
     window.removeEventListener("keydown", onKey, true);
@@ -260,6 +308,8 @@ export function CommandPaletteHost({ editor: provided }: SurfaceProps) {
     });
     return () => {
       unsubscribe();
+      // A tab switch: what was held goes back into this document.
+      if (hold?.editor === editor) endHold(true);
       release();
     };
   }, [editor]);
