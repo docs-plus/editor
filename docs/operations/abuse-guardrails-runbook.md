@@ -431,11 +431,19 @@ Search logs for these JSON event names:
       answers a frame sent after the check (`lib/sync/check-overtake.ts`).
       When that acknowledgement comes first (usually the empty update's,
       one round trip after the check), the server read the check and
-      ignored it: the session falls back at once (#464). When it can't
-      count (no socket to read, more acknowledgements than frames, or a
-      check sent before the connection opened still queued on the socket,
-      which would count against the new connection's rate limit), it waits
-      instead: a connection whose server answered all four re-syncs with
+      ignored it: the session falls back at once (#464). It counts only
+      on a socket it was attached to before that socket opened (when it
+      started, or since it saw the previous socket close): the provider
+      hands acknowledgements to whichever session holds the document's
+      name, so on a socket it joined already open, an earlier session of
+      the same document (released with acknowledgements still on their
+      way, then opened again) could hand it one that isn't its own (#494
+      review). A Hocus rolled back alone drops every socket, so every
+      session counts on its reconnect. When it can't count (it joined the
+      socket open, no socket to read, more acknowledgements than frames,
+      or a check sent before the connection opened still queued on the
+      socket, which would count against the new connection's rate limit),
+      it waits instead: a connection whose server answered all four re-syncs with
       no check echoed (after 10, 20, 40 and 80 s, the slow backstop) has a
       server that ignores checks too. Either way, for the rest of that
       connection the session works as before #434: it acknowledges by the
@@ -444,15 +452,18 @@ Search logs for these JSON event names:
       rules both out, and each new connection starts in echo mode again.
     - Why nobody else can trigger the fallback on a current Hocus (#464):
       Hocus sends an acknowledgement only to the connection whose own
-      frame it applied (Redis and direct connections send none), and the
-      session's frames are counted from the provider's `outgoingMessage`
-      event and the socket's queue, so the count of acknowledgements still
-      owed can run high (the fallback waits for the backstop) but never
-      low. The first check on a connection is never past the rate limit,
+      frame it applied (Redis and direct connections send none), so a
+      peer can't add one. The session counts its frames from the
+      provider's `outgoingMessage` event and the socket's queue, and only
+      on a socket it was waiting for, where no earlier session of the
+      document can be owed anything, so the count of acknowledgements
+      still owed can run high (the fallback waits for the backstop) but
+      never low. The first check on a connection is never past the rate limit,
       and a malformed check is never the session's, so a current Hocus
       always echoes it, and a later check is only watched until that echo.
-      A detach and attach on one socket keeps the count, because the old
-      connection's acknowledgements can arrive after the new `open`;
+      A detach and attach of the same session on one socket keeps its
+      count, because its old connection's acknowledgements can arrive
+      after the new `open`, for frames it counted;
       frames that reach a connection after the provider's close frame
       are answered after its close message, which ends the session's
       watch. Flushing broadcasts before the echo (#472) is synchronous, so
