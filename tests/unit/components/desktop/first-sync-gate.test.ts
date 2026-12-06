@@ -6,7 +6,7 @@
  * While it waits, a banner says why in the chip's words, with Cancel
  * (#440 review); once lifted it stays open and observes nothing.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -249,9 +249,26 @@ describe("a document the library doesn't list yet (#446)", () => {
 
   test("the wait's timer goes with the gate", () => {
     const fake = fakeSession({ ...JOINING, authoritative: true });
-    render(fake.session, undefined, true, 20);
-    act(() => root?.unmount());
-    root = null;
+    // The gate's own timer: the only one set for exactly the wait's 20 ms.
+    const timers: unknown[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const set = spyOn(globalThis, "setTimeout");
+    set.mockImplementation(((handler: () => void, ms?: number) => {
+      const id = realSetTimeout(handler, ms);
+      if (ms === 20) timers.push(id);
+      return id;
+    }) as typeof setTimeout);
+    const clear = spyOn(globalThis, "clearTimeout");
+    try {
+      render(fake.session, undefined, true, 20);
+      expect(timers).toHaveLength(1);
+      act(() => root?.unmount());
+      root = null;
+      expect(clear).toHaveBeenCalledWith(timers[0]);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
   });
 
   test("once listed, it never waits for the library again", () => {

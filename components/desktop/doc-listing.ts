@@ -53,8 +53,10 @@ export function docListing(
 
 /**
  * A document shown as trashed stays trashed while the library lists it
- * nowhere: Empty Trash drops every Trash row at once, before storage
- * refuses to delete the open document and the reload lists it again.
+ * nowhere. A guard for a future path, not today's: no desktop control
+ * empties the Trash yet, but `RpcLibraryIndex.purgeTrash` drops every
+ * Trash row at once, before storage would refuse to delete the open
+ * document and a reload list it again.
  */
 export function settleListing(
   previous: DocListing,

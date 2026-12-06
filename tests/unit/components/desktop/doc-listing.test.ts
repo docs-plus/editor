@@ -2,7 +2,8 @@
  * `docListing` (#446): a document joined or made a moment ago is stored
  * before the library lists it. The window must wait for it, never call it
  * trashed; a document or template really in the Trash still says so, and
- * stays trashed through Empty Trash's moment with no Trash rows.
+ * stays trashed while the library lists it nowhere (a guard for a Trash
+ * emptied with it open, `RpcLibraryIndex.purgeTrash`).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 
@@ -154,7 +155,7 @@ describe("useDocListing", () => {
     expect(view.now()).toBe("trashed");
   });
 
-  test("Empty Trash with the trashed document open keeps it trashed until the reload", () => {
+  test("a Trash emptied with the trashed document open keeps it trashed (a guard: purgeTrash)", () => {
     const view = mount();
     view.show(snapshot({ trashed: ["a"] }), "a");
     expect(view.now()).toBe("trashed");
