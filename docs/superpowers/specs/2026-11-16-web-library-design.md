@@ -676,6 +676,13 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 
 ## 8. Sharing from the web (the Live milestone, in the combined v1, D6)
 
+**As built (W10, part 1: the share client, 2026-12-06):**
+- **One share client.** `lib/sharing/share-client.ts` is desktop main's former share service, host-free: storage is a `ShareLibrary` (desktop: the storage worker's `remotes`, `workerShareLibrary`; the web: `idbShareLibrary` over `IdbSecretStore`), secrets go through a `SecretSealer` (desktop: `safeStorage`; the web: `PLAIN_SEALER`, §8.2). Desktop main's `createShareService` is a thin adapter, and its tests run unchanged.
+- **Secrets in the page (S1).** `lib/sharing/share-keys.ts` makes `e` and the owner secret with `crypto.getRandomValues` and derives with WebCrypto `deriveBits`; only the three SHA-256 hashes are sent. Its outputs equal desktop main's Node derivation and the frozen S1c vectors (`share-keys.test.ts`).
+- **`IdbSecretStore`** keeps `remotes` rows with desktop's checks; row reads never return a secret, and `library.json` never carries the store (`fields.ts`).
+- **Stop-sharing key (Q2 = a).** `stopWithKey(shareId, token)` stops a share the library may no longer hold. The server answers a wrong token as it answers an unknown share (404), so a wrong key is refused (`not_found`), never read as stopped; a right key for an ended link is `already_ended`.
+- **CORS.** Requests carry the page's `Origin`; the server allows `HOCUS_SHARE_ORIGINS` only (today `https://tiny.docs.plus`, which is also the library's origin until `LIBRARY_HOST` exists). The library's own origin joins that list, and `HOCUS_ALLOWED_ORIGINS`, when `LIBRARY_HOST` is set (deploy runbook).
+
 ### 8.1 Flow
 
 - **The same as desktop plan §5.4.** The difference: the consent dialog is a `components/ui` `Dialog` in the page, because there's no main process.

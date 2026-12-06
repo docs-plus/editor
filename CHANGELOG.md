@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: one share client for desktop and the web library (#467)
+
+#### Added
+
+- **`lib/sharing/share-client.ts`:** going live, committing, cancelling,
+  Reset link, Make view-only, Stop sharing, Stop syncing here and joining
+  now live in one host-free module. Desktop main runs it over its storage
+  worker (`desktop/main/share-service.ts` is now a thin adapter), and the
+  web library (W10) will run it in the page.
+- **`lib/sharing/share-keys.ts`:** a share's secrets made with WebCrypto:
+  `e` and the owner secret from `crypto.getRandomValues`, tokens derived
+  with HKDF `deriveBits`, and only the three SHA-256 hashes for the server.
+  A test checks it against desktop main's Node derivation and the frozen
+  S1c vectors.
+- **`IdbSecretStore`** (`lib/platform/web/library/idb-secret-store.ts`): the
+  web library's `remotes` store, with the checks desktop storage makes (one
+  share per document, no template or trashed document, a status change or
+  delete only for its own share id). Secrets are stored unencrypted, as the
+  web library design §8.2 decides, and never exported.
+- **`stopWithKey`:** stops a share with a pasted owner token (the
+  stop-sharing key, Q2). A wrong key is refused, never read as stopped.
+
+Nothing is visible yet: the web library's sharing UI comes in the next
+pull requests, behind its own flag.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
