@@ -70,8 +70,8 @@ const PAYLOAD = `{
       "id": "s_01hz8q4m",
       "speciesId": "platanus-orientalis",
       "seenAt": "2026-11-21T09:42:10Z",
-      "lat": 51.5072,
-      "lng": -0.1276
+      "lat": 48.2,
+      "lng": 8.2
     }
   ]
 }`;
