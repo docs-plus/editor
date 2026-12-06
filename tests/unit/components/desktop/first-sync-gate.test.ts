@@ -6,7 +6,7 @@
  * While it waits, a banner says why in the chip's words, with Cancel
  * (#440 review); once lifted it stays open and observes nothing.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -94,16 +94,21 @@ afterEach(() => {
   host = null;
 });
 
-function render(session: DocSession, join?: JoinWait) {
+function render(
+  session: DocSession,
+  join?: JoinWait,
+  unlisted = false,
+  unlistedWaitMs?: number,
+) {
   host = document.createElement("div");
   root = createRoot(host);
-  const tree = (value?: JoinWait) =>
+  const tree = (value?: JoinWait, hold = unlisted) =>
     createElement(
       DocSessionProvider,
       { value: session },
       createElement(
         FirstSyncGate,
-        { docId: DOC, join: value },
+        { docId: DOC, join: value, unlisted: hold, unlistedWaitMs },
         createElement("p", { "data-testid": "editor" }),
       ),
     );
@@ -118,7 +123,8 @@ function render(session: DocSession, join?: JoinWait) {
       [...(host?.querySelectorAll("button") ?? [])].find(
         (button) => button.textContent === "Cancel joining",
       ) ?? null,
-    rerender: (value?: JoinWait) => act(() => root?.render(tree(value))),
+    rerender: (value?: JoinWait, hold = unlisted) =>
+      act(() => root?.render(tree(value, hold))),
   };
 }
 
@@ -207,6 +213,70 @@ describe("FirstSyncGate", () => {
     const fake = fakeSession({ ...JOINING, authoritative: true });
     render(fake.session);
     expect(fake.counts.listeners()).toBe(0);
+  });
+});
+
+describe("a document the library doesn't list yet (#446)", () => {
+  test("a Local document made a moment ago shows the skeleton until listed", () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    const view = render(fake.session, undefined, true);
+    expect(view.editorShown()).toBe(false);
+    expect(view.skeletonShown()).toBe(true);
+    expect(view.bannerText()).toBeNull();
+    view.rerender(undefined, false);
+    expect(view.editorShown()).toBe(true);
+  });
+
+  test("a join synced before it is listed keeps the skeleton until listed", () => {
+    const fake = fakeSession(JOINING);
+    const view = render(fake.session, undefined, true);
+    act(() => fake.setState({ authoritative: true }));
+    expect(view.editorShown()).toBe(false);
+    view.rerender(undefined, false);
+    expect(view.editorShown()).toBe(true);
+  });
+
+  test("a library that never lists it lets the editor in after the wait (review)", async () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    const view = render(fake.session, undefined, true, 20);
+    expect(view.editorShown()).toBe(false);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+    expect(view.editorShown()).toBe(true);
+    // Listed nowhere still: it never goes back to waiting.
+    view.rerender(undefined, true);
+    expect(view.editorShown()).toBe(true);
+  });
+
+  test("the wait's timer goes with the gate", () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    // The gate's own timer: the only one set for exactly the wait's 20 ms.
+    const timers: unknown[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const set = spyOn(globalThis, "setTimeout");
+    set.mockImplementation(((handler: () => void, ms?: number) => {
+      const id = realSetTimeout(handler, ms);
+      if (ms === 20) timers.push(id);
+      return id;
+    }) as typeof setTimeout);
+    const clear = spyOn(globalThis, "clearTimeout");
+    try {
+      render(fake.session, undefined, true, 20);
+      expect(timers).toHaveLength(1);
+      act(() => root?.unmount());
+      root = null;
+      expect(clear).toHaveBeenCalledWith(timers[0]);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
+  });
+
+  test("once listed, it never waits for the library again", () => {
+    const fake = fakeSession({ ...JOINING, authoritative: true });
+    const view = render(fake.session, undefined, true);
+    view.rerender(undefined, false);
+    view.rerender(undefined, true);
+    expect(view.editorShown()).toBe(true);
   });
 });
 

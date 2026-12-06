@@ -304,6 +304,34 @@ working; this is a compatibility guarantee, not a rollback procedure: see
     can't be shared from the desktop until the owner turns it `on`.
   - See "Live sharing" in `docs/operations/desktop-release-runbook.md`.
 
+### Fixed: a just-joined desktop document no longer flashes "in Trash" (#446)
+
+#### Fixed
+
+- **Desktop: right after joining a shared document, the window briefly said
+  "This document is in Trash".** Main stores the joined document a moment
+  before the library lists it, and the shell read any document missing
+  from the lists as trashed. Now a document is trashed only when the
+  library lists it in the Trash (`docListing` in
+  `components/desktop/doc-listing.ts`):
+  - A document or template in the Trash (a template is a Trash row only)
+    still shows the notice and is read-only, also after a restart. Once
+    shown as trashed it stays trashed while the library lists it nowhere,
+    a guard for a future path: no desktop control empties the Trash yet,
+    but `RpcLibraryIndex.purgeTrash` drops every Trash row at once, before
+    storage would refuse to delete the open document.
+  - A document listed nowhere yet keeps the loading skeleton (with the
+    join's banner while it waits for its first sync) until the library
+    lists it, for at most 2 s (`UNLISTED_WAIT_MS`): `doc.open` already
+    found it, so a failed library reload never leaves the window waiting
+    with nothing to say. After that it never waits for the library again.
+  - `share-join.spec.ts` no longer waits for the notice to clear. Its
+    Open Link… test is the regression test for #446: it watches the window
+    and fails on `main` when the notice shows. The `tinydocy://` test
+    watches every window as a guard only; there the window opens after
+    storage has the document, so it passes on `main` too.
+    `templates.spec.ts` moves an open template to Trash and reloads it.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.

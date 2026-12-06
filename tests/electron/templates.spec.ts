@@ -156,4 +156,25 @@ test("Save as Template, then New from Template fills the variables", async () =>
   );
   await expect(titleHeading(page)).toHaveText("Client call");
   await shot(page, "templates-open-template-light");
+
+  // Moved to Trash while open: the Trash notice, and no longer editable
+  // (#446 review: a trashed template is a Trash row, not in `trashed`).
+  await menu(launched, "template.manage");
+  await manage
+    .getByRole("button", { name: "Move “Client call” to Trash" })
+    .click();
+  await expect(manage).toContainText("No templates yet");
+  await manage.getByRole("button", { name: "Done" }).click();
+  await expect(manage).toBeHidden();
+  const trashNotice = page.getByText(
+    "“Client call” is in Trash. Restore it to keep editing.",
+  );
+  await expect(trashNotice).toBeVisible();
+  await expect(page.locator(EDITOR)).toHaveCount(0);
+  await expect(page.locator(".tiptap h1").first()).toHaveText("Client call");
+  // Reopened by a reload: the same, never a skeleton that waits for it.
+  await page.evaluate(() => window.location.reload());
+  await expect(trashNotice).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".tiptap h1").first()).toHaveText("Client call");
+  await expect(page.locator(EDITOR)).toHaveCount(0);
 });
