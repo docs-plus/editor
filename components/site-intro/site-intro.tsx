@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import {
-  LIBRARY_SITE_URL,
+  LIBRARY_HREF,
   PARENT_ORG,
   PRODUCT_PAGES,
   REPO_URL,
@@ -52,9 +52,9 @@ export function SiteIntro() {
 export function PrivateOptions() {
   return (
     <p className="site-intro-private" data-private-options="">
-      For private documents, use <a href={LIBRARY_SITE_URL}>My documents</a> in
-      your browser, or <Link href="/download">the TinyDocy desktop app</Link>,
-      which keeps everything on your computer.
+      For private documents, use <a href={LIBRARY_HREF}>My documents</a> in your
+      browser, or <Link href="/download">the TinyDocy desktop app</Link>, which
+      keeps everything on your computer.
     </p>
   );
 }

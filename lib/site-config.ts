@@ -1,4 +1,5 @@
 import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from "@/lib/constants";
+import { LIBRARY_PATH } from "@/lib/library/surface";
 
 /**
  * Single source of public site facts and copy. Metadata, the server-rendered
@@ -76,9 +77,17 @@ export const DOWNLOAD_SUBHEAD =
 export const PRIVATE_OPTIONS =
   "For private documents, use My documents in your browser, or the TinyDocy desktop app, which keeps everything on your computer.";
 
-/** My documents, the web library's own origin (D11). */
-export const LIBRARY_SITE_URL =
-  process.env.NEXT_PUBLIC_LIBRARY_SITE_URL || "https://my.tiny.docs.plus";
+/**
+ * Where links to My documents go: its own origin once `LIBRARY_HOST` gives
+ * it one (D11, `NEXT_PUBLIC_LIBRARY_ORIGIN`), else `/library` on this
+ * site, where it is served until then (owner, 2026-12-06).
+ */
+export const LIBRARY_HREF = libraryHref(process.env.NEXT_PUBLIC_LIBRARY_ORIGIN);
+
+export function libraryHref(origin: string | undefined): string {
+  const own = origin?.trim().replace(/\/+$/, "");
+  return own ? `${own}/` : LIBRARY_PATH;
+}
 
 /** `/download`'s path for people who already use My documents (§1.6). */
 export const LIBRARY_TO_DESKTOP =
