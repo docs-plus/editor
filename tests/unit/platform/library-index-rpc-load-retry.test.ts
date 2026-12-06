@@ -50,6 +50,7 @@ function setup(options: { loadRetryDelaysMs?: readonly number[] } = {}) {
     calls: number;
     reads: number;
     hold?: Promise<void>;
+    failOnce?: string;
   } = { down: true, calls: 0, reads: 0 };
   const waits: Wait[] = [];
   const errors: string[] = [];
@@ -62,6 +63,12 @@ function setup(options: { loadRetryDelaysMs?: readonly number[] } = {}) {
         throw Object.assign(new Error("library_unavailable"), {
           code: "library_unavailable",
         });
+      if (op === state.failOnce) {
+        state.failOnce = undefined;
+        throw Object.assign(new Error("rate_limited"), {
+          code: "rate_limited",
+        });
+      }
       if (op === "sidebar") state.reads += 1;
       return transport.call(op as never, args as never);
     }) as never,
@@ -240,6 +247,32 @@ describe("a window's first library load fails", () => {
     await flushed();
     expect(waits).toEqual([]);
   });
+});
+
+test("a reload that fails after its sidebar read leaves the next change free to load", async () => {
+  const { library, index, state } = setup();
+  state.down = false;
+  await index.load();
+  let open = () => {};
+  state.hold = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  library.createDoc({ title: "A" });
+  index.indexChanged(library.sidebar().rev);
+  await flushed();
+  library.createDoc({ title: "B" });
+  index.indexChanged(library.sidebar().rev);
+  state.failOnce = "trashList";
+  state.hold = undefined;
+  open();
+  await flushed();
+  await index.written();
+  expect(
+    index
+      .snapshot()
+      .items.map((item) => item.title)
+      .sort(),
+  ).toEqual(["A", "B"]);
 });
 
 test("a window whose library loads schedules nothing", async () => {

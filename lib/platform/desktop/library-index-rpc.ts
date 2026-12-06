@@ -1278,10 +1278,11 @@ export class RpcLibraryIndex implements LibraryIndex {
     args: StorageOps[K]["args"],
   ): Promise<StorageOps[K]["result"]> {
     const result = await this.call(op, args);
-    // A sidebar read reflects the whole library at its rev; anything else
-    // that returns a rev is one of this index's writes.
-    if (op === "sidebar") this.revs.loadedAt(revOf(result));
-    else this.revs.wrote(revOf(result));
+    // Anything but a read that returns a rev is one of this index's writes.
+    // A sidebar read's rev counts only once its whole load succeeded
+    // (`reload`): a load that fails after it leaves the next change event
+    // free to load again.
+    if (op !== "sidebar") this.revs.wrote(revOf(result));
     return result;
   }
 
@@ -1332,6 +1333,7 @@ export class RpcLibraryIndex implements LibraryIndex {
     try {
       const load = await fetchLibraryLoad((op, args) => this.send(op, args));
       if (this.destroyed) return;
+      this.revs.loadedAt(load.sidebar.rev);
       this.confirmed = stateFromLoad(load);
       this.ready = true;
       this.cancelLoadRetry();
