@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: punctuation on the wrong side of English text in right-to-left menus (#PRNUM)
+### Fixed: punctuation on the wrong side of English text in right-to-left menus (#495)
 
 #### Fixed
 
