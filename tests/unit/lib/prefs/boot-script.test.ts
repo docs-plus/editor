@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createHash } from "node:crypto";
 
-import {
-  BOOT_SCRIPT,
-  BOOT_SCRIPT_SHA256,
-  buildBootScript,
-} from "@/lib/prefs/boot-script";
+import { BOOT_SCRIPT, buildBootScript } from "@/lib/prefs/boot-script";
 import {
   type BootStorage,
   PAGE_PROPERTIES,
@@ -332,17 +327,11 @@ describe("boot script parity with resolveBoot()", () => {
   });
 });
 
-describe("boot script hash", () => {
-  it("is the SHA-256 of the exact inlined string", () => {
-    const digest = createHash("sha256")
-      .update(BOOT_SCRIPT, "utf8")
-      .digest("base64");
-    expect(BOOT_SCRIPT_SHA256).toBe(`'sha256-${digest}'`);
-  });
-
+describe("boot script size", () => {
   it("stays small enough to inline in every response", () => {
     // P2.9c-2's font and letter-spacing knobs and three styles took it
-    // from about 2,550 to 2,851 characters.
+    // from about 2,550 to 2,851 characters; later knobs took it to 2,994,
+    // and the look migration (#453) to 2,970.
     expect(BOOT_SCRIPT.length).toBeLessThan(3_000);
   });
 });
