@@ -34,6 +34,10 @@ since the previous tag.
   read-only). The consent dialog says how many stay in this browser; a
   document's images already on the share are fetched, checked against
   their hash and stored in the library.
+- **No request on open:** as desktop since #469, `share.info` answers
+  from the switch the last Share found (on until one finds it off), and
+  Share stays pressable while the server has sharing off, so each press
+  asks again.
 - My documents' CSP allows the Hocus socket and its HTTP origin only while
   the flag is on, and a production build shares only through the build's
   sync server (never the e2e hook's).
