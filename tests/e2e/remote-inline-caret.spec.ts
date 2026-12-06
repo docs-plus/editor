@@ -6,9 +6,10 @@
  * y-tiptap took that for a caret Yjs had put in the wrong block and put it
  * back at its old offset, one place early: your next keystroke after the
  * collaborator's Shift+Enter landed before the paragraph's last letter
- * (`qu|ickbrow!n`). The y-tiptap patch keeps the caret's offset in the
- * paragraph's text (`placeByTextOffset`); the headless cases, smart chips
- * and a fuzz are in `tests/unit/lib/y-remote-inline-caret.test.ts`.
+ * (`qu|ickbrow!n`). The y-tiptap patch maps the caret through the
+ * paragraph's change (`mapThroughEdit`, #496); the headless cases, smart
+ * chips and the fuzzes are in `tests/unit/lib/y-remote-inline-caret.test.ts`
+ * and `tests/unit/lib/y-remote-caret-judge.test.ts`.
  */
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { expect, type Page, test } from "@playwright/test";

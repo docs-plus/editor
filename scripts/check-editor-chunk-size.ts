@@ -622,6 +622,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   batch 6, where clean builds measure it at +645 B (production's flags,
  *   421,654 → 422,299 B gz) and +399 B (default, 413,792 → 414,191 B gz):
  *   gzip shares more with batch 6's code. 28,482 + 645 = 29,127.
+ * - The remote caret mapped through every edit in its block (#496): +828 B
+ *   with production's flags, +829 B in the default build. The y-tiptap
+ *   patch's `mapThroughEdit` replaces `placeByTextOffset`: a token diff of
+ *   the block's text and inline nodes that keeps the caret where the
+ *   cheapest edits put it, on both sides of it at once, within one budget
+ *   of table cells per restored selection. y-tiptap's sync
+ *   plugin is eager. A fix, not feature work. Clean builds on `main` at
+ *   646240c: production's flags 420,545 → 421,373 B gz, default 412,651 →
+ *   413,480 B gz. 27,373 + 828 = 28,201.
  */
 export const EDITOR_CHUNK_LEDGER_BYTES = 29_127;
 
@@ -644,7 +653,7 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894. #476's
  * typed-ahead palette search: 1,070 − 1,102 = −32 B (7,862). Task boxes
  * (#506, #503), measured in batch 7: P 645 − D 399 = 246 B. 7,862 + 246 =
- * 8,108.
+ * 8,108. [+ The remote  * caret's edit mapping (#496): P 828 − D 829 = −1 B, 7,893.]
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
