@@ -85,13 +85,13 @@ function hintOnce(): void {
 }
 
 /**
- * Whether ProseMirror asks from inside a paste event, which always ends
- * in `handlePaste`. The DOM's current event (`window.event`) tells it
- * from a drop, which asks the same parser; anything else (a deferred
- * paste on an old mobile clipboard, a test DOM without it) reads false.
+ * The DOM event ProseMirror asks the parser from (`window.event`): a paste
+ * always ends in `handlePaste`; a drop asks the same parser but never does.
+ * Anything else (a deferred paste on an old mobile clipboard, a test DOM
+ * without it) reads undefined.
  */
-const isPasteEvent = () =>
-  typeof window !== "undefined" && window.event?.type === "paste";
+const currentEvent = () =>
+  typeof window === "undefined" ? undefined : window.event?.type;
 
 function editorOf(view: EditorView): Editor | undefined {
   return (view.dom as TiptapEditorHTMLElement).editor;
@@ -133,8 +133,13 @@ export const markdownPasteRule = {
       if (slice) hintOnce();
       return slice;
     }
+    // A drop is never held back: no `handlePaste` follows it, so its text
+    // would stay pending and replace the next paste that skips this parser
+    // (an HTML paste, a paste into a code block).
+    const event = currentEvent();
     if (
       plain ||
+      event === "drop" ||
       text.length > MARKDOWN_PASTE_MAX_CHARS ||
       !hasMarkdownSyntax(text)
     )
@@ -143,9 +148,9 @@ export const markdownPasteRule = {
     // `handlePaste` swallows this paste, so give ProseMirror nothing to
     // build: on null it makes a paragraph per line and parses them (13,000
     // for 64 KiB of table rows: 180–220 ms of a Gecko paste event on CI),
-    // only for that slice to be dropped. A drop asks here too and inserts
-    // what it gets, so only a paste event gets the empty slice.
-    return isPasteEvent() ? model.Slice.empty : null;
+    // only for that slice to be dropped. Without an editor `handlePaste`
+    // lets the paste through, so ProseMirror keeps its plain-text slice.
+    return event === "paste" && editorOf(view) ? model.Slice.empty : null;
   },
 
   handlePaste(view: EditorView, model: MarkdownModel): boolean {

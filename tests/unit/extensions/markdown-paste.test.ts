@@ -378,6 +378,49 @@ describe("Markdown paste hook", () => {
     };
     expect(parseDuring("drop")).toBeNull();
     expect(parseDuring("paste")?.size).toBe(0);
+    // Without an editor `handlePaste` lets the paste through, and
+    // ProseMirror would insert an empty slice over the selection.
+    const dom = e.view.dom as HTMLElement & { editor?: unknown };
+    const editor = dom.editor;
+    dom.editor = undefined;
+    try {
+      expect(parseDuring("paste")).toBeNull();
+    } finally {
+      dom.editor = editor;
+    }
+  });
+
+  // A drop asks the parser too (ProseMirror's drop handler calls
+  // parseFromClipboard), but no `handlePaste` follows it, so a held drop
+  // would leave its text for the next paste that skips the parser (an
+  // HTML paste, a paste into a code block).
+  it("never pastes a dropped text in place of a later HTML paste", async () => {
+    const { paste, editor: e } = await setup();
+    await paste.loadMarkdownPaste();
+    await warm();
+    const target = new EventTarget();
+    target.addEventListener("drop", () => {
+      paste.markdownTextParser(
+        "## Dropped\n\n- stale",
+        e.state.selection.$from,
+        false,
+        e.view,
+      );
+    });
+    dispatchAsBrowser(target, new Event("drop"));
+
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        types: ["text/html"],
+        getData: (type: string) =>
+          type === "text/html" ? "<p>From the web</p>" : "",
+      },
+    });
+    dispatchAsBrowser(e.view.dom, event);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(e.state.doc.textContent).toContain("From the web");
+    expect(e.state.doc.textContent).not.toContain("Dropped");
   });
 
   it("keeps ⌘⇧V plain text with the rule loaded, at once", async () => {
