@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Docs: the submenu chevron follow-up is done (bubble design §17)
+### Docs: the submenu chevron follow-up is done (bubble design §17) (#461)
 
 #### Changed
 
