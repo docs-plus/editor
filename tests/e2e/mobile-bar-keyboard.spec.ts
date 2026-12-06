@@ -395,7 +395,17 @@ test("a page loaded in landscape scrolls the caret back when the bar first mount
 }) => {
   // Landscape from the start: the row toolbar, so the bar has never mounted.
   await page.setViewportSize({ width: PHONE.height, height: PHONE.width });
+  // The Default look, whose paragraphs are taller than the off-screen
+  // estimate for 30 never-rendered paragraphs: the caret starts in view
+  // only because the scroll to it is settled (#481).
+  await page.addInitScript(() => {
+    localStorage.setItem("tinydocy-look", "new");
+  });
   await openToolbarTestDoc(page);
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-page-style",
+    "classic",
+  );
   await expect(bar(page)).toBeHidden();
   // Safari has no scroll anchoring; without this Chromium can keep the
   // caret in view by luck.

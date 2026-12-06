@@ -6,7 +6,7 @@ import {
   PluginKey,
   type Transaction,
 } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 
 import { readEarlier } from "@/extensions/block-direction/read-earlier";
 import { changedRanges } from "@/extensions/shared";
@@ -105,6 +105,96 @@ function sameStarts(a: readonly number[], b: readonly number[]): boolean {
   return a.length === b.length && a.every((start, i) => start === b[i]);
 }
 
+/**
+ * Counts the scrolls (`scrollIntoView`) that took the caret to another
+ * top-level block. Typing scrolls within the caret's block, so it never
+ * counts.
+ */
+const caretScrollPluginKey = new PluginKey<number>("caretScrollSettle");
+
+/** Frames the caret must hold still before a settle ends, and its cap. */
+const SETTLE_STILL_FRAMES = 2;
+const SETTLE_MAX_FRAMES = 12;
+
+/**
+ * The caret's distance from the top of the editor. Layout above the caret
+ * changes it; scrolling does not.
+ */
+function caretOffset(view: EditorView): number {
+  const { head } = view.state.selection;
+  return view.coordsAtPos(head).top - view.dom.getBoundingClientRect().top;
+}
+
+/**
+ * Settles a scroll to the caret once the blocks around it have rendered.
+ * ProseMirror measures the caret right away, past blocks that still take
+ * their estimated height (`content-visibility: auto`); a frame later the
+ * ones near the screen render at their real height and move the caret,
+ * off screen after a long paste (#481). Each frame after such a scroll,
+ * if layout moved the caret, the scroll runs again, until the caret holds
+ * still. Only scrolls to another block start this (not typing), and a
+ * scroll by the user moves the editor with the caret, so it never fights
+ * one.
+ */
+function caretScrollSettle(): Plugin<number> {
+  return new Plugin<number>({
+    key: caretScrollPluginKey,
+    state: {
+      init: () => 0,
+      apply(tr, count, oldState, newState) {
+        if (!tr.scrolledIntoView) return count;
+        const before = caretBlockPluginKey.getState(oldState)?.starts;
+        const after = caretBlockPluginKey.getState(newState)?.starts;
+        return before && after && !sameStarts(before, after)
+          ? count + 1
+          : count;
+      },
+    },
+    view(view) {
+      let frame = 0;
+      let offset = Number.NaN;
+      let still = 0;
+      let left = 0;
+      const tick = () => {
+        frame = 0;
+        if (view.isDestroyed) return;
+        left -= 1;
+        const now = caretOffset(view);
+        // The first frame only takes the offset ProseMirror scrolled to.
+        if (!Number.isNaN(offset)) {
+          if (Math.abs(now - offset) < 1) {
+            still += 1;
+          } else {
+            still = 0;
+            view.dispatch(view.state.tr.scrollIntoView());
+          }
+        }
+        offset = now;
+        if (still < SETTLE_STILL_FRAMES && left > 0) {
+          frame = requestAnimationFrame(tick);
+        }
+      };
+      return {
+        update(current, prevState) {
+          if (
+            caretScrollPluginKey.getState(current.state) ===
+            caretScrollPluginKey.getState(prevState)
+          ) {
+            return;
+          }
+          offset = Number.NaN;
+          still = 0;
+          left = SETTLE_MAX_FRAMES;
+          if (!frame) frame = requestAnimationFrame(tick);
+        },
+        destroy() {
+          cancelAnimationFrame(frame);
+        },
+      };
+    },
+  });
+}
+
 const floatsPluginKey = new PluginKey<boolean>("caretBlockFloats");
 
 /** A block floated by its own attribute (`float: left` or `right`). */
@@ -148,7 +238,9 @@ function hasFloats(tr: Transaction, had: boolean): boolean {
  * rendered avoids it.
  *
  * It also marks an empty caret block that continues right-to-left text
- * (`rtlCaretStart`), so the caret starts on the right after Enter.
+ * (`rtlCaretStart`), so the caret starts on the right after Enter, and
+ * settles a scroll to the caret once the blocks around it have rendered
+ * (`caretScrollSettle`).
  */
 export const CaretBlockVisible = Extension.create({
   name: "caretBlockVisible",
@@ -187,6 +279,7 @@ export const CaretBlockVisible = Extension.create({
             floatsPluginKey.getState(state) ? { class: HAS_FLOATS_CLASS } : {},
         },
       }),
+      caretScrollSettle(),
     ];
   },
 });

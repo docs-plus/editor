@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import type { Editor, Extension } from "@tiptap/core";
 
@@ -163,5 +163,112 @@ describe("has-floats on the editor root (spike B0, LD1)", () => {
       image("left"),
     );
     expect(rootHasFloats()).toBe(true);
+  });
+});
+
+describe("settling a scroll to the caret (#481)", () => {
+  let queued: FrameRequestCallback[] = [];
+  let cancelled = 0;
+  let offset = 100;
+  let scrolls = 0;
+  const realRequest = globalThis.requestAnimationFrame;
+  const realCancel = globalThis.cancelAnimationFrame;
+
+  beforeEach(() => {
+    queued = [];
+    cancelled = 0;
+    offset = 100;
+    scrolls = 0;
+    globalThis.requestAnimationFrame = (callback) => queued.push(callback);
+    globalThis.cancelAnimationFrame = () => {
+      cancelled += 1;
+    };
+  });
+
+  afterEach(() => {
+    globalThis.requestAnimationFrame = realRequest;
+    globalThis.cancelAnimationFrame = realCancel;
+  });
+
+  /** The editor, with the caret's offset from its top under the test's control. */
+  function setupMeasured(): Editor {
+    setup();
+    editor.view.coordsAtPos = () => ({
+      top: offset,
+      bottom: offset + 20,
+      left: 0,
+      right: 0,
+    });
+    editor.on("transaction", ({ transaction }) => {
+      if (transaction.scrolledIntoView) scrolls += 1;
+    });
+    return editor;
+  }
+
+  /** Runs the frame the plugin asked for; false when it asked for none. */
+  function runFrame(): boolean {
+    const callback = queued.shift();
+    callback?.(performance.now());
+    return Boolean(callback);
+  }
+
+  it("asks for no frame while typing in the caret's block", () => {
+    setupMeasured();
+    editor.commands.setTextSelection(blockStart(2) + 3);
+    for (const letter of "typing") {
+      editor.view.dispatch(editor.state.tr.insertText(letter).scrollIntoView());
+    }
+    expect(queued).toHaveLength(0);
+  });
+
+  it("asks for no frame when the caret moves without a scroll", () => {
+    setupMeasured();
+    editor.commands.setTextSelection(blockStart(3));
+    expect(queued).toHaveLength(0);
+  });
+
+  it("scrolls again when layout moves the caret, until it holds still", () => {
+    setupMeasured();
+    editor.chain().setTextSelection(blockStart(3)).scrollIntoView().run();
+    scrolls = 0;
+    expect(runFrame()).toBe(true); // the offset ProseMirror scrolled to
+    offset = 430; // the blocks above rendered taller than their estimate
+    expect(runFrame()).toBe(true);
+    expect(scrolls).toBe(1);
+    expect(runFrame()).toBe(true);
+    expect(runFrame()).toBe(true);
+    expect(runFrame()).toBe(false); // still for two frames: done
+    expect(scrolls).toBe(1);
+  });
+
+  it("leaves a caret that layout never moves alone", () => {
+    setupMeasured();
+    editor.commands.splitBlock(); // Enter: a new block, scrolled to
+    expect(scrolls).toBe(1);
+    scrolls = 0;
+    let frames = 0;
+    while (runFrame()) frames += 1;
+    expect(frames).toBe(3);
+    expect(scrolls).toBe(0);
+  });
+
+  it("gives up after a dozen frames of a caret that keeps moving", () => {
+    setupMeasured();
+    editor.chain().setTextSelection(blockStart(3)).scrollIntoView().run();
+    let frames = 0;
+    while (runFrame()) {
+      frames += 1;
+      offset += 50;
+    }
+    expect(frames).toBe(12);
+  });
+
+  it("cancels its frame when the editor goes", () => {
+    setupMeasured();
+    editor.chain().setTextSelection(blockStart(3)).scrollIntoView().run();
+    editor.destroy();
+    expect(cancelled).toBeGreaterThan(0);
+    expect(runFrame()).toBe(true); // a frame already running does nothing
+    expect(queued).toHaveLength(0);
   });
 });
