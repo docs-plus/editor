@@ -123,8 +123,40 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   built with `NEXT_PUBLIC_COMMENTS=on`. Clean builds with the library and
  *   comments on: `main` at dd1bf8f 119,927 B (already 221 B over the
  *   budget, from PRs with no line), this branch 120,044 B.
+ * - Unrecorded growth before W10: +228 B. Clean builds with the library
+ *   and comments on: `main` at 44183df measures 120,051 B against a
+ *   119,823 B budget (the 221 B above, plus 7 B since). No PR recorded
+ *   it, because CI builds with the library off and never measures this
+ *   fence.
+ * - #473 (share live from My documents): +319 B. The share host, UI and
+ *   dialogs load in their own lazy chunk behind
+ *   `NEXT_PUBLIC_LIBRARY_SHARING`; what stays in the group is the
+ *   library's wiring for it (the join wait in the session, the images
+ *   wait, the This browser card's entry). Clean builds with the library and
+ *   comments on and sharing off: base #467 (on `main` 44183df) measures
+ *   120,051 B, this 120,370 B.
+ * - #478 (add a live share to My documents): +230 B. The join dialog
+ *   loads with the share chunk; the group keeps the join address check
+ *   (`join-address.ts`), which clears a join link's secret even in a
+ *   build without sharing, and the "sharing didn't load" state. The link
+ *   grammar stays out of a build without sharing. Clean builds with the
+ *   library and comments on and sharing off: base #473 measures
+ *   120,370 B, this 120,600 B.
+ * - #486 (W10 exit: first-share backup reminder): +50 B. The backup pill
+ *   listens for the reminder-changed event (`reminder-events.ts`), and the
+ *   sharing chip carries `data-connection`. Clean builds with the library
+ *   and comments on and sharing off: base #478 measures 120,600 B, this
+ *   120,650 B.
+ * - Batches 2 and 3 of 2026-12-06 (#453, #479, #481, #484, #460, #471,
+ *   #474, #477): +2,046 B, unrecorded there. Clean builds with the library
+ *   and comments on: `main` 44183df measures 120,051 B, batch 3 at
+ *   20355d9 122,097 B.
+ * - Batch 4 (#467, #473, #478, #486 on batch 3): +24 B beyond their lines.
+ *   The four together measure +623 B on batch 3 (122,097 → 122,720 B,
+ *   clean builds with the library and comments on and sharing off), 24 B
+ *   more than the 599 B they measured on `main`.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 98_679;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_576;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;

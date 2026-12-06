@@ -153,6 +153,9 @@ const LIB_ALLOWED = [
   // and the share asset wire contract main uploads and downloads with
   // (P4.4d): constants and path builders, no imports.
   /^lib\/sharing\/(deep-link|link|share-name|share-assets-contract)\.ts$/,
+  // The share client main and the web library share (W10): fetch, keys and
+  // the library port; no React, no Node or Bun APIs.
+  /^lib\/sharing\/(share-client|share-keys|share-web-tokens)\.ts$/,
   // The `.tinydoc` codec (P2.8b): main wraps exports, backups write it.
   // Its asset reader verifies an import's images (P2.8+).
   /^lib\/tinydoc\/(format|assets)\.ts$/,
@@ -280,13 +283,24 @@ describe("desktop/shared", () => {
 // socket and sends nothing. The shared editor is its own boundary: it
 // calls `trackEvent`, which does nothing unless gtag is loaded, and gtag
 // never loads on the library (`isLibrarySurface`, the route e2e).
+//
+// Sharing (W10) is the one exception, in its own lazy chunk behind
+// `NEXT_PUBLIC_LIBRARY_SHARING`: it opens a share's socket (the Hocuspocus
+// provider), and still never the sandbox's session, tabs or analytics.
+const SHARE_CHUNK = [
+  /^components\/library-web\/share\//,
+  /^lib\/platform\/web\/library\/library-sharing\.ts$/,
+];
+const isShareChunk = (file: string) =>
+  SHARE_CHUNK.some((rule) => rule.test(rel(file)));
+
 describe("web library", () => {
   const entries = [
     ...filesUnder(join(ROOT, "app/(library)")),
     ...filesUnder(join(ROOT, "components/library")),
     ...filesUnder(join(ROOT, "components/library-web")),
     ...filesUnder(join(ROOT, "lib/platform/web/library")),
-  ];
+  ].filter((file) => !isShareChunk(file));
   const banned = [
     /^lib\/collab-session\.ts$/,
     /^hooks\/use-synced-tabs\.ts$/,
@@ -300,7 +314,10 @@ describe("web library", () => {
     rel(file).startsWith("components/document-editor/");
 
   test("imports no collab-session, tab list, connection state, offline cache or analytics", () => {
-    const { files } = reach(entries, editor);
+    const { files } = reach(
+      entries,
+      (file) => editor(file) || isShareChunk(file),
+    );
     const reached = [...files]
       .map(rel)
       .filter((file) => banned.some((rule) => rule.test(file)));
@@ -308,7 +325,7 @@ describe("web library", () => {
   });
 
   test("reaches no collab-session or Hocuspocus provider, through the editor too", () => {
-    const { files, bare } = reach(entries);
+    const { files, bare } = reach(entries, isShareChunk);
     expect(
       [...files]
         .map(rel)
@@ -321,5 +338,30 @@ describe("web library", () => {
     expect(
       [...bare.keys()].filter((spec) => spec.includes("hocuspocus")),
     ).toEqual([]);
+  });
+
+  test("sharing reaches the share socket only: no sandbox session, tabs, cache or analytics", () => {
+    const { files, bare } = reach(
+      [
+        ...filesUnder(join(ROOT, "components/library-web/share")),
+        join(ROOT, "lib/platform/web/library/library-sharing.ts"),
+      ],
+      editor,
+    );
+    const reached = [...files]
+      .map(rel)
+      .filter((file) => banned.some((rule) => rule.test(file)))
+      // The sync code's shared clock helpers (pure, no storage): never the
+      // sandbox's IndexedDB cache itself.
+      .filter((file) => file !== "lib/offline/local-doc-store.ts")
+      // Reached through `acknowledged-clocks.ts` (#472), whose owner checks
+      // the share session uses. Only `deviceClocks` reads or writes the
+      // device's sent records, and the share session passes a plain Map
+      // and never binds one, so it touches no `tinydocy-sent/` key.
+      .filter((file) => file !== "lib/offline/sent-record.ts");
+    expect(reached).toEqual([]);
+    expect(
+      [...bare.keys()].filter((spec) => spec.includes("hocuspocus")),
+    ).toEqual(["@hocuspocus/provider"]);
   });
 });

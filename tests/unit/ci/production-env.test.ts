@@ -20,6 +20,10 @@ const ALLOWED: Record<string, readonly string[]> = {
   NEXT_PUBLIC_LIBRARY: ["0", "1"],
   // next.config.ts: My documents on this site's origin (owner, 2026-12-06).
   LIBRARY_ALLOW_SHARED_ORIGIN: ["1"],
+  // Off in production until the owner decides (W10; next.config.ts refuses
+  // it without LIBRARY_HOST unless the override is set too).
+  NEXT_PUBLIC_LIBRARY_SHARING: ["0", "1"],
+  LIBRARY_SHARING_ALLOW_SHARED_ORIGIN: ["0", "1"],
   NEXT_PUBLIC_SHARES: ["0", "1"],
   NEXT_PUBLIC_COMMENTS: ["on", "off"],
   NEXT_PUBLIC_DOC_CHIPS: ["0", "1"],

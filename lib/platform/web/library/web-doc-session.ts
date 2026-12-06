@@ -59,6 +59,7 @@ import {
   type UpdateOrigin,
 } from "@/lib/platform/doc-store";
 import {
+  isRemoteOrigin,
   type LocalSessionOptions,
   RELEASE_DELAY_MS,
   runStoredStep,
@@ -205,6 +206,12 @@ export type WebDocSessionOptions = {
    * loses the append in flight.
    */
   journal?: UnloadJournal;
+  /**
+   * (Live, W10) Whether a document is a join that hasn't received content:
+   * its writer opens it ready but not authoritative until `markSynced`, so
+   * the editor never seeds a title into a share that already has one.
+   */
+  awaitsFirstSync?: (docId: string) => Promise<boolean>;
   handoffTimeoutMs?: number;
   testHooks?: WebDocSessionTestHooks;
 };
@@ -279,6 +286,10 @@ type Entry = {
   generation: number;
   handoffTimer: unknown;
   closed: boolean;
+  /** (Live) The share made it view-only (`setReadOnly`). */
+  viewOnly: boolean;
+  /** (Live) `markSynced` came: a join's first sync arrived. */
+  synced: boolean;
 };
 
 /** The stored origin of a Yjs transaction origin, or null if never appended. */
@@ -286,6 +297,8 @@ function storedOrigin(origin: unknown): UpdateOrigin | null {
   if (origin === HYDRATE_ORIGIN || origin === STORAGE_ORIGIN) return null;
   if (origin === MIGRATION_ORIGIN || origin === ASSET_MIGRATION_ORIGIN)
     return "migration";
+  // (Live, W10) a sync provider's own transactions: someone else's edits.
+  if (isRemoteOrigin(origin)) return "remote";
   return "local";
 }
 
@@ -553,9 +566,20 @@ export function createWebDocSession(
       if (rescue) void entry.batcher.flush().then(clear, () => {});
       else clear();
     }
+    let awaiting = false;
+    try {
+      awaiting = (await options.awaitsFirstSync?.(entry.docId)) === true;
+    } catch {
+      awaiting = false;
+    }
+    if (entry.closed || entry.generation !== generation) return;
     clearHandoffTimer(entry);
     setLease(entry, { role: held ? "writer" : "solo", notice });
-    setState(entry, { ready: true, authoritative: true, readOnlyReason: null });
+    setState(entry, {
+      ready: true,
+      authoritative: !awaiting || entry.synced,
+      readOnlyReason: entry.viewOnly ? "view_only" : null,
+    });
     if (held) post(entry, { type: "writer", from: tabId });
   }
 
@@ -860,6 +884,8 @@ export function createWebDocSession(
       generation: 0,
       handoffTimer: null,
       closed: false,
+      viewOnly: false,
+      synced: false,
     };
     doc.on("update", (update: Uint8Array, origin: unknown) =>
       onUpdate(entry, update, origin),
@@ -981,6 +1007,26 @@ export function createWebDocSession(
 
   return {
     open: openDoc,
+    markSynced(docId) {
+      const entry = entries.get(docId);
+      if (!entry) return;
+      // Early (a fast first sync): becomeWriter reads the flag when it's done.
+      entry.synced = true;
+      if (!entry.state.authoritative && entry.state.ready)
+        setState(entry, { authoritative: true });
+    },
+    setReadOnly(docId, reason) {
+      const entry = entries.get(docId);
+      if (!entry) return;
+      entry.viewOnly = reason === "view_only";
+      const current = entry.state.readOnlyReason;
+      // Only `view_only` is the share's to set or clear; a mirror stays
+      // `open_elsewhere` and takes it when it becomes the writer.
+      if (reason === "view_only" && current === null)
+        setState(entry, { readOnlyReason: "view_only" });
+      if (reason === null && current === "view_only")
+        setState(entry, { readOnlyReason: null });
+    },
     async flush() {
       const results = await Promise.allSettled(
         [...entries.values()].map((entry) => flushEntry(entry)),

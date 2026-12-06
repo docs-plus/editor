@@ -26,6 +26,15 @@ export function docLockName(docId: string): string {
   return `tinydocy-lib/doc/${docId}`;
 }
 
+/**
+ * Held by the tab uploading a document's pending share, from its begin (or
+ * reset) until its commit or cancel (W10). Edit here anyway moves the
+ * writer lock, never this one: a new writer can't stop an upload under way.
+ */
+export function shareUploadLockName(docId: string): string {
+  return `tinydocy-lib/share-upload/${docId}`;
+}
+
 /** Trash purge and backup-folder writes (§4.1). */
 export const MAINTENANCE_LOCK = "tinydocy-lib/maintenance";
 

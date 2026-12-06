@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import {
   DESKTOP_ONLY_MARKERS,
   findDesktopOnlyCode,
+  IMAGE_STORE_HOST_TEXT,
 } from "@/scripts/check-web-build";
 
 let root: string;
@@ -42,6 +43,64 @@ describe("findDesktopOnlyCode", () => {
     write("static/chunks/gate.css", ".remote-media__load{color:red}");
     expect(findDesktopOnlyCode(root).map((hit) => hit.marker)).toEqual([
       "remote-media__load",
+    ]);
+  });
+});
+
+describe("the X link card with the library on (#474)", () => {
+  const CARD = "x-link-card__open";
+  /** The image store host's chunk, which loads the card's stylesheet. */
+  const host = () => {
+    write(
+      "static/chunks/host.js",
+      `x("${IMAGE_STORE_HOST_TEXT}");x("${CARD}");load("static/chunks/card.css")`,
+    );
+    write("static/chunks/card.css", `.${CARD}{color:red}`);
+  };
+  const markers = (libraryOn: boolean) =>
+    findDesktopOnlyCode(root, { libraryOn })
+      .map((hit) => ({
+        file: hit.file.replace(`${root}/`, ""),
+        marker: hit.marker,
+      }))
+      .sort((a, b) => a.file.localeCompare(b.file));
+
+  it("is allowed in the image store host's chunk and its own stylesheet", () => {
+    host();
+    expect(markers(true)).toEqual([]);
+  });
+
+  it("is still refused with the library off", () => {
+    host();
+    expect(markers(false)).toEqual([
+      { file: "static/chunks/card.css", marker: CARD },
+      { file: "static/chunks/host.js", marker: CARD },
+    ]);
+  });
+
+  it("is refused in any other chunk, such as the share view's", () => {
+    host();
+    write("static/chunks/share.js", `x("${CARD}")`);
+    expect(markers(true)).toEqual([
+      { file: "static/chunks/share.js", marker: CARD },
+    ]);
+  });
+
+  it("is refused in a stylesheet another chunk loads too", () => {
+    host();
+    write("static/chunks/share.js", `load("static/chunks/card.css")`);
+    expect(markers(true)).toEqual([
+      { file: "static/chunks/card.css", marker: CARD },
+    ]);
+  });
+
+  it("allows no other desktop-only code in the host's chunk", () => {
+    write(
+      "static/chunks/host.js",
+      `x("${IMAGE_STORE_HOST_TEXT}");x("remote-media__load")`,
+    );
+    expect(markers(true)).toEqual([
+      { file: "static/chunks/host.js", marker: "remote-media__load" },
     ]);
   });
 });

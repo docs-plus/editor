@@ -28,6 +28,13 @@ import {
   LocalDocStore,
 } from "@/lib/offline/local-doc-store";
 import {
+  absorbSentClocks,
+  forgetSentClocks,
+  readSentClock,
+  sentClockWriters,
+  writeSentClock,
+} from "@/lib/offline/sent-record";
+import {
   DocumentGuard,
   inspectUpdate,
   SYNC_CHECKS_PER_MINUTE,
@@ -59,6 +66,7 @@ import {
   unverifiedUpdate,
   verifyOnSync,
 } from "@/lib/sync/overlap-verify";
+import { unsentHeld } from "@/lib/sync/sent-clocks";
 import {
   encodeSyncCheck,
   encodeSyncChecked,
@@ -77,6 +85,7 @@ import {
   syncFrame,
 } from "@/tests/helpers/pending-overlap-fuzz";
 import { type Content, encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { interceptStorageWrites } from "@/tests/helpers/storage-writes";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 const BOB = 3001;
@@ -110,6 +119,27 @@ async function hub(
   const viewer = new Y.Doc();
   Y.applyUpdate(viewer, encodeStateWithoutPending(server));
   server.on("update", (update: Uint8Array) => Y.applyUpdate(viewer, update));
+  /**
+   * The sessions' broadcasts, as Hocus sends them (`BROADCAST_FLUSH_OPTIONS`):
+   * merged at the end of the turn, or at once by `flush()` (the guard's
+   * answer to a sync check), while stateless frames go out at once.
+   */
+  const listeners = new Set<(update: Uint8Array) => void>();
+  let queued: Uint8Array[] = [];
+  let turn: ReturnType<typeof setImmediate> | null = null;
+  const flush = () => {
+    if (turn) clearImmediate(turn);
+    turn = null;
+    if (queued.length === 0) return;
+    const update = Y.mergeUpdates(queued);
+    queued = [];
+    for (const listener of [...listeners]) listener(update);
+  };
+  server.on("update", (update: Uint8Array) => {
+    queued.push(update);
+    turn ??= setImmediate(flush);
+  });
+  Object.assign(server, { flush });
   const hints: OverlapHint[] = [];
   /**
    * A connection of its own; `send` makes a fresh one unless given one.
@@ -197,6 +227,13 @@ async function hub(
     reconnect,
     hints,
     logged,
+    /** Ends the turn: the queued broadcasts go out. */
+    endTurn: flush,
+    /** Gets every broadcast; the returned function stops it. */
+    onBroadcast(listener: (update: Uint8Array) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     done: () => warn.mockRestore(),
   };
 }
@@ -2792,7 +2829,7 @@ function liveTab(
   const broadcast = (update: Uint8Array) => {
     if (connection) provider.onMessage({ data: hocusSync(2, update) });
   };
-  h.server.on("update", broadcast);
+  const unsubscribe = h.onBroadcast(broadcast);
   const stop = verifyOnSync(provider as never, doc, acknowledged, {
     onStuck: () => emit("stuck", null),
   });
@@ -2891,7 +2928,7 @@ function liveTab(
     },
     stop() {
       stop();
-      h.server.off("update", broadcast);
+      unsubscribe();
       provider.awareness.destroy();
     },
   };
@@ -2924,9 +2961,47 @@ function deletedTextPlant(
 /** Everything but the attacker's emptied paragraph, which stays. */
 const blocks = (doc: Y.Doc) => doc.getXmlFragment("default").toString();
 
+/**
+ * Bob types "Hi " and loses it: `offline`, typed after the socket closed;
+ * otherwise sent on the open socket and lost with it (in flight), which
+ * only the re-send's check can tell from a squat (#442).
+ */
+function typeAndDrop(tab: ReturnType<typeof liveTab>, offline: boolean) {
+  if (offline) tab.disconnect();
+  paragraphText(tab.doc).insert(0, "Hi ");
+  if (!offline) tab.disconnect();
+}
+
 describe("deletes over a reconnect's own unverified clocks (#428)", () => {
   for (const length of [3, 20])
-    it(`deleted text planted at Bob's offline clocks: held, re-issued, nothing lost (${length} clocks)`, async () => {
+    it(`deleted text planted at Bob's offline clocks, in a paragraph of the attacker's own: re-issued at the sync, nothing lost (${length} clocks)`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob);
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        typeAndDrop(tab, true);
+        const { written, deleted } = deletedTextPlant(h.server, BOB, length);
+        expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+
+        // He never sent those clocks (#442): no refusal needed.
+        await tab.connect();
+        expect(bob.clientID).not.toBe(BOB);
+        expect(await tab.flush()).toBe("ok");
+        expect(h.hints).toEqual([]);
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(blocks(bob)).toBe(blocks(h.server));
+        expect(blocks(h.viewer)).toBe(blocks(h.server));
+        expect(compareFreshClient(h.server)).toBe("same");
+      } finally {
+        tab.stop();
+        h.done();
+      }
+    });
+
+  for (const length of [3, 20])
+    it(`deleted text planted over Bob's frames lost in flight: held, re-issued, nothing lost (${length} clocks)`, async () => {
       const h = await hub();
       const bob = clientOf(BOB, fuzzBase());
       const tab = liveTab(h, bob);
@@ -2935,13 +3010,12 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
         paragraphText(bob).insert(9, "a");
         expect(await tab.flush()).toBe("ok");
         expect(tab.acknowledged.get(BOB)).toBe(1);
-        tab.disconnect();
-        paragraphText(bob).insert(0, "Hi ");
+        typeAndDrop(tab, false);
         const { written, deleted } = deletedTextPlant(h.server, BOB, length);
         expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
 
         await tab.connect();
-        // Sync step 2 carried only the delete over his offline clocks.
+        // Sync step 2 carried only the delete over his lost clocks.
         expect(text(bob)).toBe("Hi some texta");
         expect(await tab.flush()).toBe("update_overlap");
         expect(h.hints).toEqual([{ client: BOB, clock: 1 }]);
@@ -3008,8 +3082,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     const tab = liveTab(h, bob);
     try {
       expect(await tab.reconnect()).toBe("ok");
-      tab.disconnect();
-      paragraphText(bob).insert(0, "Hi ");
+      typeAndDrop(tab, false);
       const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
       expect(await h.send(written)).toBe("ok");
       // The server's sync frames go out before the delete lands; its
@@ -3154,29 +3227,36 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     }
   });
 
-  it("a Hocus older than #434 under the attack: the refusal still comes first, and nothing is lost (#443)", async () => {
-    const h = await hub();
-    const bob = clientOf(BOB, fuzzBase());
-    const tab = liveTab(h, bob, new Map(), { oldServer: true });
-    try {
-      expect(await tab.reconnect()).toBe("ok");
-      tab.disconnect();
-      paragraphText(bob).insert(0, "Hi ");
-      const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
-      expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
-      await tab.connect();
-      expect(text(bob)).toBe("Hi some text");
-      expect(await tab.flush()).toBe("update_overlap");
-      expect(text(bob)).toBe("Hi some text");
-      expect(await tab.recover()).toBe("ok");
-      for (const doc of [h.server, h.viewer, bob])
-        expect(text(doc)).toBe("Hi some text");
-      expect(compareFreshClient(h.server)).toBe("same");
-    } finally {
-      tab.stop();
-      h.done();
-    }
-  });
+  for (const offline of [true, false])
+    it(`a Hocus older than #434 under the attack: ${offline ? "clocks never sent are re-issued at the sync (#442)" : "over frames lost in flight, the refusal still comes first"}, and nothing is lost (#443)`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob, new Map(), { oldServer: true });
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        typeAndDrop(tab, offline);
+        const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
+        expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+        await tab.connect();
+        expect(text(bob)).toBe("Hi some text");
+        if (offline) {
+          // Caught before any frame of his goes out: no echo needed.
+          expect(bob.clientID).not.toBe(BOB);
+          expect(await tab.flush()).toBe("ok");
+          expect(h.hints).toEqual([]);
+        } else {
+          expect(await tab.flush()).toBe("update_overlap");
+          expect(text(bob)).toBe("Hi some text");
+          expect(await tab.recover()).toBe("ok");
+        }
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(compareFreshClient(h.server)).toBe("same");
+      } finally {
+        tab.stop();
+        h.done();
+      }
+    });
 
   it("one echo on a connection rules the fallback out, however many checks go unanswered after it (#443)", async () => {
     const h = await hub();
@@ -3277,10 +3357,12 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
       await waitOut(tab, timers);
       expect(await tab.flush()).toBe("ok");
       expect(tab.acknowledged.get(BOB)).toBe(1);
-      tab.disconnect();
       timers.restore();
       options.oldServer = false;
-      paragraphText(bob).insert(0, "Hi ");
+      // A plant over frames lost in flight: only the held delete and the
+      // re-send's check catch it (clocks never sent are re-issued at the
+      // sync, echo or not).
+      typeAndDrop(tab, false);
       const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
       expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
       await tab.connect();
@@ -3330,8 +3412,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     const timers = heldTimers();
     try {
       expect(await tab.reconnect()).toBe("ok");
-      tab.disconnect();
-      paragraphText(bob).insert(0, "Hi ");
+      typeAndDrop(tab, false);
       const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
       expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
       await tab.connect();
@@ -3587,6 +3668,688 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
   });
 });
 
+describe("clocks the session never sent (#442)", () => {
+  /** Deleted content at Bob's clock 1 with the anchor he'd type at next. */
+  const predictedPlant = (length: number) =>
+    encodeUpdate([
+      {
+        client: BOB,
+        clock: 1,
+        structs: [
+          {
+            kind: "item",
+            ...predictedAnchor(1),
+            content: { k: "deleted", len: length },
+          },
+        ],
+      },
+    ]);
+
+  for (const queue of [true, false])
+    it(`deleted content with Bob's predicted placement at his offline clocks: re-issued at the sync, nothing lost (${queue ? "queued" : "sync step 2"})`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob, new Map(), { queue });
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        paragraphText(bob).insert(9, "a");
+        expect(await tab.flush()).toBe("ok");
+        expect(tab.acknowledged.get(BOB)).toBe(1);
+        tab.disconnect();
+        // Offline, Bob types on at his caret, where anyone watching his
+        // presence would expect him to.
+        paragraphText(bob).insert(10, "b");
+        paragraphText(bob).insert(11, "c");
+        // The server can't tell the plant from his own repeat.
+        expect(await h.send(predictedPlant(2))).toBe("ok");
+        expect(Y.getState(h.server.store, BOB)).toBe(3);
+
+        // Nothing past clock 1 ever went out: the session re-issues before
+        // its sync step 2, with no refusal and no held delete to apply.
+        await tab.connect();
+        expect(bob.clientID).not.toBe(BOB);
+        expect(await tab.flush()).toBe("ok");
+        expect(h.hints).toEqual([]);
+        expect(h.logged("ws_update_overlap")).toEqual([]);
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("some textabc");
+        expect(blocks(bob)).toBe(blocks(h.server));
+        expect(compareFreshClient(h.server)).toBe("same");
+        expect(tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+
+        paragraphText(bob).insert(12, "d");
+        expect(await tab.flush()).toBe("ok");
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("some textabcd");
+      } finally {
+        tab.stop();
+        h.done();
+      }
+    });
+
+  it("a squat past a frame lost in flight moves that frame too", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      // Sent on the open socket, never handled: lost with it.
+      tab.disconnect();
+      expect(tab.acknowledged.get(BOB) ?? 0).toBe(0);
+      paragraphText(bob).insert(10, "b");
+      // The squat starts where the server's copy of Bob ends, under his
+      // sent frame (with its placement) and over his offline one.
+      const own = bob.store.clients.get(BOB)?.[0] as Y.Item;
+      expect(
+        await h.send(
+          encodeUpdate([
+            {
+              client: BOB,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  origin: own.origin as Y.ID,
+                  ...(own.rightOrigin ? { rightOrigin: own.rightOrigin } : {}),
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+      expect(Y.getState(h.server.store, BOB)).toBe(2);
+
+      await tab.connect();
+      expect(bob.clientID).not.toBe(BOB);
+      expect(await tab.flush()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some textab");
+      expect(compareFreshClient(h.server)).toBe("same");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("frames sent on an earlier connection, and on this one before a re-sync, are never counted as unsent", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { queue: true });
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      // Landed, acknowledgement lost.
+      expect(await tab.flush(1)).toBe("ok");
+      tab.disconnect();
+      paragraphText(bob).insert(10, "b");
+      await tab.connect();
+      expect(bob.clientID).toBe(BOB);
+      // Typed after the open, before the sync is checked.
+      paragraphText(bob).insert(11, "c");
+      expect(await tab.flush()).toBe("ok");
+      // A sync again on the same connection: everything was sent on it.
+      tab.provider.forceSync();
+      expect(await tab.flush()).toBe("ok");
+      expect(bob.clientID).toBe(BOB);
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some textabc");
+      // And a reconnect after it.
+      tab.disconnect();
+      await tab.connect();
+      expect(await tab.flush()).toBe("ok");
+      expect(bob.clientID).toBe(BOB);
+      expect(h.hints).toEqual([]);
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a squat Yjs integrated while Bob was idle came from the server: not counted as unsent later", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      expect(await tab.flush()).toBe("ok");
+      expect(tab.acknowledged.get(BOB)).toBe(1);
+      // Past his own clocks, while he's idle: Yjs moves him to a fresh id.
+      const attacker = squatter(BOB, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(
+          captured(attacker, () => paragraphText(attacker).insert(10, "ZZ")),
+        ),
+      ).toBe("ok");
+      h.endTurn();
+      expect(bob.clientID).not.toBe(BOB);
+      expect(Y.getState(bob.store, BOB)).toBe(3);
+      tab.disconnect();
+      paragraphText(bob).insert(0, "Hi ");
+      await tab.connect();
+      expect(await tab.flush()).toBe("ok");
+      // His old id is left as it is; the squatter's text stays theirs.
+      expect(tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+      expect(h.hints).toEqual([]);
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("Hi some textaZZ");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("an id from the device copy, or a page load's first connection, has no bound", () => {
+    const bob = clientOf(BOB, fuzzBase());
+    paragraphText(bob).insert(9, "ab");
+    const server = new Map([[BOB, 2]]);
+    expect(unsentHeld(bob, server, new Map(), new Map())).toEqual([]);
+    expect(
+      unsentHeld(bob, server, new Map([[BOB, 0]]), new Map([[BOB, 0]])),
+    ).toEqual([{ client: BOB, clock: 0 }]);
+    // Given up, or someone else's.
+    expect(
+      unsentHeld(bob, server, new Map([[BOB, GIVEN_UP]]), new Map([[BOB, 0]])),
+    ).toEqual([]);
+    bob.clientID = NOBODY;
+    expect(unsentHeld(bob, server, new Map(), new Map([[BOB, 0]]))).toEqual([]);
+    // A squat past everything the session holds takes nothing of its own.
+    expect(
+      unsentHeld(
+        bob,
+        new Map([[BOB, 9]]),
+        new Map([[BOB, 0]]),
+        new Map([[BOB, 2]]),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("a reload or a discarded tab while offline (#442)", () => {
+  /** A page load with a live session and its device copy, as `collab-session` wires them. */
+  async function pageLoad(
+    h: Hub,
+    store: LocalDocStore,
+    device: LocksLike,
+    doc: Y.Doc,
+    { readOnly = false } = {},
+  ) {
+    const acknowledged: AcknowledgedClocks = new Map();
+    const locks = tabLocks(device);
+    // `verifyOnSync` first, then the copy: as `acquireCollabSession` does.
+    const tab = liveTab(h, doc, acknowledged, { queue: true, readOnly });
+    const binding = bindLocalCopy(doc, FUZZ_DOCUMENT, store, {
+      clientClocks: deviceClocks(doc, acknowledged, locks),
+    });
+    await binding.hydrated;
+    return {
+      tab,
+      binding,
+      /** The page goes away: nothing more is sent or saved, its locks go. */
+      discard() {
+        binding.destroy();
+        tab.stop();
+        locks.release();
+      },
+    };
+  }
+
+  /** Bob's earlier load: "a" online (acknowledged), then "bc" offline, saved. */
+  async function earlierLoad(h: Hub, store: LocalDocStore, device: LocksLike) {
+    const bob = clientOf(BOB, fuzzBase());
+    const load = await pageLoad(h, store, device, bob);
+    expect(await load.tab.reconnect()).toBe("ok");
+    paragraphText(bob).insert(9, "a");
+    expect(await load.tab.flush()).toBe("ok");
+    expect(load.tab.acknowledged.get(BOB)).toBe(1);
+    load.tab.disconnect();
+    paragraphText(bob).insert(10, "bc");
+    await load.binding.flush(true);
+    return load;
+  }
+
+  /** Deleted content at Bob's clock 1, where he typed on. */
+  const plantAt1 = () =>
+    encodeUpdate([
+      {
+        client: BOB,
+        clock: 1,
+        structs: [
+          {
+            kind: "item",
+            ...predictedAnchor(1),
+            content: { k: "deleted", len: 2 },
+          },
+        ],
+      },
+    ]);
+
+  it("a predicted-placement plant at the earlier load's offline clocks: re-issued at the first sync, nothing lost", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      (await earlierLoad(h, store, device)).discard();
+      expect(await h.send(plantAt1())).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      expect(text(doc)).toBe("some textabc");
+      expect(resumed.tab.acknowledged.get(BOB)).toBe(1);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        expect(resumed.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+        expect(h.hints).toEqual([]);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some textabc");
+        expect(compareFreshClient(h.server)).toBe("same");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("frames the earlier load flushed on a reconnect before it was discarded count as sent: a peer's delete still applies", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      const earlier = await earlierLoad(h, store, device);
+      // It reconnects: the queued "bc" goes out and lands, and the page is
+      // discarded before any acknowledgement or another save.
+      await earlier.tab.connect();
+      expect(await earlier.tab.flush(2)).toBe("ok");
+      expect(text(h.server)).toBe("some textabc");
+      earlier.discard();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(10, 2))),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      expect(text(doc)).toBe("some textabc");
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        // Not re-issued: the re-send passes and the held delete applies.
+        expect(resumed.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some texta");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("a frame sent live and saved in the copy counts as sent: a peer's delete of it still applies", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const earlier = await pageLoad(h, store, device, bob);
+      expect(await earlier.tab.reconnect()).toBe("ok");
+      // Lands; the acknowledgement is lost with the socket.
+      expect(
+        await h.send(captured(bob, () => paragraphText(bob).insert(9, "x"))),
+      ).toBe("ok");
+      earlier.tab.disconnect();
+      await earlier.binding.flush(true);
+      earlier.discard();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(9, 1))),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        expect(resumed.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some text");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("a page load that re-sent an earlier load's offline text and was discarded right after its connect: the text counts as sent", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      (await earlierLoad(h, store, device)).discard();
+      // The next load takes Bob's id in and re-sends "bc" in its sync
+      // step 2; its socket flushed (`connect`) before that, and the page
+      // is discarded with no transaction or save after it.
+      const second = new Y.Doc();
+      second.clientID = LATE;
+      const relay = await pageLoad(h, store, device, second);
+      await relay.tab.connect();
+      expect(await relay.tab.flush(1)).toBe("ok");
+      expect(text(h.server)).toBe("some textabc");
+      relay.discard();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(10, 2))),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE + 1;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        // Not re-issued: the peer's delete applies.
+        expect(resumed.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some texta");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  /**
+   * Bob's tab is offline with "bc" saved in the copy (it holds his id's
+   * lock); a second tab opens the document from the copy, which relays his
+   * offline text in its sync step 2. `plant`: deleted content at his
+   * offline clocks "before" the second tab connects, or "racing" its sync
+   * step 2 (after the server's sync step 1 reached it). `peerDeletes`: a
+   * peer deletes "bc" once it landed. Then Bob's tab reconnects.
+   */
+  async function relayed(
+    plant: "before" | "racing" | "after" | null,
+    peerDeletes = false,
+    readOnly = false,
+  ) {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    const owner = await earlierLoad(h, store, device);
+    if (plant === "before") expect(await h.send(plantAt1())).toBe("ok");
+    const second = new Y.Doc();
+    second.clientID = LATE;
+    const relay = await pageLoad(h, store, device, second, { readOnly });
+    await relay.tab.connect();
+    if (plant === "racing") expect(await h.send(plantAt1())).toBe("ok");
+    expect(await relay.tab.flush()).toBe("ok");
+    expect(text(h.server)).toBe(
+      plant || readOnly ? "some texta" : "some textabc",
+    );
+    if (plant === "after") expect(await h.send(plantAt1())).toBe("ok");
+    if (peerDeletes) {
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(10, 2))),
+      ).toBe("ok");
+    }
+    await owner.tab.connect();
+    expect(await owner.tab.flush()).toBe("ok");
+    const docs = [h.server, h.viewer, owner.tab.doc, second];
+    return {
+      h,
+      owner,
+      docs,
+      done() {
+        relay.discard();
+        owner.discard();
+        forgetSentClocks();
+        h.done();
+      },
+    };
+  }
+
+  it("a second tab that relays the owner's offline text over a plant made before it connected never records it: the owner re-issues", async () => {
+    const run = await relayed("before");
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some textabc");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("a plant racing the relay's sync step 2 reaches the relaying tab before the echo: it records nothing, and the owner re-issues", async () => {
+    const run = await relayed("racing");
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some textabc");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("a relay the server refused (a read-only connection) is never recorded, though its check is echoed: a later plant is re-issued", async () => {
+    const run = await relayed("after", false, true);
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some textabc");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("an honest relay is recorded once echoed: the owner's reconnect re-issues nothing, and a peer's delete of it stays", async () => {
+    const run = await relayed(null, true);
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some texta");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("a session whose writer lock isn't granted writes no record, so a fold can't race it", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    // Every lock as usual but the writers': theirs never come.
+    const pending: LocksLike = {
+      request: ((name: string, ...rest: unknown[]) =>
+        name.startsWith("tinydocy-sent/")
+          ? new Promise<never>(() => {})
+          : (device.request as (...args: unknown[]) => Promise<never>)(
+              name,
+              ...rest,
+            )) as LocksLike["request"],
+    };
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    const bob = clientOf(BOB, fuzzBase());
+    const load = await pageLoad(h, store, pending, bob);
+    try {
+      expect(await load.tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      expect(await load.tab.flush()).toBe("ok");
+      await load.binding.flush(true);
+      expect(sentClockWriters(FUZZ_DOCUMENT).size).toBe(0);
+    } finally {
+      load.discard();
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("a load that never connected records its id at 0: a plant at its offline clocks is re-issued", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      // Opened offline from an earlier copy: "ab" typed, saved, discarded.
+      const bob = clientOf(BOB, fuzzBase());
+      const earlier = await pageLoad(h, store, device, bob);
+      const first = Y.decodeUpdate(
+        captured(bob, () => paragraphText(bob).insert(9, "ab")),
+      ).structs[0] as Y.Item;
+      await earlier.binding.flush(true);
+      earlier.discard();
+      expect(readSentClock(FUZZ_DOCUMENT, BOB)).toBe(0);
+      const at = (id: Y.ID | null) =>
+        id ? { client: id.client, clock: id.clock } : undefined;
+      expect(
+        await h.send(
+          encodeUpdate([
+            {
+              client: BOB,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  origin: at(first.origin),
+                  rightOrigin: at(first.rightOrigin),
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        expect(resumed.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some textab");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("a page load folds the keys of sessions that are gone into its own, and keeps live ones'", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      (await earlierLoad(h, store, device)).discard();
+      // Sessions that are gone wrote under Bob's id, one live session too.
+      for (const writer of [1, 2, 3]) {
+        writeSentClock(FUZZ_DOCUMENT, BOB, writer, writer);
+        writeSentClock(FUZZ_DOCUMENT, NOBODY, writer, 1);
+      }
+      const live = 4;
+      writeSentClock(FUZZ_DOCUMENT, BOB, live, 0);
+      void device.request(
+        `tinydocy-sent/${FUZZ_DOCUMENT}/${live}`,
+        () => new Promise(() => {}),
+      );
+      const before = sentClockWriters(FUZZ_DOCUMENT).size;
+      expect(before).toBe(5);
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        for (let tries = 0; tries < 100; tries++) {
+          if (sentClockWriters(FUZZ_DOCUMENT).size <= 2) break;
+          await Bun.sleep(1);
+        }
+        // The live writer's, and this load's (which took the rest in).
+        expect(sentClockWriters(FUZZ_DOCUMENT).size).toBe(2);
+        expect(readSentClock(FUZZ_DOCUMENT, BOB)).toBe(3);
+        // Ids the copy doesn't name went with the earlier records.
+        expect(readSentClock(FUZZ_DOCUMENT, NOBODY)).toBeNull();
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("an id's record is the highest of its writers', and goes whole with the copy or its age", () => {
+    const day = 24 * 60 * 60 * 1000;
+    try {
+      writeSentClock("doc", 1, 10, 5, 1_000);
+      writeSentClock("doc", 1, 11, 3, 2_000);
+      expect(readSentClock("doc", 1, 2_000)).toBe(5);
+      writeSentClock("other/name", 2, 10, 7, 2_000);
+      expect(readSentClock("other/name", 2, 2_000)).toBe(7);
+      expect([...sentClockWriters("doc")].sort()).toEqual([10, 11]);
+      // The id expires only once its newest key is older than the copies:
+      // the older writer's higher value never drops out alone.
+      expect(readSentClock("doc", 1, 1_000 + 14 * day)).toBe(5);
+      expect(readSentClock("doc", 1, 2_000 + 14 * day)).toBeNull();
+      forgetSentClocks(() => true, 1_000 + 14 * day);
+      expect(readSentClock("doc", 1, 2_000)).toBe(5);
+      // A writer that is gone folds into a live one, highest value kept.
+      expect([...absorbSentClocks("doc", 10, 11, 3_000)]).toEqual([[1, 5]]);
+      expect([...sentClockWriters("doc")]).toEqual([11]);
+      expect(readSentClock("doc", 1, 3_000)).toBe(5);
+      forgetSentClocks((name) => name !== "doc", 3_000);
+      expect(readSentClock("doc", 1, 3_000)).toBeNull();
+      expect(readSentClock("other/name", 2, 3_000)).toBe(7);
+      // A malformed record reads as none, and goes.
+      localStorage.setItem("tinydocy-sent/3/12/doc", "x");
+      expect(readSentClock("doc", 3)).toBeNull();
+      forgetSentClocks(() => true);
+      expect(localStorage.getItem("tinydocy-sent/3/12/doc")).toBeNull();
+    } finally {
+      forgetSentClocks();
+    }
+  });
+
+  it("a write that fails takes the id's whole record, never leaving a lower writer's", () => {
+    const at = 1_000;
+    let restore = () => {};
+    try {
+      writeSentClock("doc", 1, 10, 3, at);
+      writeSentClock("doc", 1, 11, 5, at);
+      // Full until the failed id's keys go: then its tombstone fits.
+      restore = interceptStorageWrites((real, key, value) => {
+        if (key !== "tinydocy-sent/1/0/doc")
+          throw new DOMException("full", "QuotaExceededError");
+        real.setItem(key, value);
+      });
+      writeSentClock("doc", 1, 11, 9, at);
+      restore();
+      expect(readSentClock("doc", 1, at)).toBeNull();
+      // The lower writer can't bring its value back: the id stays dropped
+      // for as long as a copy could name it.
+      writeSentClock("doc", 1, 10, 4, at);
+      expect(localStorage.getItem("tinydocy-sent/1/10/doc")).toBeNull();
+      // Nor does a write that raced the tombstone count.
+      localStorage.setItem("tinydocy-sent/1/12/doc", `4:${at}`);
+      expect(readSentClock("doc", 1, at)).toBeNull();
+      localStorage.removeItem("tinydocy-sent/1/12/doc");
+      const late = at + 14 * 24 * 60 * 60 * 1000;
+      writeSentClock("doc", 1, 10, 4, late);
+      expect(readSentClock("doc", 1, late)).toBe(4);
+    } finally {
+      restore();
+      forgetSentClocks();
+    }
+  });
+});
+
 describe("a collected hint at an id the session never wrote (#428)", () => {
   const FORGED = 5555;
   /** A tab holding a forged map entry an old device copy kept. */
@@ -3719,14 +4482,21 @@ describe("sync checks (#428)", () => {
       maxAwarenessStateBytes: 4096,
       now: () => now,
     });
-    const server = new Y.Doc();
+    /** What the server sent, in order: echoes, and its broadcasts' flushes. */
+    const sent: string[] = [];
+    const server = Object.assign(new Y.Doc(), {
+      flush: () => sent.push("flush"),
+    });
     /** A connection, and the stateless payloads the server sends it. */
     const connect = () => {
       const got: string[] = [];
       return {
         got,
         request: { headers: new Headers() },
-        sendStateless: (payload: string) => got.push(payload),
+        sendStateless: (payload: string) => {
+          sent.push(payload);
+          got.push(payload);
+        },
       };
     };
     const frame = (
@@ -3741,6 +4511,7 @@ describe("sync checks (#428)", () => {
         connection,
       } as never);
     return {
+      sent,
       connect,
       check: (payload: string, connection: ReturnType<typeof connect>) =>
         frame(hocusStateless(payload), connection),
@@ -3753,6 +4524,20 @@ describe("sync checks (#428)", () => {
       done: () => warn.mockRestore(),
     };
   }
+
+  it("flushes the document's pending broadcasts before each echo, never for a check it refuses (#442)", async () => {
+    const c = checker();
+    try {
+      const sender = c.connect();
+      const nonce = syncCheckNonce();
+      await c.check(encodeSyncCheck(nonce), sender);
+      expect(c.sent).toEqual(["flush", encodeSyncChecked(nonce)]);
+      await c.check("tinydocy:sync_check:!", sender);
+      expect(c.sent).toHaveLength(2);
+    } finally {
+      c.done();
+    }
+  });
 
   it("echoes a check to the connection that sent it, and to no other", async () => {
     const c = checker();

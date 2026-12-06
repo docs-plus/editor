@@ -369,8 +369,11 @@ Search logs for these JSON event names:
     person's ids.
   - Deleted text planted at a disconnected person's next clocks, anywhere
     in the document (the attacker's own live paragraph will do), is caught
-    (#428): their reconnect's sync step 2 carries only the delete over
-    their offline clocks, and their session holds every received delete
+    (#428). Since #442, offline clocks the session never sent are
+    re-issued at the sync (below, "Clocks a session never sent"), before
+    any refusal; the hold still covers frames that were in flight when the
+    socket dropped. Their reconnect's sync step 2 carries only the delete
+    over those clocks, and their session holds every received delete
     over the clocks its re-send covers until that re-send is checked. On
     the `placement` refusal it drops them and re-issues; the rejoin's sync
     step 2 brings them again and they hit only the given-up ids. On
@@ -389,8 +392,13 @@ Search logs for these JSON event names:
     to that connection only, from `beforeHandleMessage`. Hocuspocus runs
     that hook and applies each of a connection's frames one at a time, so
     the echo means every earlier frame was applied; a refused frame closes
-    the document and the check behind it is never read. Sessions move
-    their acknowledged clocks on echoes, not on the provider's count.
+    the document and the check behind it is never read. Before echoing, the
+    guard flushes the document's pending broadcasts (Hocus batches them to
+    the end of the turn), so every update applied before the check reaches
+    every connection before the echo (#442: a relaying session counts its
+    relay on the echo only if no plant at those clocks came first).
+    Sessions move their acknowledged clocks on echoes, not on the
+    provider's count.
     - Limits: at most `SYNC_CHECKS_PER_MINUTE` (20) answered per
       connection per minute; an honest session sends one per (re)connect
       and at most three more while a check goes unanswered, about 6 a
@@ -418,15 +426,63 @@ Search logs for these JSON event names:
       rules this out, so a current Hocus that skips an echo (only past the
       rate limit, which an honest session never reaches) can't trigger
       it, and each new connection starts in echo mode again. While Hocus
-      is rolled back, #428's planted delete at offline clocks is open
-      again; roll Hocus forward as soon as possible.
+      is rolled back, #428's planted delete over frames that were in
+      flight is open again (clocks the session never sent are still
+      re-issued at the sync, #442); roll Hocus forward as soon as possible.
+      A Hocus rolled back alone to a version that echoes but doesn't flush
+      pending broadcasts before the echo (after #434, before #472) reopens
+      #472's same-turn race: a plant applied in the same server turn as a
+      relaying tab's sync step 2 can reach that tab after the echo, so the
+      relay is counted and the owner's offline text can be lost (about 1 in
+      6 under a precisely timed attack). Roll Next and Hocus back together.
+  - Clocks a session never sent (#442, `lib/sync/sent-clocks.ts`): a
+    session records, per client id, the highest clock it handed to an open
+    socket, and takes a snapshot when each connection opens, before the
+    provider flushes the frames it queued offline. When the server's sync
+    step 1 holds an id's clocks past that snapshot, no peer could have seen
+    them: the session re-issues that id from its last acknowledged clock
+    before answering, with no refusal, and never re-sends or holds those
+    clocks. This catches a plant with the person's exact placement and
+    deleted content at their offline clocks, which the server can't tell
+    from a repeat. Nothing is logged: the session acts alone, so the trace
+    is a fresh client id for that person and the server's deletes over the
+    squatted clocks. A re-issue starts at the last acknowledged clock, so text of the
+    person's that landed without an acknowledgement moves too: it is kept,
+    but can move relative to a peer's text written next to it. After a
+    re-issue the session syncs again, since the server's first answer
+    predates it.
+  - Sent-clock records (#442, `lib/offline/sent-record.ts`): every session
+    also writes, synchronously to `localStorage`, the highest clock it
+    handed to an open socket, under keys of its own
+    (`tinydocy-sent/<client>/<writer>/<document>` = `<clock>:<written at>`):
+    its own id on every send while connected; every id it owns when the
+    socket flushes and as each copy save captures the document; and
+    another tab's id whose offline text it relayed from the copy in its
+    sync step 2, once the server echoed the check after it, and only when
+    the server held nothing past the device's record of that id and no
+    frame with other items at those clocks came in first. A page load that
+    takes an id in from the copy starts it from the highest any session
+    recorded, so a reload or a discarded tab is covered too, and every sync
+    counts what other tabs recorded sending of the session's ids, so an
+    honest relay that was echoed isn't re-issued (one whose tab closed
+    before the echo is: see below). With no record (copies saved before
+    it, storage blocked) an id has no bound and falls back to the re-send's
+    check. A write that fails (storage full) drops that id's whole record
+    and leaves a tombstone (writer 0): the id has no bound, and no session
+    records it again, until the tombstone is 14 days old. Browsers without
+    Web Locks write none (no load takes an id in there). Each session holds
+    a Web Lock while it lives and writes nothing until it has it; a page
+    load that takes ids in folds the keys of sessions that are gone into
+    its own, so a document keeps about one key per id and open session; an
+    id goes once its newest key is 14 days old, or with its copy.
   - Not caught yet:
-    - a plant with the person's exact placement and deleted content at
-      their offline clocks: the server can't compare deleted content, so
-      the re-send passes as a repeat and the held deletes apply, as in the
-      honest lost-acknowledgement case. Only an authenticated client id
-      (#428's per-device secret proposal, an owner decision) tells them
-      apart;
+    - a plant with the person's exact placement and deleted content over
+      frames that were in flight when the socket dropped (they were sent),
+      or at the offline clocks of a device-copy id with no sent-clock
+      record. The re-send passes as a repeat and the held deletes apply,
+      as in the honest lost-acknowledgement case. Only an authenticated
+      client id (#428's per-device secret proposal, an owner decision)
+      tells them apart;
     - a long squat or collected plant under an id from an earlier page
       load when the copy was saved before #422, the id fell out of the 32
       kept, or the browser has no Web Locks (there, two tabs restoring one
@@ -435,7 +491,27 @@ Search logs for these JSON event names:
       session can't tell it from a forged entry, above): the document
       pauses after five refusals until a reload;
     - with `HOCUS_REDIS` across several instances, see the writer
-      tracking above; and the desktop app, which has no reconnect re-send.
+      tracking above (a plant applied on another instance can also reach
+      a relaying session after its echo); and the desktop app, which has no
+      reconnect re-send;
+    - a sent-clock record above what was sent: when the socket flushes,
+      the ids a session took in from the copy are recorded at their whole
+      state, a moment before its sync step 2 sends their offline text. A
+      crash in those milliseconds (longer only when another document's
+      frame triggers the flush) leaves a record that hides a later plant at
+      those clocks from the next load's check, as before #442.
+  - Honest text re-issued (a peer's delete of it undone), the cost of the
+    sent-clock records erring toward catching plants:
+    - a tab that relayed another tab's offline text from the copy and
+      closed or lost its socket before the server echoed it records
+      nothing, so the owner's reconnect, or a later load taking the id in,
+      re-issues that text (the engineering lead's choice over recording at
+      send, which a plant landing while the relay is on its way would
+      hide behind; open to the owner);
+    - `localStorage` reaches disk asynchronously: after a whole-browser
+      crash or a power loss right after a frame goes out, the record can
+      come back at an older, lower value that survived on disk, and the
+      next load re-issues that text.
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.

@@ -52,7 +52,7 @@ export function imageCount(progress: ImageProgress): string {
   return `${progress.done}/${progress.total}`;
 }
 
-const ACTION_LABELS: Record<ChipAction, string> = {
+export const ACTION_LABELS: Record<ChipAction, string> = {
   share: "Share live…",
   open_settings: "Open Settings",
   cancel: "Cancel",
@@ -88,7 +88,7 @@ const HANDLED: ReadonlySet<ChipAction> = new Set([
   "share_again",
 ]);
 
-const CONFIRM: Record<
+export const CONFIRM: Record<
   ManageAction,
   { label: string; question: string; go: string }
 > = {

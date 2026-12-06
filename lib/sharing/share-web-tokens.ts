@@ -68,7 +68,11 @@ export function fromBase64url(text: string): Uint8Array {
   return out;
 }
 
-async function hkdf(input: Uint8Array, label: HkdfLabel): Promise<Uint8Array> {
+/** HKDF-SHA-256 of `input` under `label` (S1c parameters), 32 bytes. */
+export async function hkdf(
+  input: Uint8Array,
+  label: HkdfLabel,
+): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey(
     "raw",
     new Uint8Array(input),

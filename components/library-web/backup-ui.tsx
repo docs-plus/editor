@@ -23,6 +23,7 @@ import { announce } from "@/lib/announce";
 import type { ReminderState } from "@/lib/platform/web/library/backup-reminders";
 import type { LibraryDb } from "@/lib/platform/web/library/library-db";
 import { phoneExportDoneText } from "@/lib/platform/web/library/phone-share";
+import { REMINDER_CHANGED_EVENT } from "@/lib/platform/web/library/reminder-events";
 import type { StateCopy } from "@/lib/platform/web/library/storage-states";
 import type { WebDocSession } from "@/lib/platform/web/library/web-doc-session";
 
@@ -271,7 +272,12 @@ export function useBackupReminder(db: LibraryDb): Reminder {
       if (document.visibilityState === "visible") refresh();
     };
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    // This tab changed it itself (a first share, W10).
+    window.addEventListener(REMINDER_CHANGED_EVENT, refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener(REMINDER_CHANGED_EVENT, refresh);
+    };
   }, [refresh]);
 
   // Announced politely once per session (§6.2).

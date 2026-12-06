@@ -1,13 +1,16 @@
 /**
  * Desktop X posts (#99): desktop builds draw the kit's `x` node as a static
- * link card and never reach X; the web keeps the kit's oEmbed embed.
+ * link card and never reach X; the web keeps the kit's oEmbed embed. Library
+ * documents on the web (My documents, whose CSP blocks widgets.js) draw the
+ * card too, through the asset kit.
  */
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 
-import { Editor } from "@tiptap/core";
+import { type AnyExtension, Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
 
 import { describeXPost } from "@/extensions/hyper-multimedia/x-link-card";
+import type { BlobStore } from "@/lib/platform/blob-store";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 
 type KitModule =
@@ -38,10 +41,14 @@ afterEach(() => {
   resetModules();
 });
 
-async function createEditor(src = POST): Promise<Editor> {
-  const { HyperMultimediaKit } = await importFresh<KitModule>(
-    "@/extensions/hyper-multimedia/hyper-multimedia-kit",
-  );
+async function createEditor(src = POST, kit?: AnyExtension): Promise<Editor> {
+  const HyperMultimediaKit =
+    kit ??
+    (
+      await importFresh<KitModule>(
+        "@/extensions/hyper-multimedia/hyper-multimedia-kit",
+      )
+    ).HyperMultimediaKit;
   const element = document.createElement("div");
   document.body.append(element);
   editor = new Editor({
@@ -197,6 +204,56 @@ describe("HyperMultimediaKit x node", () => {
     }
 
     expect(opened).toEqual([[POST, "_blank", "noopener,noreferrer"]]);
+    expect(xRequests()).toEqual([]);
+  });
+});
+
+describe("library documents on the web (AssetHyperMultimediaKit)", () => {
+  const assetKit = async () =>
+    (
+      await importFresh<
+        typeof import("@/extensions/hyper-multimedia/asset-kit")
+      >("@/extensions/hyper-multimedia/asset-kit")
+    ).AssetHyperMultimediaKit;
+
+  const cardOrEmbed = (ed: Editor) => ({
+    card: ed.view.dom.querySelector("[data-x-link-card]") !== null,
+    embed: ed.view.dom.querySelector(".hypermultimedia--x__content") !== null,
+  });
+
+  it("keeps the embed unless asked for cards", async () => {
+    const ed = await createEditor(POST, await assetKit());
+    await settle();
+
+    expect(cardOrEmbed(ed)).toEqual({ card: false, embed: true });
+  });
+
+  it("draws the link card with drawX and never reaches X", async () => {
+    const { withXLinkCard } = await import(
+      "@/extensions/hyper-multimedia/x-link-card"
+    );
+    const kit = (await assetKit()).configure({ drawX: withXLinkCard });
+    const ed = await createEditor(POST, kit);
+    await settle();
+
+    expect(cardOrEmbed(ed)).toEqual({ card: true, embed: false });
+    expect(ed.view.dom.querySelector(".x-link-card__title")?.textContent).toBe(
+      "Post by @docsplus",
+    );
+    expect(xRequests()).toEqual([]);
+    expect(fetchCalls).toEqual([]);
+  });
+
+  it("the library's image store host asks for cards", async () => {
+    await assetKit();
+    const { createStoreImages } = await import(
+      "@/components/document-editor/store-images"
+    );
+    const kit = createStoreImages({} as BlobStore).mediaKit("doc-1");
+    const ed = await createEditor(POST, kit);
+    await settle();
+
+    expect(cardOrEmbed(ed)).toEqual({ card: true, embed: false });
     expect(xRequests()).toEqual([]);
   });
 });

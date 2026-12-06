@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { GA_MEASUREMENT_ID } from "./lib/analytics-config";
+import { libraryOriginProblem } from "./lib/library/origin-guards";
 import { SANDBOX_TAB_ICON_REWRITES } from "./lib/pwa-icons";
 import { buildContentSecurityPolicy } from "./lib/security/content-security-policy";
 import { hocusHttpOrigin } from "./lib/sharing/hocus-http-origin";
@@ -92,6 +93,12 @@ const nextConfig: NextConfig = {
       (process.env.LIBRARY_HOST?.trim()
         ? `https://${process.env.LIBRARY_HOST.trim()}`
         : ""),
+    // Sharing from My documents (W10): `1` adds Share, Manage sharing and
+    // joining to the library, and opens its CSP to the Hocus origins. It
+    // needs NEXT_PUBLIC_LIBRARY=1 and NEXT_PUBLIC_SHARES=1; a build without
+    // it drops the share UI and host from the library.
+    NEXT_PUBLIC_LIBRARY_SHARING:
+      process.env.NEXT_PUBLIC_LIBRARY_SHARING?.trim() ?? "",
     // The Markdown paste worker's content-hashed URL (scripts/build-workers.ts).
     NEXT_PUBLIC_PASTE_WORKER_URL: workerUrl("markdownPaste"),
   },
@@ -224,15 +231,22 @@ async function webHeaders() {
  * every library document. A production build with the library on needs
  * `LIBRARY_HOST`, or `LIBRARY_ALLOW_SHARED_ORIGIN=1`: local and test
  * builds, and production while the owner accepts the shared origin until
- * LIBRARY_HOST exists (2026-12-06, the deployed feature flags).
+ * LIBRARY_HOST exists (2026-12-06, the deployed feature flags). Sharing
+ * from it (W10) has its own override and needs the build's sync server
+ * (`lib/library/origin-guards.ts`).
  */
 function assertLibraryOrigin(): void {
-  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") return;
-  if (process.env.LIBRARY_HOST?.trim()) return;
-  if (process.env.LIBRARY_ALLOW_SHARED_ORIGIN === "1") return;
-  throw new Error(
-    "NEXT_PUBLIC_LIBRARY=1 needs LIBRARY_HOST (the library's own origin) in a production build, or LIBRARY_ALLOW_SHARED_ORIGIN=1 to serve it on this site's origin (web library W-D8).",
-  );
+  const env = process.env;
+  const problem = libraryOriginProblem({
+    NEXT_PUBLIC_LIBRARY: env.NEXT_PUBLIC_LIBRARY,
+    NEXT_PUBLIC_LIBRARY_SHARING: env.NEXT_PUBLIC_LIBRARY_SHARING,
+    LIBRARY_HOST: env.LIBRARY_HOST,
+    LIBRARY_ALLOW_SHARED_ORIGIN: env.LIBRARY_ALLOW_SHARED_ORIGIN,
+    LIBRARY_SHARING_ALLOW_SHARED_ORIGIN:
+      env.LIBRARY_SHARING_ALLOW_SHARED_ORIGIN,
+    NEXT_PUBLIC_HOCUS_URL: env.NEXT_PUBLIC_HOCUS_URL,
+  });
+  if (problem) throw new Error(problem);
 }
 
 export default function config(phase: string): NextConfig {

@@ -18,6 +18,7 @@ import type {
 import { loadAssetImages } from "@/extensions/hyper-multimedia/asset-image";
 import { AssetHyperMultimediaKit } from "@/extensions/hyper-multimedia/asset-kit";
 import type { RemoteImageAccess } from "@/extensions/hyper-multimedia/remote-media-gate";
+import { withXLinkCard } from "@/extensions/hyper-multimedia/x-link-card";
 import { announce } from "@/lib/announce";
 import { ASSET_UPLOAD_LIMIT, MAX_ASSET_INPUT_BYTES } from "@/lib/assets/limits";
 import { type BlobStore, BlobStoreError } from "@/lib/platform/blob-store";
@@ -62,6 +63,10 @@ export function createStoreImages(
       const access = remoteImages?.access(docId) ?? null;
       return AssetHyperMultimediaKit.configure({
         assets: () => scope,
+        // Library documents never load X's script: desktop runs none, and
+        // My documents' CSP blocks it (web library §5.5). Imported here, a
+        // library host, so only library and desktop builds carry the card.
+        drawX: withXLinkCard,
         remoteImages: () => access,
       });
     },

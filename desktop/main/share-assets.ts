@@ -35,11 +35,14 @@ import { MAX_ASSET_BYTES } from "@/lib/assets/limits";
 import { sniffImageType } from "@/lib/assets/sniff";
 import type { ShareResult } from "@/lib/platform/share-service";
 import {
+  type AssetLimits,
+  assetLimitsOf,
   SHARE_ASSET_DEFAULTS,
-  type ShareAssetsMode,
   shareAssetPath,
   shareAssetsMissingPath,
 } from "@/lib/sharing/share-assets-contract";
+
+export { type AssetLimits, assetLimitsOf };
 
 import type { ConsentImages } from "../shared/ipc-contract";
 import type { SafeFields } from "./diagnostics";
@@ -100,12 +103,6 @@ export type DownloadOutcome =
   | "unshared";
 
 /** The asset fields of `/api/info` (contract `ShareAssetInfo`). */
-export type AssetLimits = {
-  mode: ShareAssetsMode;
-  maxAssetBytes: number;
-  maxShareAssetBytes: number;
-  maxShareAssets: number;
-};
 
 /** What the pre-check sheet shows (spec §5.1, §7 "Share pre-check"). */
 export type ImagePrecheck = ConsentImages;
@@ -191,31 +188,6 @@ async function readCapped(
     at += part.byteLength;
   }
   return body;
-}
-
-/** The `/api/info` asset fields, with a pre-P4.4d server read as `off`. */
-export function assetLimitsOf(info: Record<string, unknown>): AssetLimits {
-  const features = info.features as { assets?: unknown } | undefined;
-  const mode = features?.assets;
-  const number = (value: unknown, fallback: number) =>
-    typeof value === "number" && Number.isFinite(value) && value >= 0
-      ? value
-      : fallback;
-  return {
-    mode: mode === "on" || mode === "readonly" ? mode : "off",
-    maxAssetBytes: number(
-      info.maxAssetBytes,
-      SHARE_ASSET_DEFAULTS.maxAssetBytes,
-    ),
-    maxShareAssetBytes: number(
-      info.maxShareAssetBytes,
-      SHARE_ASSET_DEFAULTS.maxShareAssetBytes,
-    ),
-    maxShareAssets: number(
-      info.maxShareAssets,
-      SHARE_ASSET_DEFAULTS.maxShareAssets,
-    ),
-  };
 }
 
 /** A counting semaphore: `run` waits for one of `size` slots. */

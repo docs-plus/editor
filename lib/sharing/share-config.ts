@@ -80,6 +80,29 @@ export const SHARE_FAILED_TOKENS_PER_SHARE = parseEnvInt(
   1,
 );
 
+/** The failed-token window's default, and its floor in production. */
+export const FAILED_TOKENS_WINDOW_DEFAULT_MS = 60_000;
+
+/**
+ * The window both failed-token limits count over, in ms (a minute by
+ * default). Tests shorten it to see a refused share come back; in
+ * production it can only grow (a shorter value reads as the default), so
+ * it never makes guessing cheaper.
+ */
+export function failedTokensWindowMs(
+  raw: string | undefined,
+  nodeEnv: string | undefined,
+): number {
+  const floor =
+    nodeEnv === "production" ? FAILED_TOKENS_WINDOW_DEFAULT_MS : 1_000;
+  return parseEnvInt(raw, FAILED_TOKENS_WINDOW_DEFAULT_MS, floor);
+}
+
+export const SHARE_FAILED_TOKENS_WINDOW_MS = failedTokensWindowMs(
+  process.env.SHARE_FAILED_TOKENS_WINDOW_MS,
+  process.env.NODE_ENV,
+);
+
 /** Failed tokens per client address (IPv4, IPv6 /64 and /48) per minute. */
 export const SHARE_FAILED_TOKENS_PER_PREFIX = parseEnvInt(
   process.env.SHARE_FAILED_TOKENS_PER_PREFIX,

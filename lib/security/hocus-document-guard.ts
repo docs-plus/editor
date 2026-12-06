@@ -826,7 +826,13 @@ export class DocumentGuard implements Extension {
   }: beforeHandleMessagePayload): Promise<void> {
     const check = readSyncCheck(update);
     if (check !== false) {
-      this.answerSyncCheck(check, connection, documentName, requestHeaders);
+      this.answerSyncCheck(
+        check,
+        connection,
+        document,
+        documentName,
+        requestHeaders,
+      );
       return;
     }
     const frame = readSyncUpdate(update);
@@ -915,6 +921,7 @@ export class DocumentGuard implements Extension {
   private answerSyncCheck(
     nonce: string | null,
     connection: beforeHandleMessagePayload["connection"] | undefined,
+    document: beforeHandleMessagePayload["document"] | undefined,
     documentName: string,
     requestHeaders: Headers,
   ): void {
@@ -939,6 +946,17 @@ export class DocumentGuard implements Extension {
       return;
     }
     window.count += 1;
+    // Everything applied before the check reaches every connection before
+    // its echo (#442): Hocus batches broadcasts to the end of the turn
+    // (`BROADCAST_FLUSH_OPTIONS`), while the echo goes out at once, so a
+    // frame applied in the same turn would otherwise reach the sender after
+    // it. A relaying session counts its relay on the echo only if no other
+    // items at those clocks came first. Safe for the root sweep: it runs in
+    // the fragment observer, a follow-on transaction in the same synchronous
+    // `applyUpdate` as the releasing update, so its deletion is pending
+    // before the check frame is read and goes out here with that update, as
+    // it would at the turn's end. Checks are rate-limited.
+    document?.flush?.();
     connection.sendStateless?.(encodeSyncChecked(nonce));
   }
 

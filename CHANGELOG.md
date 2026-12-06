@@ -9,6 +9,139 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: W10's retry test and the first share's backup reminder (#486)
+
+#### Added
+
+- **The first share makes the backup reminder due at once** (web library
+  §8.2): a share's secrets never go into a backup, so its content should.
+  The library records its first live share once (`first_shared_at`), and
+  the pill shows until the next Export all; only a snooze chosen after the
+  share postpones it.
+- **`SHARE_FAILED_TOKENS_WINDOW_MS`** (Hocus, default 60000): the window
+  both failed-token limits count over. Under `NODE_ENV=production` it is
+  floored at 60000, so it can only make throttling stricter.
+- **Retry exit test** (`tests/e2e/library-share-retry.spec.ts`): a share
+  over its failed-token limit refuses a joined browser as
+  `share_unavailable`; it shows Paused, never Ended, keeps its link and
+  reconnects by itself once the window passes. The sharing chip carries
+  `data-connection` for it.
+
+#### Deploy
+
+Nothing to do: the window keeps its one-minute default. When sharing
+turns on (`NEXT_PUBLIC_LIBRARY_SHARING=1`), the library chunk group
+measures 122,035 B gz with comments on, 1,385 B over the library fence,
+which CI measures with sharing off: the PR that turns it on adds that
+ledger line and raises
+`LIBRARY_CHUNK_LEDGER_BYTES` by the same amount.
+
+### Added: add a live share to My documents (#478)
+
+#### Added
+
+- **Add to My documents** on the `/s/` page, next to Continue in browser,
+  behind `NEXT_PUBLIC_LIBRARY_SHARING` with `NEXT_PUBLIC_LIBRARY` (both off
+  by default). It opens the
+  library's join address, `/library/join` (`/join` on the library's own
+  host), with the share in the URL fragment only. The library clears the
+  fragment from the address bar and history as soon as it reads it, asks
+  before it stores anything, then opens the document syncing live.
+- **W10's exit test** (`tests/e2e/library-share.spec.ts`): share from My
+  documents, join in a second browser, edit both ways, stop sharing. It
+  runs in the chromium project; CI's e2e build turns the flag on.
+- A joined document's sharing chip has no Manage sharing: only the owner
+  can stop or reset the link.
+- Joining a share this library already holds opens its document, out of
+  Trash if it was there; two tabs joining one link at once open the same
+  document. If sharing didn't load, the page says so instead of dropping
+  the link, and a build without sharing still clears a join link's secret
+  from the address bar.
+
+#### Deploy
+
+Nothing to do: the flag is off. When `LIBRARY_HOST` is set, add the
+library's origin to `HOCUS_SHARE_ORIGINS` and `HOCUS_ALLOWED_ORIGINS` (deploy
+runbook, Production feature flags).
+
+### Added: share live from My documents (#473)
+
+#### Added
+
+- **Share live from My documents**, behind the new build flag
+  `NEXT_PUBLIC_LIBRARY_SHARING` (off by default): the open document gets
+  **Share live**, a consent dialog, then the sharing chip with Copy link and
+  Manage sharing (Reset link, Make view-only, Stop sharing), as on desktop.
+  Every Live state uses desktop's chip copy, with "this browser" where
+  desktop says "this computer".
+- **The web share host** (`lib/platform/web/library/web-share-host.ts`)
+  answers desktop's `share.*` calls in the page, so `useLiveShare`, the
+  share flow and the sync driver (with its retry contract) run unchanged.
+  Only the tab that writes the document shares it; a share half made by a
+  closed tab is stopped by the next tab that holds that document.
+- **The consent dialog** says that this browser keeps the only key that can
+  stop the link, with Safari's 7-day line in a Safari tab (§8.3).
+- **Stop-sharing key** (Q2 = a): Manage sharing › **Save a stop-sharing
+  key…** copies the key or downloads it as a file, and asks for the new one
+  after Reset link. **Stop a link with a key…** in the This browser card
+  stops a link with a saved key, even after the browser lost the library.
+- **Images:** the web never uploads them (production runs `HOCUS_ASSETS`
+  read-only). The consent dialog says how many stay in this browser; a
+  document's images already on the share are fetched, checked against
+  their hash and stored in the library.
+- **No request on open:** as desktop since #469, `share.info` answers
+  from the switch the last Share found (on until one finds it off), and
+  Share stays pressable while the server has sharing off, so each press
+  asks again.
+- My documents' CSP allows the Hocus socket and its HTTP origin only while
+  the flag is on, and a production build shares only through the build's
+  sync server (never the e2e hook's).
+- **Across tabs:** the tab uploading a share holds a lock on it until it
+  commits or cancels, and commits or cancels only the share it began, so
+  a tab that took the document over with Edit here anyway can't stop that
+  upload, and a late Cancel never ends the new writer's share. A share a
+  closed tab left half made no longer blocks Share live in the tab that
+  took over the document. Stop a link with a key in one tab takes the
+  document's writer tab to Local; a tab believes that message only once
+  the share is gone from its own storage.
+
+#### Deploy
+
+Nothing to do: the flag is off, and `deploy/production.env` now says so.
+To turn it on, set `NEXT_PUBLIC_LIBRARY_SHARING=1` with
+`NEXT_PUBLIC_LIBRARY=1` and `NEXT_PUBLIC_SHARES=1`, and make sure the
+library's origin is in `HOCUS_SHARE_ORIGINS`. Without `LIBRARY_HOST` a
+production build with it on fails unless
+`LIBRARY_SHARING_ALLOW_SHARED_ORIGIN=1` is set too: on the sandbox's
+origin a sandbox script could read every share secret, so that is the
+owner's call. With it on, a production build also needs
+`NEXT_PUBLIC_HOCUS_URL` (shares go only to the build's sync server).
+
+### Added: one share client for desktop and the web library (#467)
+
+#### Added
+
+- **`lib/sharing/share-client.ts`:** going live, committing, cancelling,
+  Reset link, Make view-only, Stop sharing, Stop syncing here and joining
+  now live in one host-free module. Desktop main runs it over its storage
+  worker (`desktop/main/share-service.ts` is now a thin adapter), and the
+  web library (W10) will run it in the page.
+- **`lib/sharing/share-keys.ts`:** a share's secrets made with WebCrypto:
+  `e` and the owner secret from `crypto.getRandomValues`, tokens derived
+  with HKDF `deriveBits`, and only the three SHA-256 hashes for the server.
+  A test checks it against desktop main's Node derivation and the frozen
+  S1c vectors.
+- **`IdbSecretStore`** (`lib/platform/web/library/idb-secret-store.ts`): the
+  web library's `remotes` store, with the checks desktop storage makes (one
+  share per document, no template or trashed document, a status change or
+  delete only for its own share id). Secrets are stored unencrypted, as the
+  web library design §8.2 decides, and never exported.
+- **`stopWithKey`:** stops a share with a pasted owner token (the
+  stop-sharing key, Q2). A wrong key is refused, never read as stopped.
+
+Nothing is visible yet: the web library's sharing UI comes in the next
+pull requests, behind its own flag.
+
 ### Returning sandbox browsers move to the new page look (#453)
 
 #### Changed
@@ -156,6 +289,32 @@ since the previous tag.
   means the run exits 1; the next run retries. The deploy runbook's
   `PURGE_MODE` table lists every event.
 
+### Fixed: X posts in My documents show as link cards (#474)
+
+#### Fixed
+
+- **An X post in My documents showed a blocked embed:** a bare link above
+  an empty box, with Content Security Policy errors. My documents' CSP
+  blocks X's `widgets.js` (web library §5.5), and the static link card was
+  desktop-only. Library documents (desktop and My documents) now draw X
+  posts as the card: who posted, the link, and Open on X. Nothing is loaded
+  from X. The sandbox keeps X's embed.
+- The asset kit takes the card as an option (`drawX`), and the image store
+  host (`store-images.ts`), which only library hosts import, passes it. The
+  kit never imports the card itself: the share view uses the kit too, so
+  an import would ship the card to every web build. With
+  `NEXT_PUBLIC_LIBRARY` off no build carries it; with it on, only the image
+  store host's chunk and its stylesheet do, which `check-web-build.ts` now
+  allows there and nowhere else.
+
+#### Bundle
+
+- With production's flags the sandbox's editor chunk group grows 5 B gz
+  (418,531 → 418,536 B, clean builds): the kit's desktop branch now
+  `require`s the card, so the web build drops it. CI's flag-off build is
+  unchanged (411,314 B). The library chunk group is unchanged (120,124 B).
+  Ledger 23,636 → 23,641.
+
 ### Deploy: My documents on in production, on tiny.docs.plus (#460)
 
 #### Added
@@ -252,6 +411,165 @@ since the previous tag.
   "Cancel stores nothing" each failed 7 of 12 runs against a production
   build; with the fix, the whole spec passed 32 of 32. No editor chunk
   change.
+
+### Security: a reload or a discarded tab remembers what it sent (#442)
+
+#### Security
+
+- **A reload or a discarded tab while offline still lost the offline text
+  to the #442 plant.** The new page load takes the earlier load's id in
+  from the device copy (#422) but knew nothing of what that load sent, so
+  deleted content planted with the person's placement at those offline
+  clocks passed the re-send's check and the held deletes applied. It
+  reproduced against a real Hocus with a reloaded real session ("some
+  text" on both sides).
+  - Each session now keeps a synchronous record in `localStorage` of the
+    highest clock of each client id it handed to an open socket, per
+    document (`lib/offline/sent-record.ts`). The copy's own save is
+    debounced and can't hold this: frames flushed at a reconnect go out
+    after it, and another tab can save or send a copy holding this tab's
+    text before this tab saves. A record behind what landed would re-issue
+    that text and undo a peer's delete of it; one ahead of it would hide a
+    plant from the owner's check.
+  - The ids a session owns: its own id on every transaction sent while
+    connected (before the provider sends it, only when it changed), and
+    every owned id when the socket flushes (`connect`) and as each copy
+    save captures the document (which also keeps the keys from expiring).
+    The current id is 0 before anything was sent, so a load that never
+    connected is bounded too. The typing budget is unchanged (`perf`
+    project, 10 and 50 headings, 500-heading toolbar).
+  - Another tab's id whose offline text this tab relays from the copy in
+    its sync step 2: recorded only once the server echoes the check after
+    that step 2, only when the server held nothing past the device's
+    record of the id (past it someone else wrote, such as a plant at the
+    owner's offline clocks), and only if no frame with other items at
+    those clocks reached this tab first (a plant landing while the step 2
+    was on its way; the server's broadcast of the relay itself matches).
+  - Hocus batches update broadcasts to the end of the event-loop turn
+    (`flushDelay: 0`) but sent a sync check's echo at once, so a plant
+    applied in the same turn as a relay's step 2 reached the relaying tab
+    after the echo and went unseen. The guard now flushes the document's
+    pending broadcasts before each echo it sends
+    (`lib/security/hocus-document-guard.ts`), so everything applied before
+    a check reaches every connection before its echo. Checks are
+    rate-limited (20 a minute per connection), and the root sweep's delete
+    is queued in its releasing update's own transaction, so the two still
+    go out together.
+  - An id taken in from the device copy starts from the highest any
+    session recorded, so offline clocks no session sent are re-issued at
+    the first sync, as within one page load. Every sync also counts what
+    other tabs recorded sending of this session's ids, so text another tab
+    relayed and had echoed is not re-issued (this closes #457's "honest
+    relay" gap). Without a record (copies saved before this change, or
+    storage blocked) an id has no bound and falls back to the re-send's
+    check, as before.
+  - Each session writes keys of its own,
+    `tinydocy-sent/<client>/<writer>/<document>`, and only ever raises
+    them, so two tabs never race on a key. It holds a Web Lock while it
+    lives and writes nothing until that lock is granted; a page load that
+    takes ids in folds the keys of sessions that are gone into its own, so
+    a document keeps about one key per id and open session. Nothing is
+    written without Web Locks, where no load takes an id in. A sync reads
+    the records once.
+  - An id's record is never partly removed, which could leave a lower
+    writer's standing. A write that fails (storage full) removes every
+    writer's key for that id and leaves a tombstone: the id reads as
+    unrecorded (no bound, the re-send's check) and no session writes it
+    again until the tombstone is 14 days old, when any copy that could
+    name it is gone. An id expires once its newest key is 14 days old.
+    Records go with the copies: a closed or swept document's, "Delete
+    offline copies", `NEXT_PUBLIC_OFFLINE_CACHE=0`, and ids the copy no
+    longer names.
+
+#### Known gaps
+
+- Frames in flight when the socket dropped are still only covered by the
+  re-send's check (#428); browsers without Web Locks take no ids in, as
+  before.
+- A relaying tab that closes or loses its socket after sending another
+  tab's offline text and before the server's echo records nothing, so that
+  text's record stays at the owner's lower value. The owner's reconnect, or
+  a later page load taking the id in, then re-issues the text that landed,
+  undoing a peer's delete of it made in between. Chosen over recording at
+  send, which would let a plant landing while the relay is on its way hide
+  from the owner's check (engineering lead's call, open to the owner).
+- `localStorage` reaches disk asynchronously: after a whole-browser crash
+  or a power loss right after a frame goes out, the record can come back
+  at an older, lower value that survived on disk, and the next load
+  re-issues that text (undoing a peer's delete of it).
+
+#### Deploy
+
+- Nothing beyond the usual deploy, which restarts Hocus before Next. Adds
+  `tinydocy-sent/<client>/<writer>/<document>` keys to `localStorage`.
+  Against a Hocus without the flush before echoes, a plant racing a relay
+  in one server turn can still be recorded past.
+
+### Security: never apply deletes over offline clocks no peer could have seen (#442)
+
+#### Security
+
+- **Deleted content planted with a person's predicted placement at their
+  offline clocks deleted their offline text.** Client ids aren't
+  authenticated. While Bob is offline, Mallory writes deleted content under
+  his id at his next clocks, anchored next to his last caret in awareness
+  (Bob typing on at the end of his text is predictable). The server can't
+  compare deleted content, so Bob's reconnect re-send passed as a repeat,
+  the server echoed his sync check, and the deletes held over his clocks
+  (#434) applied: his offline text was gone, on his side and for everyone.
+  It reproduced on `main` against a real Hocus with Bob's real session.
+  - A session now records, per client id, the highest clock it handed to
+    an open socket (`lib/sync/sent-clocks.ts`). It takes a snapshot when
+    each connection opens, before HocuspocusProvider flushes the frames it
+    queued offline. The socket flushes them on its first message, which
+    can be another document's, and emits `connect` right before; that
+    comes after the session's sync step 1 went out, and Hocus handles a
+    connection's frames in order.
+  - When the server's sync step 1 holds an id's clocks past that snapshot,
+    no peer could have seen them, so someone else wrote there. The session
+    re-issues that id from its last acknowledged clock before answering
+    (`verifyOnSync` in `lib/sync/overlap-verify.ts`). It doesn't wait for
+    a refusal, and it neither re-sends nor holds those clocks. Deletes over
+    them then hit only the given-up id. A frame lost in flight under the
+    same squat moves too, since a squat starts where the server's copy of
+    the id ended.
+  - The server's sync step 2 answers the state vector sent before the
+    re-issue, so text others anchored on the given-up clocks would stay
+    pending on the person's side for the rest of the connection. The
+    session syncs again once the re-issue is out.
+  - Everything counts as sent as soon as it might be: the document's own
+    id after every transaction while the socket is open, and the whole
+    document when the socket flushes its queue (`connect`), even when the
+    socket drops before this document gets a frame. An under-count would
+    re-issue an honest person's landed text. An over-count only leaves a
+    squat to the re-send's check, as before.
+  - Deleted text planted at a person's offline clocks in a paragraph of the
+    attacker's own (#428) is now caught the same way, before the
+    `placement` refusal. The held deletes still cover frames that were in
+    flight when the socket dropped.
+
+#### Known gaps
+
+- Frames in flight when the socket dropped were sent, so a plant with the
+  person's exact placement over only those still passes as a repeat. Only
+  an authenticated client id closes that (#428).
+- A reload or a discarded tab while offline was still exploitable: the
+  new page load took the earlier load's id in from the device copy with no
+  record of what that load sent. Closed by the entry above.
+- An honest relay was re-issued needlessly. Another tab can restore the
+  device copy and upload this tab's offline text while this tab is still
+  offline. This tab then re-issued that text on its reconnect, and a peer's
+  delete of it made in between was undone. Closed by the entry above where
+  the browser has Web Locks and the server echoed the relaying tab's sync
+  step 2 (a tab that closes before that echo still leaves it open).
+- A re-issue starts at the last acknowledged clock, so it also moves this
+  session's text that landed without an acknowledgement. The text is kept,
+  but it can move relative to a peer's text written next to it (Bob's
+  "Hello" and a peer's " world" after it can end up as " worldHello").
+
+#### Deploy
+
+- Nothing to do. Client only; no protocol, storage or server change.
 
 ### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
 
@@ -1085,11 +1403,12 @@ Documentation only; no app or server change.
 - A plant with the person's exact placement and deleted content at their
   offline clocks: the server can't compare deleted content, so their
   re-send passes as a repeat and the held deletes apply, exactly as in the
-  honest lost-acknowledgement case. Only an authenticated client id (the
-  per-device secret proposal in #428, an owner decision) tells them apart.
-  Guessing the placement means guessing where they typed offline (typing on
-  at the end of their own text is predictable). #442 proposes closing it
-  for offline clocks without one.
+  honest lost-acknowledgement case. Closed for clocks the session never
+  sent by "deletes over offline clocks no peer could have seen" above
+  (#442). It stays open for frames in flight when the socket dropped and
+  for ids a page load takes in from the device copy; only an authenticated
+  client id (the per-device secret proposal in #428, an owner decision)
+  closes those.
 - A Hocus rolled back without the bundle never echoes checks, so every
   editor pauses after a reconnect (#443).
 - A `gc` plant at an id from a copy saved before #422 (it stored no ids):
