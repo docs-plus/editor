@@ -9,6 +9,41 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: share live from My documents (#473)
+
+#### Added
+
+- **Share live from My documents**, behind the new build flag
+  `NEXT_PUBLIC_LIBRARY_SHARING` (off by default): the open document gets
+  **Share live**, a consent dialog, then the sharing chip with Copy link and
+  Manage sharing (Reset link, Make view-only, Stop sharing), as on desktop.
+  Every Live state uses desktop's chip copy, with "this browser" where
+  desktop says "this computer".
+- **The web share host** (`lib/platform/web/library/web-share-host.ts`)
+  answers desktop's `share.*` calls in the page, so `useLiveShare`, the
+  share flow and the sync driver (with its retry contract) run unchanged.
+  Only the tab that writes the document shares it; a share half made by a
+  closed tab is stopped by the next tab that holds that document.
+- **The consent dialog** says that this browser keeps the only key that can
+  stop the link, with Safari's 7-day line in a Safari tab (§8.3).
+- **Stop-sharing key** (Q2 = a): Manage sharing › **Save a stop-sharing
+  key…** copies the key or downloads it as a file, and asks for the new one
+  after Reset link. **Stop a link with a key…** in the This browser card
+  stops a link with a saved key, even after the browser lost the library.
+- **Images:** the web never uploads them (production runs `HOCUS_ASSETS`
+  read-only). The consent dialog says how many stay in this browser; a
+  document's images already on the share are fetched, checked against
+  their hash and stored in the library.
+- My documents' CSP allows the Hocus socket and its HTTP origin only while
+  the flag is on.
+
+#### Deploy
+
+Nothing to do: the flag is off. To turn it on, set
+`NEXT_PUBLIC_LIBRARY_SHARING=1` with `NEXT_PUBLIC_LIBRARY=1` and
+`NEXT_PUBLIC_SHARES=1`, and make sure the library's origin is in
+`HOCUS_SHARE_ORIGINS` (today the sandbox's, `https://tiny.docs.plus`).
+
 ### Added: one share client for desktop and the web library (#467)
 
 #### Added
