@@ -1,12 +1,17 @@
 /**
- * The table column floor at desktop width (#505): a table that fits keeps
- * the page's width as before, stored column widths win, column resizing
- * and cell selection still work in the scrolling wrapper, a new column
- * widens the floor, and print fits the page instead of scrolling. The
- * phone side is `mobile/phone-table-scroll.spec.ts`.
+ * The table column floor (#505) applies only in a page column narrower
+ * than any desktop page (a container query on the wrapper, under 25rem).
+ * Desktop keeps today's layout: a 9-column table fills the page with
+ * equal columns and does not scroll, in every page style, width and text
+ * size. Stored column widths win, a table wider than the page scrolls in
+ * its wrapper (never the page), column resizing and cell selection still
+ * work, a narrow desktop window gets the floor like a phone, and print
+ * fits the page. The phone side is `mobile/phone-table-scroll.spec.ts`.
  */
 import { expect, type Page, test } from "@playwright/test";
 import type { JSONContent } from "@tiptap/core";
+
+import { PAGE_STYLE_IDS, PAGE_WIDTHS, TEXT_SIZES } from "@/lib/prefs/schema";
 
 import { EditorPage } from "./helpers/editor-page";
 
@@ -68,14 +73,86 @@ const sizes = (page: Page, index = 0) =>
     };
   }, index);
 
-test.describe("table column floor at desktop width (#505)", () => {
+/** Today's layout: the table fills its wrapper in equal columns, no scroll. */
+async function expectTodaysLayout(page: Page, label: string) {
+  const s = await sizes(page);
+  expect(s.scroll, `${label}: no sideways scroll`).toBe(s.wrapper);
+  expect(Math.abs(s.table - s.wrapper), `${label}: page width`).toBeLessThan(
+    1.5,
+  );
+  const share = s.table / s.cols.length;
+  for (const width of s.cols) {
+    expect(Math.abs(width - share), `${label}: equal columns`).toBeLessThan(
+      1.5,
+    );
+  }
+}
+
+const setPage = (page: Page, slot: Record<string, string | number>) =>
+  page.evaluate((next) => {
+    const prefs = window.__tinydocyPrefs;
+    if (!prefs) throw new Error("no prefs runtime");
+    const { size, ...rest } = next;
+    prefs.setPage(rest as never);
+    if (typeof size === "number") prefs.setPageKnob("size", size as never);
+  }, slot);
+
+/** Two frames: the prefs applier and layout have run. */
+const settle = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+
+test.describe("desktop keeps today's table layout (#505)", () => {
+  for (const viewport of [1280, 1440]) {
+    for (const width of ["standard", "narrow"] as const) {
+      test(`at ${viewport} px in Default/${width}, a 9-column table does not scroll`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: viewport, height: 900 });
+        await open(page, doc(table(9)));
+        await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
+        await setPage(page, { style: "default", width });
+        await expect
+          .poll(() =>
+            page.evaluate(() => document.documentElement.dataset.pageWidth),
+          )
+          .toBe(width === "standard" ? undefined : width);
+        await settle(page);
+        await expectTodaysLayout(page, `${viewport} default/${width}`);
+      });
+    }
+  }
+
+  test("every page style, width and text size keeps it at 1280 px", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await open(page, doc(table(9)));
+    await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
+    for (const style of PAGE_STYLE_IDS) {
+      for (const width of PAGE_WIDTHS) {
+        await setPage(page, { style, width });
+        await settle(page);
+        await expectTodaysLayout(page, `${style}/${width}`);
+      }
+    }
+    // The narrowest page: Narrow at each text size (14 px is the smallest).
+    for (const size of TEXT_SIZES) {
+      await setPage(page, { style: "default", width: "narrow", size });
+      await settle(page);
+      await expectTodaysLayout(page, `default/narrow at ${size} px`);
+    }
+  });
+
   test("a table that fits keeps the page's width and does not scroll", async ({
     page,
   }) => {
     await open(page, doc(table(3)));
-    const s = await sizes(page);
-    expect(Math.abs(s.table - s.wrapper)).toBeLessThanOrEqual(1);
-    expect(s.scroll).toBe(s.wrapper);
+    await expectTodaysLayout(page, "3 columns");
   });
 
   test("stored column widths keep their sizes, past the page too", async ({
@@ -85,35 +162,17 @@ test.describe("table column floor at desktop width (#505)", () => {
     const fixed = await sizes(page, 0);
     for (const width of fixed.cols) expect(Math.round(width)).toBe(150);
 
-    // Two stored columns wider than the page and two without: those keep
-    // their floor and the wrapper scrolls; the page does not.
+    // Two stored columns wider than the page: they keep 600 px and the
+    // wrapper scrolls to them; the page does not.
     const mixed = await sizes(page, 1);
     expect(Math.round(mixed.cols[0] ?? 0)).toBe(600);
     expect(Math.round(mixed.cols[1] ?? 0)).toBe(600);
-    expect(mixed.cols[2]).toBeGreaterThan(100);
     expect(mixed.scroll).toBeGreaterThan(mixed.wrapper);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       ),
     ).toBeLessThanOrEqual(0);
-  });
-
-  test("a new column raises the floor until the table scrolls", async ({
-    page,
-  }) => {
-    await open(page, doc(table(3)));
-    await page.locator(".tiptap td").first().click();
-    for (let i = 0; i < 6; i += 1) {
-      await page.evaluate(() =>
-        window.__tiptap_editor?.chain().focus().addColumnAfter().run(),
-      );
-    }
-    const s = await sizes(page);
-    expect(s.cols).toHaveLength(9);
-    expect(s.scroll).toBeGreaterThan(s.wrapper);
-    // Every column the same, none under the floor of about 12 letters.
-    for (const width of s.cols) expect(width).toBeGreaterThan(100);
   });
 
   test("dragging a column border resizes it", async ({ page }) => {
@@ -151,6 +210,50 @@ test.describe("table column floor at desktop width (#505)", () => {
     await page.mouse.move(to.x + 10, to.y + to.height / 2, { steps: 5 });
     await page.mouse.up();
     await expect(page.locator(".tiptap .selectedCell")).toHaveCount(4);
+  });
+});
+
+test.describe("a narrow page column gets the floor (#505)", () => {
+  test("a narrow desktop window keeps whole-word columns and scrolls the table", async ({
+    page,
+  }) => {
+    // Not a phone: no touch, no mobile viewport. The query is on the
+    // page column, so a narrow window gets the floor too.
+    await page.setViewportSize({ width: 440, height: 900 });
+    await open(page, doc(table(9)));
+    const s = await sizes(page);
+    expect(s.wrapper).toBeLessThan(400);
+    expect(s.scroll).toBeGreaterThan(s.wrapper);
+    for (const width of s.cols) expect(width).toBeGreaterThan(100);
+  });
+
+  test("a new column raises the floor until the table scrolls", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, doc(table(2)));
+    expect((await sizes(page)).scroll).toBe((await sizes(page)).wrapper);
+    await page.locator(".tiptap td").first().click();
+    // ProseMirror reads the click's DOM selection a frame later; a command
+    // run before that acts at the old selection (the end of the document).
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__tiptap_editor?.isActive("tableCell")),
+      )
+      .toBe(true);
+    for (let i = 0; i < 4; i += 1) {
+      const added = await page.evaluate(
+        () =>
+          window.__tiptap_editor?.chain().focus().addColumnAfter().run() ??
+          false,
+      );
+      expect(added).toBe(true);
+    }
+    const s = await sizes(page);
+    expect(s.cols).toHaveLength(6);
+    expect(s.scroll).toBeGreaterThan(s.wrapper);
+    // Every column the same, none under the floor of about 12 letters.
+    for (const width of s.cols) expect(width).toBeGreaterThan(100);
   });
 
   test("print fits a wide table to the page instead of scrolling", async ({
