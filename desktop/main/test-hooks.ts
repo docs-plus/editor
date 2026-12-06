@@ -38,6 +38,9 @@
  *   leaves a worker thread stuck in one native call, terminated and not
  *   waited for, so `app.exit()` hangs in teardown (#430, see
  *   {@link quitTestHooks}).
+ * - `TINYDOCY_TEST_LOCAL_CRASH_DUMPS=1`: on Windows, crash dumps go to
+ *   `%LOCALAPPDATA%\TinyDocy\Crashpad` as in a release, even with a test
+ *   userData (the spec points `LOCALAPPDATA` at a temporary folder).
  * - `TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS`: quit's `beforeExit` (the updater's
  *   install step) blocks main that long, as a slow AppImage install does,
  *   so a spec can check the exit watcher waits for it (#430).
@@ -61,6 +64,7 @@ export type TestHooks = {
   testSecrets: boolean;
   notesVersions: string[] | undefined;
   shareLinkHost: string | undefined;
+  localCrashDumps: boolean;
 };
 
 export const testHooks: TestHooks | null =
@@ -90,6 +94,7 @@ export const testHooks: TestHooks | null =
           : undefined,
         testSecrets: process.env.TINYDOCY_TEST_SECRETS === "1",
         shareLinkHost: process.env.TINYDOCY_SHARE_LINK_HOST || undefined,
+        localCrashDumps: process.env.TINYDOCY_TEST_LOCAL_CRASH_DUMPS === "1",
       }
     : null;
 

@@ -162,6 +162,7 @@
     "cmdk@1.1.1": "patches/cmdk@1.1.1.patch",
     "@tiptap/core@3.35.1": "patches/@tiptap%2Fcore@3.35.1.patch",
     "@tiptap/markdown@3.35.1": "patches/@tiptap%2Fmarkdown@3.35.1.patch",
-    "@tiptap/y-tiptap@3.3.1": "patches/@tiptap%2Fy-tiptap@3.3.1.patch"
+    "@tiptap/y-tiptap@3.3.1": "patches/@tiptap%2Fy-tiptap@3.3.1.patch",
+    "prosemirror-tables@1.8.5": "patches/prosemirror-tables@1.8.5.patch"
   }
 }

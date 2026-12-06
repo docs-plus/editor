@@ -139,7 +139,7 @@ test.describe("action palette", () => {
     await select(page, "beta");
     const before = await selection(page);
 
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await expect(page.locator(PALETTE)).toBeVisible();
     await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
     expect(scripts.length).toBeGreaterThan(0);
@@ -160,7 +160,7 @@ test.describe("action palette", () => {
     page,
   }) => {
     await openDoc(page);
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     const input = page.getByPlaceholder("Search actions…");
     await expect(input).toBeFocused();
 
@@ -233,7 +233,7 @@ test.describe("action palette", () => {
     page,
   }) => {
     await openDoc(page);
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await page.keyboard.type("bold");
     const bold = page.locator(
       `${PALETTE} [cmdk-item][data-action-id="mark.bold"]`,
@@ -256,7 +256,7 @@ test.describe("action palette", () => {
     await openDoc(page);
     // cmdk highlights on pointer move: keep the pointer off the list.
     await page.mouse.move(0, 0);
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     const input = page.getByPlaceholder("Search actions…");
     await expect(input).toBeFocused();
     const status = page.locator(`${PALETTE} [role="status"]`);
@@ -359,7 +359,7 @@ test.describe("action palette", () => {
     // From the palette, where it is suggested, with what it applies as
     // its second line.
     await select(page, "delta");
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await expect(
       page
         .getByRole("group", { name: "Suggested here" })
@@ -452,7 +452,7 @@ test.describe("action palette", () => {
   }) => {
     await openDoc(page);
     await page.locator(".tiptap").click();
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     const repeat = page.getByRole("option", { name: /^Repeat formatting/ });
     // cmdk keeps items navigable with aria-disabled="false", so the state
     // is in the name, and the reason is read once.
@@ -481,8 +481,7 @@ test.describe("action palette", () => {
     await select(page, "alpha");
     await page.keyboard.press("ControlOrMeta+b");
     await page.keyboard.press("ControlOrMeta+u");
-    await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await openPalette(page);
     await page.keyboard.type("save selection as format");
     await page.keyboard.press("Enter");
     await expect(
@@ -499,8 +498,7 @@ test.describe("action palette", () => {
     await expect(page.locator(PALETTE)).toHaveCount(0);
 
     await select(page, "gamma");
-    await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await openPalette(page);
     await page.keyboard.type("callout");
     await page
       .getByRole("group", { name: "Your formats" })
@@ -513,8 +511,7 @@ test.describe("action palette", () => {
 
     await page.reload();
     await page.waitForSelector(".tiptap");
-    await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await openPalette(page);
     await page.keyboard.type("callout");
     // D2's memory layer keeps Recent across the reload too, so look in
     // Your formats, where saved formats always appear, by name.
@@ -805,8 +802,7 @@ test.describe("palette design pass (§7, §8)", () => {
     await select(page, "alpha");
     await page.keyboard.press("ControlOrMeta+b");
     await select(page, "beta");
-    await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await openPalette(page);
     const palette = page.locator(PALETTE);
     const suggested = palette.getByRole("group", { name: "Suggested here" });
     await expect(suggested).toBeVisible();
@@ -842,8 +838,7 @@ test.describe("palette design pass (§7, §8)", () => {
       const end = editor?.state.selection.to ?? 1;
       editor?.commands.setTextSelection({ from: end, to: end });
     });
-    await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await openPalette(page);
     await page.keyboard.type("repeat formatting");
     const repeat = palette.locator(
       '[cmdk-item][data-action-id="repeat.apply"]',
@@ -905,8 +900,7 @@ test.describe("palette design pass (§7, §8)", () => {
     });
     await openDoc(page);
     await select(page, "alpha");
-    await page.keyboard.press("Alt+Slash");
-    await expect(page.getByPlaceholder("Search actions…")).toBeFocused();
+    await openPalette(page);
     const row = page
       .locator(PALETTE)
       .getByRole("group", { name: "Your formats" })
@@ -943,7 +937,7 @@ test.describe("palette accessibility", () => {
       await openDoc(page);
       await select(page, "alpha");
       await page.keyboard.press("ControlOrMeta+b");
-      await page.keyboard.press("Alt+Slash");
+      await openPalette(page);
       const input = page.getByRole("combobox", { name: "Search actions" });
       await expect(input).toBeFocused();
       await expect(
@@ -991,7 +985,7 @@ test.describe("palette accessibility", () => {
   }, testInfo) => {
     await page.emulateMedia({ forcedColors: "active" });
     await openDoc(page);
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     const active = page.locator(`${PALETTE} [cmdk-item][data-selected="true"]`);
     await expect(active).toBeVisible();
     const bg = await active.evaluate(

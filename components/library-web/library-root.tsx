@@ -40,6 +40,7 @@ import {
 } from "react";
 
 import { SkeletonDocument } from "@/components/app-skeleton";
+import type { DocumentComments } from "@/components/document-editor/comments-mount";
 import type { ImageStoreHost } from "@/components/document-editor/image-store-host";
 import type { DeleteLibraryResult } from "@/components/library/delete-library-dialog";
 import { LeaseBanner } from "@/components/library/lease-banner";
@@ -1306,6 +1307,7 @@ function MainArea({
       <OpenDocument
         key={view.id}
         session={library.session}
+        lineage={library.index.lineageOf(view.id)}
         images={library.images}
         docId={view.id}
         readOnly={readOnly || !live}
@@ -1397,17 +1399,34 @@ function FirstRun({
 const noop = () => () => {};
 
 /**
+ * Why an open library document is read-only, for comments (§6.2): reading
+ * mode still takes them; Trash and a library this tab may not write don't.
+ */
+function readOnlyReasonOf(state: {
+  trashed: boolean;
+  readOnly: boolean;
+  reading: boolean;
+}): string | null {
+  if (state.trashed) return "trashed";
+  if (state.readOnly) return "library_read_only";
+  return state.reading ? "reading" : null;
+}
+
+/**
  * One open document: the lease banner above the editor. Holds its own
  * handle, so the lease is known before the editor chunk arrives.
  */
 const OpenDocument = memo(function OpenDocument({
   session,
+  lineage,
   images,
   docId,
   readOnly,
   trashedTitle,
 }: {
   session: WebDocSession;
+  /** The document's frozen lineage: comments mount with it. */
+  lineage: string | null;
   images: ImageStoreHost | null | "failed";
   docId: string;
   readOnly: boolean;
@@ -1433,6 +1452,13 @@ const OpenDocument = memo(function OpenDocument({
   const focusEditor = useCallback(() => {
     document.querySelector<HTMLElement>(".lw-doc .ProseMirror")?.focus();
   }, []);
+  // A library document takes comments as a Local desktop one does, its
+  // owner managing every thread (comments design §6.3, D39). The editor
+  // drops them in a build without `NEXT_PUBLIC_COMMENTS=on`.
+  const comments = useMemo<DocumentComments | undefined>(
+    () => (lineage ? { lineage, kind: "library", role: "owner" } : undefined),
+    [lineage],
+  );
 
   if (images === "failed") return <LibraryProblem kind="editor_unavailable" />;
   if (state?.error) {
@@ -1463,8 +1489,14 @@ const OpenDocument = memo(function OpenDocument({
               <DocumentEditor
                 documentId={docId}
                 readOnly={reading || readOnly}
+                readOnlyReason={readOnlyReasonOf({
+                  trashed: trashedTitle !== null,
+                  readOnly,
+                  reading,
+                })}
                 outlineOverlay={outlineOverlay}
                 images={images}
+                comments={comments}
               />
             )
           }

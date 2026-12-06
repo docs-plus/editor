@@ -41,6 +41,7 @@ import * as Y from "yjs";
 
 import { pasteCells } from "@/extensions/table-span/table-lock";
 import { isLockedTable } from "@/extensions/table-span/table-span-guard";
+import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 import { addMessages, setUiLocale } from "@/lib/i18n/t-core";
 import {
   fillBytes,
@@ -66,6 +67,8 @@ import {
   table,
 } from "@/tests/helpers/table-fill-editor";
 import { budget } from "@/tests/helpers/time-budget";
+
+const HEADLESS = getHeadlessSchema();
 
 /** Each row's cell count, as `doc`'s first table holds it. */
 const rowWidths = (doc: PMNode) =>
@@ -564,7 +567,10 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
         const loaded = new Y.Doc();
         Y.applyUpdate(loaded, Y.encodeStateAsUpdate(ydoc));
         expect(
-          fillRaggedTables(loaded, { maxDocBytes: 64 * 1024 * 1024 }).status,
+          fillRaggedTables(loaded, {
+            schema: HEADLESS,
+            maxDocBytes: 64 * 1024 * 1024,
+          }).status,
         ).toBe(fills ? "none" : "done");
       }
     });
@@ -799,7 +805,11 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
       const loaded = new Y.Doc();
       Y.applyUpdate(loaded, Y.encodeStateAsUpdate(ydoc));
       const before = Y.encodeStateVector(loaded);
-      fillRaggedTables(loaded, { maxDocBytes: 1 << 26, minFillBytes: LIMIT });
+      fillRaggedTables(loaded, {
+        schema: HEADLESS,
+        maxDocBytes: 1 << 26,
+        minFillBytes: LIMIT,
+      });
       Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(loaded, before), "remote");
       expect(whole(rowWidths(editor.state.doc))).toBe(true);
       expect(notes()).toEqual([]);
@@ -1114,7 +1124,11 @@ describe("TableSpanGuard and ragged tables (#415, #423)", () => {
 
   it("a table Hocus filled on load opens whole, with nothing to fill or write", async () => {
     const ydoc = seeded(docWith(ragged(30)));
-    fillRaggedTables(ydoc, { maxDocBytes: 1 << 26, minFillBytes: 0 });
+    fillRaggedTables(ydoc, {
+      schema: HEADLESS,
+      maxDocBytes: 1 << 26,
+      minFillBytes: 0,
+    });
     const { editor, updates } = await open(ydoc);
     const fixes = tableFixes(editor);
     expect(whole(rowWidths(editor.state.doc))).toBe(true);
