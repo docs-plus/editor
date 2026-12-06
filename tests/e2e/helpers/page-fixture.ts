@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import type { JSONContent } from "@tiptap/core";
 
 import { EditorPage } from "./editor-page";
+import { type Look, lookMarker } from "./look";
 
 /**
  * A document that touches every block the page engine styles: the title,
@@ -199,18 +200,22 @@ nextjs-portal {
 
 /**
  * Opens a fresh isolated document at `baseURL` as a returning visitor
- * (theme stored, legacy keys present), loads `PAGE_FIXTURE` and waits for
- * a still frame. `baseURL` may differ from the test's own baseURL (the
- * classic pixel spec loads main and the branch in turn).
+ * (theme stored, legacy keys present) in `look` (default `classic`, seeded
+ * with its `classic-kept` marker), loads `PAGE_FIXTURE` and waits for a
+ * still frame. `baseURL` may differ from the test's own baseURL (the
+ * classic pixel spec loads main and the branch in turn; a build from
+ * before the `classic-kept` marker reads it as missing and, seeing the
+ * legacy keys, shows `classic` too).
  */
 export async function preparePixelPage(
   page: Page,
   baseURL: string,
-  opts: { theme: PixelTheme; hocusUrl?: string },
+  opts: { theme: PixelTheme; hocusUrl?: string; look?: Look },
 ): Promise<void> {
   await page.addInitScript(
-    ({ theme, choices, user, hocusUrl, css }) => {
+    ({ theme, look, choices, user, hocusUrl, css }) => {
       localStorage.setItem("tinydocy-theme", theme);
+      localStorage.setItem("tinydocy-look", look);
       localStorage.setItem("tinydocy-choices", choices);
       localStorage.setItem("tinydocy-user", user);
       if (hocusUrl) {
@@ -231,6 +236,7 @@ export async function preparePixelPage(
     },
     {
       theme: opts.theme,
+      look: lookMarker(opts.look ?? "classic"),
       choices: LEGACY_CHOICES,
       user: FIXED_USER,
       hocusUrl: opts.hocusUrl ?? null,

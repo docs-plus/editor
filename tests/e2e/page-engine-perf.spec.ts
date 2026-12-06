@@ -4,6 +4,7 @@ import { generateLargeDocument } from "@/tests/helpers/document-generators";
 import { writeReport } from "@/tests/helpers/report-writer";
 
 import { EditorPage } from "./helpers/editor-page";
+import { type Look, lookMarker } from "./helpers/look";
 import {
   collectKeystrokeLatencies,
   injectKeystrokeTimer,
@@ -24,12 +25,12 @@ import {
  * The 500-heading document (about 1.2 MB, the largest the server keeps
  * under its 2 MiB cap; the typing suite uses the same generator).
  */
-async function openLarge(page: Page, look: "new" | "classic") {
+async function openLarge(page: Page, look: Look) {
   await page.addInitScript((look) => {
     if (!localStorage.getItem("tinydocy-look")) {
       localStorage.setItem("tinydocy-look", look);
     }
-  }, look);
+  }, lookMarker(look));
   const editor = new EditorPage(page);
   await editor.goto();
   await editor.waitForSync();
@@ -109,10 +110,7 @@ for (const [name, renderAll, perChange] of [
 }
 
 /** One fresh-context typing run on the large document; p95 in ms. */
-async function typingP95(
-  browser: Browser,
-  look: "new" | "classic",
-): Promise<number> {
+async function typingP95(browser: Browser, look: Look): Promise<number> {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();

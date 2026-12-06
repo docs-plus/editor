@@ -6,8 +6,9 @@ import { expect, type Page, test } from "@playwright/test";
 import { preparePixelPage } from "./helpers/page-fixture";
 
 /**
- * Classic page state (P2.9c-1): a returning browser must get `main`'s
- * document metrics. Loads the page fixture as a returning visitor and
+ * Classic page state (P2.9c-1): a browser that kept the previous look must
+ * get `main`'s document metrics. Loads the page fixture under the
+ * `classic-kept` marker (with legacy keys, as a returning visitor) and
  * compares computed styles and block heights with a snapshot taken from
  * `main`. Regenerate the snapshot against a `main` server (never against
  * the branch):
@@ -163,7 +164,7 @@ test.describe("classic page state keeps main's document metrics", () => {
         generated.viewports[viewport.name] = metrics;
         return;
       }
-      // A returning browser (the fixture seeds a legacy key) is classic.
+      // The fixture seeds the `classic-kept` marker.
       expect(pageStyle).toBe("classic");
       const snapshot = readSnapshot();
       const expected = snapshot.viewports[viewport.name];

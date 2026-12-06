@@ -21,6 +21,9 @@ export class EditorPage {
    * Opens `docId` (or a fresh test document). `waitForEditor: false` skips
    * the `.tiptap` waits, for clients that never render an editor (refused).
    * `lang` opens it in a pseudo-locale (`en-XA`, `ar-XB`; dev servers only).
+   * It seeds `tinydocy-tabs`, a legacy key, yet the page opens in the new
+   * look (Default) like every browser's; a test that needs the previous
+   * look seeds its marker first (`helpers/look.ts`).
    */
   async goto(
     docId?: string,
