@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Nightly Firefox: a held-back Markdown paste returns at once (#462)
+
+#### Fixed
+
+- **A Markdown paste built a slice it threw away.** While the paste worker
+  converts, the rule holds the paste back and `handlePaste` swallows it.
+  ProseMirror still turned the text into a paragraph per line and parsed
+  them first, only for that slice to be dropped: 184–223 ms of the paste
+  event for 64 KiB of table rows in Firefox on CI (35–42 ms on an Apple M5
+  Max; 18–27 ms in Chromium). A held-back paste now hands ProseMirror an
+  empty slice, so the event takes 0–2 ms in both.
+- **A dropped Markdown text could replace a later paste.** A drop asks the
+  same parser, which held its text back for a `handlePaste` that never
+  follows a drop. The next paste that skips the parser (any HTML paste, or
+  a paste into a code block) then inserted the dropped text instead of
+  its own. A drop is no longer held back; it gets ProseMirror's plain text,
+  as before.
+- **The palette's first open in `palette.spec.ts` waited 5 s.** The trace
+  of the flaky nightly run shows Alt+/ handled at once and the palette's
+  lazy chunks still loading at 5 s under `next dev`. Every first open on a
+  page now waits `PALETTE_FIRST_OPEN_MS`, as `openPalette()` already did;
+  one test typed its query before the palette had opened.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
