@@ -35,7 +35,9 @@ Nothing to do. The editor chunk group grows 540 B gz with production's
 flags and 526 B in the default build (y-tiptap's sync plugin is eager),
 measured with clean builds on `main` at 1207a20 and recorded in the D23
 ledger: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 → 26,274 B and
-`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,230 B.
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,230 B. The library chunk
+group grows 1 B with production's flags (`LIBRARY_CHUNK_LEDGER_BYTES`
+101,655 → 101,656 B).
 
 ### Added: bundle fences on the build production ships (#491)
 
