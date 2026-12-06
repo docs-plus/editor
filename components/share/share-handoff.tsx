@@ -5,12 +5,15 @@
  * reader clicks it loads nothing (no request, no socket, no title), so a
  * mail link scanner or a chat preview never opens the document. On mount
  * it reads the secret from the fragment into memory, then strips it from
- * the address bar and history. Continue in browser loads the view chunk.
+ * the address bar and history. Continue in browser loads the view chunk;
+ * with `NEXT_PUBLIC_LIBRARY_SHARING=1`, Add to My documents hands the link
+ * to the library's join address (W10).
  */
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { libraryOrigin } from "@/lib/library/copy-protocol";
 import {
   deepLinkFor,
   type HandoffActions,
@@ -21,6 +24,7 @@ import {
   shareLinkFor,
   strippedUrl,
 } from "@/lib/sharing/handoff";
+import { libraryJoinUrl } from "@/lib/sharing/library-join";
 import { LINK_PROBLEM_COPY } from "@/lib/sharing/link";
 
 import { ShareReportLink } from "./share-report";
@@ -89,6 +93,20 @@ export function ShareHandoff({ shareId }: { shareId: string }) {
               <Button onClick={() => setJoined(link)}>
                 Continue in browser
               </Button>
+              {/* W10: keep it in My documents, live (§8.1). The secret
+                  rides in the library URL's fragment, never to a server. */}
+              {process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1" ? (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    window.location.assign(
+                      libraryJoinUrl(link, libraryOrigin()),
+                    )
+                  }
+                >
+                  Add to My documents
+                </Button>
+              ) : null}
               {actions?.openInApp && (
                 <Button
                   variant="outline"

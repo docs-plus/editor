@@ -26,6 +26,7 @@ import { STOP_KEY_FILE_NAME, stopKeyFile } from "@/lib/sharing/stop-key";
 
 import {
   consentCopy,
+  joinQuestion,
   STOP_KEY_WARNING,
   STOP_WITH_KEY_COPY,
   type StopWithKeyOutcome,
@@ -342,6 +343,64 @@ export function StopWithKeyDialog({
             </Button>
           )}
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function JoinDialog({
+  role,
+  busy,
+  error,
+  onAdd,
+  onCancel,
+}: {
+  /** The link's role, or null when no join is asked. */
+  role: "edit" | "view" | null;
+  busy: boolean;
+  error: string | null;
+  onAdd: () => void;
+  onCancel: () => void;
+}) {
+  const copy = role ? joinQuestion(role) : null;
+  return (
+    <Dialog
+      open={role !== null}
+      onOpenChange={(open) => {
+        if (!open && !busy) onCancel();
+      }}
+    >
+      <DialogContent showCloseButton={false} className="lws-dialog">
+        {copy ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>{copy.title}</DialogTitle>
+              <DialogDescription>{copy.description}</DialogDescription>
+            </DialogHeader>
+            {error ? (
+              <p className="lws-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={onCancel}
+                disabled={busy}
+                autoFocus
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={onAdd}
+                disabled={busy}
+                data-testid="library-join-add"
+              >
+                {busy ? "Adding…" : error ? "Try again" : "Add"}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

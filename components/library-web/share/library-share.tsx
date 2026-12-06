@@ -30,10 +30,12 @@ import type {
   WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
 import type { WebConsentDetails } from "@/lib/platform/web/library/web-share-host";
+import type { JoinTarget } from "@/lib/sharing/library-join";
 
 import { isStandalone } from "../standalone";
-import { stopWithKeyOutcome } from "./share-copy";
+import { joinFailure, stopWithKeyOutcome } from "./share-copy";
 import {
+  JoinDialog,
   SaveStopKeyDialog,
   ShareConsentDialog,
   StopWithKeyDialog,
@@ -207,6 +209,50 @@ export function LibraryStopWithKey({
       onStop={async (text) =>
         stopWithKeyOutcome(await sharing.host.stopWithKey(text))
       }
+    />
+  );
+}
+
+/**
+ * Join (W10, §8.1): the link the library page read from its fragment,
+ * asked about before anything is stored. Add records the share and opens
+ * the document, which then syncs from the server (Joining).
+ */
+export function LibraryJoin({
+  sharing,
+  link,
+  onJoined,
+  onClose,
+}: {
+  sharing: LibrarySharing;
+  link: JoinTarget;
+  onJoined: (docId: string) => void;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const add = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const joined = await sharing.host.join(link);
+      if (joined.ok) {
+        onJoined(joined.value.docId);
+        onClose();
+      } else setError(joinFailure(joined.error.code));
+    } catch {
+      setError(joinFailure("server_error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <JoinDialog
+      role={link.role}
+      busy={busy}
+      error={error}
+      onAdd={() => void add()}
+      onCancel={onClose}
     />
   );
 }

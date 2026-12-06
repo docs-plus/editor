@@ -105,6 +105,13 @@ import {
 } from "@/lib/platform/web/library/web-doc-session";
 import { withMaintenance } from "@/lib/platform/web/library/web-lease";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
+import {
+  isJoinPath,
+  type JoinTarget,
+  OWN_HOST_JOIN_PATH,
+  readJoinFragment,
+} from "@/lib/sharing/library-join";
+import { LINK_PROBLEM_COPY } from "@/lib/sharing/link";
 import { isMac } from "@/lib/shortcuts";
 import { browserLocks } from "@/lib/web-locks";
 
@@ -183,6 +190,15 @@ const LibraryShare =
     ? dynamic(
         () =>
           import("./share/library-share").then((module) => module.LibraryShare),
+        { ssr: false },
+      )
+    : () => null;
+
+const LibraryJoin =
+  process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+    ? dynamic(
+        () =>
+          import("./share/library-share").then((module) => module.LibraryJoin),
         { ssr: false },
       )
     : () => null;
@@ -369,6 +385,33 @@ function copyFailureMessage(failure: string): string {
     default:
       return "This copy couldn’t be added. Download the document in the sandbox and import it here instead.";
   }
+}
+
+/**
+ * (W10) The share a join address (`/library/join#id=…&e=…`) carried: read
+ * once, then the fragment leaves the address bar and history at once,
+ * before anything else can read it. Nothing is stored until Add.
+ */
+function useJoinLink(): [JoinTarget | null, () => void] {
+  const [link, setLink] = useState<JoinTarget | null>(null);
+  const captured = useRef(false);
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_LIBRARY_SHARING !== "1") return;
+    if (captured.current || !isJoinPath(location.pathname)) return;
+    captured.current = true;
+    const read = readJoinFragment(location.hash);
+    const base = location.pathname === OWN_HOST_JOIN_PATH ? "/" : LIBRARY_PATH;
+    // `null` state: Next's router adopts the URL (as the `/s/` page does),
+    // and again once its own patch of `replaceState` is in place.
+    const strip = () =>
+      history.replaceState(null, "", `${base}${location.search}`);
+    strip();
+    const timer = setTimeout(strip, 0);
+    if (read.kind === "join") setLink(read.link);
+    else announce(LINK_PROBLEM_COPY[read.kind]);
+    return () => clearTimeout(timer);
+  }, []);
+  return [link, useCallback(() => setLink(null), [])];
 }
 
 /** Opens storage, the index and the session; closes all on unmount. */
@@ -571,6 +614,7 @@ function useLibraryConnection() {
 export function LibraryRoot() {
   const { library, problem, setProblem, blocked, storage, closeLibrary } =
     useLibraryConnection();
+  const [joinLink, clearJoin] = useJoinLink();
   const [view, setView] = useState<View>({ kind: "home" });
   const [localeReady, setLocaleReady] = useState(pseudoLocale === null);
   useEffect(() => {
@@ -726,6 +770,14 @@ export function LibraryRoot() {
         onAdd={() => void addCopy()}
         onCancel={() => setCopy(null)}
       />
+      {joinLink && library?.sharing && problem === null ? (
+        <LibraryJoin
+          sharing={library.sharing}
+          link={joinLink}
+          onJoined={(id) => show({ kind: "doc", id })}
+          onClose={clearJoin}
+        />
+      ) : null}
       <Shell
         library={library}
         view={view}

@@ -155,3 +155,36 @@ export function stopWithKeyOutcome(
   if (code === "rate_limited") return "rate_limited";
   return "failed";
 }
+
+/** §8.1: the join question, before anything is stored. */
+export function joinQuestion(role: "edit" | "view"): {
+  title: string;
+  description: string;
+} {
+  return {
+    title: "Add this live document to My documents?",
+    description:
+      role === "edit"
+        ? "Anyone with the link can edit it. Your copy is saved in this browser and syncs while you’re online."
+        : "You can read it; only people with the edit link can change it. Your copy is saved in this browser.",
+  };
+}
+
+/** Why a join didn't add the document. */
+export function joinFailure(code: string): string {
+  switch (code) {
+    case "not_found":
+      return "This live document doesn’t exist anymore. Ask for a new link.";
+    case "sharing_stopped":
+      return "The person who shared this stopped sharing.";
+    case "forbidden":
+      return "This document is already in My documents, from another link.";
+    case "offline":
+    case "captive":
+      return "You’re offline. Connect, then try again.";
+    case "rate_limited":
+      return "The server is busy. Try again in a minute.";
+    default:
+      return "Couldn’t add this document. Try again.";
+  }
+}
