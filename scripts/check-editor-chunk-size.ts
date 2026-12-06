@@ -472,8 +472,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   is Hocus's, not in the group. Clean builds, no flags, on `main` at
  *   99531a3 (after #436): +30,413 → +32,320 B (408,301 → 410,208 B gz).
  *   16,453 + 1,907 = 18,360.
+ * - Caret scroll settled after a long paste (#481,
+ *   `t3/fix-caret-scroll-offscreen-blocks`): +269 B. `CaretBlockVisible`
+ *   (eager) counts the scrolls that take the caret to another top-level
+ *   block and, for a few frames after one, runs the scroll again when
+ *   layout moves the caret; the off-screen block estimates in every look
+ *   but classic are in the page's own lines (`4lh`, `1lh`, `9em`, CSS).
+ *   Clean builds, no flags, on `main` at c2eb0be: +32,320 → +32,589 B
+ *   (410,208 → 410,477 B gz). 18,360 + 269 = 18,629.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 18_360;
+export const EDITOR_CHUNK_LEDGER_BYTES = 18_629;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
