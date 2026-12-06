@@ -135,8 +135,15 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   wait, the This browser card's entry). Clean builds with the library and
  *   comments on and sharing off: base #467 (on `main` 44183df) measures
  *   120,051 B, this 120,370 B.
+ * - #478 (add a live share to My documents): +230 B. The join dialog
+ *   loads with the share chunk; the group keeps the join address check
+ *   (`join-address.ts`), which clears a join link's secret even in a
+ *   build without sharing, and the "sharing didn't load" state. The link
+ *   grammar stays out of a build without sharing. Clean builds with the
+ *   library and comments on and sharing off: base #473 measures
+ *   120,370 B, this 120,600 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 99_226;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 99_456;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
