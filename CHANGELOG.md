@@ -9,6 +9,32 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the daily purge ends expired shares (#PR)
+
+#### Fixed
+
+- **An expired share stayed on the server until its link was next used.**
+  Only a connection ended a share past its expiry, so one nobody opened
+  again kept its document and comments for good. The daily `editor-purge`
+  run (`PURGE_MODE=on`) now ends every expired share after the retention
+  purge and before the asset sweep (`endExpiredShares` in
+  `lib/sharing/share-store.ts`): it deletes the document, tombstones its
+  name and unlinks its images, exactly as a connection would, with reason
+  `expired`. Hocus closes any open connection within
+  `SHARE_ENDED_POLL_SECONDS`.
+- Each share ends in its own `IMMEDIATE` transaction whose `UPDATE`
+  re-checks the expiry against the row as it is then, so a share edited or
+  first saved after the run listed it is never ended.
+- The privacy page now says a shared document is deleted 30 days after its
+  last edit "(within a day)".
+
+#### Deploy
+
+- No host change. The first `on` run after this deploy ends every share
+  already past its expiry and logs them as `share_expiry_completed`
+  (`endedCount`, `endedIds`); a dry run lists them under `shareExpiry`.
+  `share_expiry_failed` means the run exits 1; the next run retries.
+
 ### Deploy: My documents on in production, on tiny.docs.plus (#460)
 
 #### Added
@@ -65,8 +91,7 @@ since the previous tag.
   `TINYDOCY_SHARING=1`; `/s/` links work for shares made by other clients.
 - **My documents' editor doesn't mount comments** yet, so
   `NEXT_PUBLIC_COMMENTS=on` reaches live shares only.
-- **An expired share is deleted only when its link is next used** (no sweep
-  ends it), and the daily database backups hold shares for 14 days.
+- The daily database backups hold shares for 14 days.
 - **Moving to `LIBRARY_HOST` later strands what browsers stored here:** the
   sandbox's `/library` then redirects, so nothing can open the old copies.
   Plan a migration first (deploy runbook, "Production feature flags").

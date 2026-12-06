@@ -240,6 +240,16 @@ A share that already ended (its owner stopped it, or it expired) is
 reported as such and its open reports are marked `actioned`; there is
 nothing left to remove.
 
+Expired shares end on their own, the same way as a removal (document
+deleted, name tombstoned, images unlinked for the asset sweep), with reason
+`expired`. A share expires `SHARE_EXPIRY_DAYS` (30) after its last stored
+edit, or an hour after it was created if it was never edited. A connection
+ends an expired share at once, and the daily `editor-purge` run
+(`PURGE_MODE=on`) ends every other one, so none outlives its expiry by more
+than a day. Each end re-checks the expiry, so a share edited since the run
+listed it stays. Log line: `share_expiry_completed` (count and share ids);
+a dry run lists them under `shareExpiry`.
+
 ## 4a. Images: review and block
 
 ```bash

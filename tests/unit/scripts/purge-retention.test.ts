@@ -17,7 +17,12 @@ import {
   upsertDocumentActivity,
 } from "@/lib/security/activity-store";
 import { closeDocumentSoftly } from "@/lib/security/closed-documents";
-import { bootstrapSharesTable } from "@/lib/sharing/share-store";
+import { shareDocumentName } from "@/lib/sharing/share-name";
+import {
+  bootstrapSharesTable,
+  getShare,
+  recordShareStored,
+} from "@/lib/sharing/share-store";
 import {
   backupDatabase,
   consumeDeployMarker,
@@ -28,6 +33,7 @@ import {
   previewRetentionPurge,
   runRetentionPurge,
 } from "@/scripts/purge-retention";
+import { seedShare } from "@/tests/helpers/share-db";
 
 const DAY = 24 * 60 * 60 * 1000;
 const STALE = "44444444-4444-4444-4444-444444444444";
@@ -528,6 +534,77 @@ describe("purge-retention CLI", () => {
       n: 1,
     });
     backup.close();
+  });
+
+  /** Two shares: one unedited for 31 days, one edited a day ago. */
+  const withShares = (dbPath: string) => {
+    const target = new Database(dbPath);
+    bootstrapSharesTable(target);
+    const ids = [31, 1].map((daysAgo) => {
+      const { shareId } = seedShare(target, Date.now() - 40 * DAY);
+      target
+        .prepare("INSERT INTO documents (name, data) VALUES (?, ?)")
+        .run(shareDocumentName(shareId), Buffer.from("{}"));
+      recordShareStored(target, shareId, 2, Date.now() - daysAgo * DAY);
+      return shareId;
+    });
+    target.close();
+    return { expired: ids[0], live: ids[1] };
+  };
+
+  const statusOf = (dbPath: string, shareId: string) => {
+    const target = new Database(dbPath);
+    const share = getShare(target, shareId);
+    target.close();
+    return share?.status;
+  };
+
+  it("a dry run lists the expired shares and ends none", () => {
+    const dbPath = setup();
+    const { expired, live } = withShares(dbPath);
+
+    const { stderr } = run(dbPath, "dry-run");
+
+    const entry = JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}");
+    expect(entry.shareExpiry).toEqual({ expiredShareIds: [expired] });
+    expect(statusOf(dbPath, expired)).toBe("committed");
+    expect(statusOf(dbPath, live)).toBe("committed");
+  });
+
+  it("ends the expired shares after the purge when PURGE_MODE is on", () => {
+    const dbPath = setup();
+    const { expired, live } = withShares(dbPath);
+
+    const result = run(dbPath, "on");
+
+    expect(result.exitCode).toBe(0);
+    const events = result.stderr
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const order = events.map((entry) => entry.event);
+    expect(order.indexOf("share_expiry_completed")).toBeGreaterThan(
+      order.indexOf("retention_purge_completed"),
+    );
+    expect(order.indexOf("share_asset_sweep_completed")).toBeGreaterThan(
+      order.indexOf("share_expiry_completed"),
+    );
+    expect(
+      events.find((entry) => entry.event === "share_expiry_completed"),
+    ).toMatchObject({ endedCount: 1, endedIds: [expired] });
+    expect(statusOf(dbPath, expired)).toBe("ended");
+    expect(namesIn(dbPath)).not.toContain(shareDocumentName(expired));
+    expect(statusOf(dbPath, live)).toBe("committed");
+    expect(namesIn(dbPath)).toContain(shareDocumentName(live));
+  });
+
+  it("ends no share when PURGE_MODE is off", () => {
+    const dbPath = setup();
+    const { expired } = withShares(dbPath);
+
+    run(dbPath, "off");
+
+    expect(statusOf(dbPath, expired)).toBe("committed");
   });
 
   // scripts/deploy.sh writes the marker just before PM2 registers the app.

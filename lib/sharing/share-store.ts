@@ -193,18 +193,40 @@ export function recordShareStored(
   ).run(sizeBytes, nowMs, shareId);
 }
 
+/**
+ * `isShareExpired` as SQL, for a share that has not ended. Its two
+ * parameters are `nowMs - PENDING_SHARE_TTL_MS` and `nowMs - expiryMs`.
+ */
+const EXPIRED_SQL = `((status = 'pending' AND created_at < ?)
+  OR (status = 'committed' AND last_edit_at < ?))`;
+
+const expiredParams = (nowMs: number, expiryMs: number) =>
+  [nowMs - PENDING_SHARE_TTL_MS, nowMs - expiryMs] as const;
+
+/**
+ * Ends the share and drops what it held. With `onlyIfExpiredMs`, the
+ * `UPDATE` itself re-checks the expiry, so an edit stored since the caller
+ * last read the row keeps the share.
+ */
 function endShareInTransaction(
   db: Database,
   shareId: string,
   reason: ShareEndReason,
   nowMs: number,
+  onlyIfExpiredMs?: number,
 ): boolean {
+  const expiredOnly = onlyIfExpiredMs !== undefined;
   const result = db
     .prepare(
       `UPDATE shares SET status = 'ended', ended_reason = ?, ended_at = ?
-       WHERE share_id = ? AND status != 'ended'`,
+       WHERE share_id = ? AND status != 'ended'${expiredOnly ? ` AND ${EXPIRED_SQL}` : ""}`,
     )
-    .run(reason, nowMs, shareId);
+    .run(
+      reason,
+      nowMs,
+      shareId,
+      ...(expiredOnly ? expiredParams(nowMs, onlyIfExpiredMs) : []),
+    );
   if (result.changes === 0) return false;
   dropShareAssets(db, shareId);
   const name = shareDocumentName(shareId);
@@ -230,6 +252,62 @@ export function endShare(
   return db.transaction(() =>
     endShareInTransaction(db, shareId, reason, nowMs),
   )();
+}
+
+/**
+ * The shares `isShareExpired` would call expired, oldest first: committed
+ * shares unedited for `expiryMs` and pending ones older than
+ * `PENDING_SHARE_TTL_MS`. Reads only.
+ */
+export function findExpiredShareIds(
+  db: Database,
+  nowMs: number,
+  expiryMs: number,
+): string[] {
+  return (
+    db
+      .prepare(
+        `SELECT share_id FROM shares WHERE ${EXPIRED_SQL}
+         ORDER BY last_edit_at, share_id`,
+      )
+      .all(...expiredParams(nowMs, expiryMs)) as Array<{ share_id: string }>
+  ).map((row) => row.share_id);
+}
+
+/**
+ * Ends every expired share as `expired`, as a connection to it would
+ * (`authenticateShare`), so a share nobody opens again still goes on time.
+ * Each share ends in its own transaction (`endShareIfExpired`) whose
+ * `UPDATE` re-checks the expiry against the row as it is then: a share
+ * edited or committed after the list was read is left alone. Returns the
+ * ids ended.
+ * The Hocus process closes their live connections (`closeEndedShares`).
+ */
+export function endExpiredShares(
+  db: Database,
+  nowMs: number,
+  expiryMs: number,
+): string[] {
+  return findExpiredShareIds(db, nowMs, expiryMs).filter((shareId) =>
+    endShareIfExpired(db, shareId, nowMs, expiryMs),
+  );
+}
+
+/**
+ * Ends one share as `expired` if, as it is now, it is past its expiry, in
+ * an `IMMEDIATE` transaction. False when it is not expired (or ended).
+ */
+export function endShareIfExpired(
+  db: Database,
+  shareId: string,
+  nowMs: number,
+  expiryMs: number,
+): boolean {
+  return db
+    .transaction(() =>
+      endShareInTransaction(db, shareId, "expired", nowMs, expiryMs),
+    )
+    .immediate();
 }
 
 /** Turns editing off for everyone; the view token keeps working. */

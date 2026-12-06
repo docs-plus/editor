@@ -115,14 +115,13 @@ export default function PrivacyPage() {
         </p>
         <p>
           A shared document ends when the person who shared it stops sharing, or{" "}
-          {PRIVACY_RETENTION.shareExpiryDays} days after its last edit. When it
-          ends, its link stops working and its text and comments are deleted
-          from the server, and its images within three days. An expired document
-          stays on the server until someone next uses its link, which deletes
-          it. Our server&apos;s database, shared documents included, is backed
-          up daily, and each daily backup is kept for{" "}
-          {PRIVACY_RETENTION.backupDays} days. We also keep one backup taken
-          before shared documents existed, which holds none of them.
+          {PRIVACY_RETENTION.shareExpiryDays} days after its last edit (within a
+          day). When it ends, its link stops working and its text and comments
+          are deleted from the server, and its images within three days. Our
+          server&apos;s database, shared documents included, is backed up daily,
+          and each daily backup is kept for {PRIVACY_RETENTION.backupDays} days.
+          We also keep one backup taken before shared documents existed, which
+          holds none of them.
         </p>
         <p>
           When a document is shared, the server keeps a keyed hash of the
