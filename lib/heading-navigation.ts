@@ -1,15 +1,11 @@
 import type { Editor } from "@tiptap/core";
 
 import { findTocAnchor } from "@/extensions/table-of-contents";
+import { POINTER_SCROLL_TAKEOVER_EVENTS } from "@/lib/scroll-takeover";
 
 /** How long a smooth scroll may run before its settle pass is dropped. */
 const SCROLL_SETTLE_TIMEOUT_MS = 5000;
-const SCROLL_TAKEOVER_EVENTS = [
-  "wheel",
-  "touchstart",
-  "keydown",
-  "pointerdown",
-];
+const SCROLL_TAKEOVER_EVENTS = [...POINTER_SCROLL_TAKEOVER_EVENTS, "keydown"];
 
 export type ScrollBlock = "start" | "center";
 
