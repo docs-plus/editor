@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Added: comments in My documents (#PR)
+### Added: comments in My documents (#466)
 
 #### Added
 
