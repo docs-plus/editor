@@ -11,14 +11,22 @@
  * by the same amount. Keep lazy what is cheap to keep lazy (the spec names
  * `fflate`, import, tag dialogs, Settings › Storage and the backup folder).
  *
- * Usage: `NEXT_PUBLIC_LIBRARY=1 LIBRARY_ALLOW_SHARED_ORIGIN=1 bun run build`,
- * then `NEXT_PUBLIC_LIBRARY=1 bun scripts/check-library-chunk-size.ts
- * [--dir .next]`. Exits 1 when over budget, or when the flag says the
- * library is in the build and its chunk isn't. A flag-off build (CI's,
- * production's) carries no library: the check says so and passes.
+ * The budget is for the build production ships (#475): CI builds with
+ * production's flags (`deploy/production.env`, library on) and runs this
+ * with `--production-flags` (`scripts/production-flags.ts` says how), so
+ * its ledger lines are measured that way. CI's default build has the
+ * library off: there the check only makes sure no library string ships.
+ *
+ * Usage: `bun scripts/check-library-chunk-size.ts [--dir .next]
+ * [--production-flags]`; without `--production-flags` it reads
+ * `NEXT_PUBLIC_LIBRARY` from the environment. Exits 1 when over budget,
+ * when the flag says the library is in the build and its chunk isn't, or
+ * when a flag-off build carries library code.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { checkFlags, PRODUCTION_FLAGS_FILE } from "./production-flags";
 
 /**
  * Gzipped bytes of the `LibraryRoot` group when W4 set the fence (5 files:
@@ -155,8 +163,14 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   The four together measure +623 B on batch 3 (122,097 → 122,720 B,
  *   clean builds with the library and comments on and sharing off), 24 B
  *   more than the 599 B they measured on `main`.
+ * - Production's other flags, recorded by no PR (#475): +79 B. The lines
+ *   above were measured with the library and comments on; production also
+ *   turns on presence, shares, web Settings, touch organise and the rest of
+ *   `deploy/production.env`. Clean builds on `main` at 92cbe06: the library
+ *   and comments on 122,720 B (the budget), production's flags 122,799 B.
+ *   From here CI measures this fence with production's flags.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_576;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
@@ -231,11 +245,15 @@ export function libraryLeaks(nextDir: string): string[] {
 function main() {
   const dirFlag = process.argv.indexOf("--dir");
   const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
-  // A build with the library off ships none of it (production today);
-  // the fence then has nothing to measure. Build with NEXT_PUBLIC_LIBRARY=1
-  // (and LIBRARY_ALLOW_SHARED_ORIGIN=1 locally) to measure it.
-  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") {
-    // Off (CI's and production's build): nothing of the library ships.
+  const { production, env } = checkFlags();
+  console.log(
+    production
+      ? `Build: production's flags (${PRODUCTION_FLAGS_FILE})`
+      : "Build: flags from the environment",
+  );
+  // A build with the library off (CI's default build) ships none of it,
+  // so the fence has nothing to measure; the production-flags build does.
+  if (env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") {
     const leaks = libraryLeaks(nextDir);
     if (leaks.length > 0) {
       console.error("Library code in a build with NEXT_PUBLIC_LIBRARY off:");
@@ -258,7 +276,7 @@ function main() {
   );
   if (gzipBytes > LIBRARY_CHUNK_BUDGET_BYTES) {
     console.error(
-      "The library chunk is over budget: lazy-load the new surface, or record a ledger line.",
+      "The library chunk is over budget: lazy-load what is cheap to keep lazy, or record a ledger line measured with production's flags.",
     );
     process.exit(1);
   }

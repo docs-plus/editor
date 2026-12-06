@@ -5,7 +5,11 @@
  * would ship them to every web reader. Run after `bun run build` (CI's
  * build job):
  *
- *   bun scripts/check-web-build.ts [--dir .next]
+ *   bun scripts/check-web-build.ts [--dir .next] [--production-flags]
+ *
+ * `--production-flags` reads the flags from `deploy/production.env` (CI's
+ * production-flags build, `scripts/production-flags.ts`), otherwise from
+ * the environment.
  *
  * With `NEXT_PUBLIC_LIBRARY=1`, My documents also draws X posts as the link
  * card (#474), so the card may ship there, and only there: in the image
@@ -15,6 +19,8 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+
+import { checkFlags } from "./production-flags";
 
 /** Strings only desktop-only code carries, each with where it lives. */
 export const DESKTOP_ONLY_MARKERS: Readonly<Record<string, string>> = {
@@ -94,7 +100,7 @@ export function findDesktopOnlyCode(
 function main() {
   const dirFlag = process.argv.indexOf("--dir");
   const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
-  const libraryOn = process.env.NEXT_PUBLIC_LIBRARY?.trim() === "1";
+  const libraryOn = checkFlags().env.NEXT_PUBLIC_LIBRARY?.trim() === "1";
   const hits = findDesktopOnlyCode(nextDir, { libraryOn });
   for (const { file, marker } of hits) {
     console.error(`${file}: "${marker}", ${DESKTOP_ONLY_MARKERS[marker]}`);
