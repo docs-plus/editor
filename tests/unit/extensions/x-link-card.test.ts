@@ -228,8 +228,11 @@ describe("library documents on the web (AssetHyperMultimediaKit)", () => {
     expect(cardOrEmbed(ed)).toEqual({ card: false, embed: true });
   });
 
-  it("draws the link card with xLinkCards and never reaches X", async () => {
-    const kit = (await assetKit()).configure({ xLinkCards: true });
+  it("draws the link card with drawX and never reaches X", async () => {
+    const { withXLinkCard } = await import(
+      "@/extensions/hyper-multimedia/x-link-card"
+    );
+    const kit = (await assetKit()).configure({ drawX: withXLinkCard });
     const ed = await createEditor(POST, kit);
     await settle();
 
