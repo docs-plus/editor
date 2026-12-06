@@ -21,6 +21,7 @@ need a part that isn't built, or a setting that isn't made, name it:
 | Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6, #456 | built: main starts it before `ready` (`desktop/main/crash-reports.ts`); minidumps stay in `app.getPath('crashDumps')` (on Windows `%LOCALAPPDATA%\TinyDocy\Crashpad`), are never uploaded, and each start keeps the newest 10, none older than 30 days. How a tester finds a dump is an owner decision (see [Crash triage](#crash-triage)) |
 | Release notes script and the bundled What's New | P3.4 (Q14), #239 | built (`scripts/desktop-release-notes.ts`, `desktop/whats-new/`) |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | not built. Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
+| Live sharing on by default (Share and Join, through production) | P4.4, #469 | release builds share by default; see [Live sharing](#live-sharing) |
 
 **Exit criterion (plan P3.4):** this runbook has been followed once on a beta.
 Still open: no beta has been tagged. Record that run in [Dry runs](#dry-runs)
@@ -100,6 +101,11 @@ change.
      truth:** the release job builds with
      `-c.extraMetadata.version=<version>` from `desktop-v<version>` (#230).
    - Merge it through the queue like any PR.
+   - **Blocking while desktop sharing is on (#469):** the desktop privacy
+     text describes sharing (`privacy-desktop-draft.md` open item 5,
+     published on `/privacy`). Until it does, it says "Nothing from your
+     documents" reaches a server, which a build that shares makes false:
+     don't tag.
 3. **Tag** the merged commit on `main`:
    `git tag -a desktop-v<version> -m "TinyDocy <version>" <sha> && git push origin desktop-v<version>`.
 4. **Approve the release job** in the `desktop-release` environment (P3.1).
@@ -133,6 +139,53 @@ gh attestation verify <file> --repo docs-plus/editor \
   --signer-workflow docs-plus/editor/.github/workflows/release-desktop.yml \
   --source-ref refs/tags/desktop-v<version>
 ```
+
+## Live sharing
+
+Release builds share by default (P4.4, #469): Share, Join, Copy link and
+Manage sharing are on, through the one production pair, the sync server
+`wss://ws.tiny.docs.plus` with links that name `tiny.docs.plus`
+(`KNOWN_SHARE_ENDPOINTS` in `desktop/main/share-endpoint.ts`). The release
+workflow already builds with `NEXT_PUBLIC_HOCUS_URL=wss://ws.tiny.docs.plus`;
+a release build whose sync server is any other has sharing off, so links
+naming `tiny.docs.plus` never send their tokens elsewhere.
+
+| Build | Sharing | Turn it off / on |
+|---|---|---|
+| Release (`--flavor release`, the published installers) | **on**, production pair only | `TINYDOCY_SHARING=0` in the app's environment turns it off on one machine |
+| Test (`--flavor test`, the `electron` specs) and unbundled dev runs | off | `TINYDOCY_SHARING=1` with a local Hocus and `TINYDOCY_SHARE_LINK_HOST` (tests/TESTING.md, "Share consent") |
+
+**Nothing reaches the server until someone shares.** Opening a Local
+document sends no request: `share.info` answers from main without asking
+the server. The app asks `/api/info` only when the person presses Share;
+joining a link, resetting a link and a live document reach the server as
+before. If Share finds sharing off on the server, the reason shows beside
+the button ("Sharing is turned off on the server right now. You can still
+send a copy."), which stays pressable: each press asks the server again, so
+Share works again once the server's `HOCUS_SHARES` is back on, with no
+restart.
+
+**The server side, in `ecosystem.config.cjs`:**
+
+- `HOCUS_SHARES` is the kill switch installed apps obey (`readonly` keeps
+  existing shares readable, `off` ends them for every app). Use it, not a
+  new build, to stop sharing in an incident.
+- `HOCUS_ALLOWED_ORIGINS` must include `app://tinydocy`: a live document's
+  socket opens from the app's window with that `Origin`. Without it every
+  desktop live document is refused at the upgrade. `deploy-config.test.ts`
+  checks it.
+- The share HTTP endpoints (`HOCUS_SHARE_ORIGINS`) need nothing for the
+  desktop: main calls them through `net.fetch`, which sends no `Origin`.
+- `HOCUS_ASSETS` is `readonly` in production (owner, 2026-12-03). While it
+  is, a document with images can't be shared: the consent window disables
+  Share with "The server isn't taking images right now. Remove the images
+  to share this document live, or send a copy." Documents without
+  images share normally. Turning it `on` is the owner's call.
+
+**Before the first release with sharing on:** the desktop privacy text
+needs its shared-documents section (`privacy-desktop-draft.md`, open item
+5), and the share takedown runbook (`share-takedown-runbook.md`) is the
+on-call procedure for reported shares.
 
 ## Staged rollout
 

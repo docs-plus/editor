@@ -15,6 +15,15 @@
  * skeleton of each table (its rows, cells and their spans), so the
  * editor finds nothing left to fill.
  *
+ * The tables read are the ones windows show, decided by the editor's own
+ * schema as y-tiptap applies it (`shownTables`, #450): a node whose
+ * children don't fit its content rules, of a name or with a mark the
+ * schema lacks, is dropped there as in every window, with what it holds.
+ * Only a table a window shows as Yjs holds it (no row or cell dropped) is
+ * filled; the others spend the span budget as windows do and are left to
+ * the windows' schema repair. Hocus loads that schema (the headless one,
+ * about 12 MB) with the first document holding a table (`createLoadFill`).
+ *
  * Not idempotent: it assumes one writer per document. Two fills of one
  * table under two client ids are two sets of cells, so:
  * - With Redis (`HOCUS_REDIS=1`), another instance may hold the document
@@ -47,7 +56,7 @@
  *   the smaller ones after it still fill. A skipped table stays as stored
  *   and locked in every window until a later load fits it.
  *
- * Yjs and ProseMirror's model only: no editor schema, no DOM.
+ * Yjs, ProseMirror's model and the editor's schema: no view, no DOM.
  */
 import { type Node as PMNode, Schema } from "@tiptap/pm/model";
 import * as Y from "yjs";
@@ -60,6 +69,7 @@ import {
   type TableFill,
 } from "@/lib/table-fill";
 import { linearTableMap } from "@/lib/table-fill-map";
+import { holdsTable, type ShownRow, shownTables } from "@/lib/table-fill-shown";
 import {
   boundTableSpans,
   type SpanBudget,
@@ -108,66 +118,12 @@ const skeleton = new Schema({
   },
 });
 
-const CELL_NAMES = new Set(["tableCell", "tableHeader"]);
-
 type Cell = {
   name: string;
   colspan: unknown;
   rowspan: unknown;
   colwidth: unknown;
 };
-
-/** `el`'s element children, or null when it holds text. */
-function elements(el: Y.XmlElement): Y.XmlElement[] | null {
-  const children = el.toArray();
-  return children.every((child) => child instanceof Y.XmlElement)
-    ? (children as Y.XmlElement[])
-    : null;
-}
-
-/** A table's row in Yjs and its cells. */
-type Row = { el: Y.XmlElement; cells: Y.XmlElement[] };
-
-/** Whether a Yjs text shows as text: runs, none an embed y-tiptap refuses. */
-function showsText(text: Y.XmlText): boolean {
-  const runs = text.toDelta() as { insert: unknown }[];
-  return runs.length > 0 && runs.every((run) => typeof run.insert === "string");
-}
-
-/**
- * Whether y-tiptap shows `el` as a cell, as far as checked here: a cell
- * holding blocks and no text (its content is `block+`; it drops a cell
- * that doesn't fit). The blocks themselves aren't read, so a cell whose
- * blocks don't fit can count as shown when y-tiptap drops it (#450).
- */
-function shownCell(el: Y.XmlElement): boolean {
-  if (!CELL_NAMES.has(el.nodeName)) return false;
-  let blocks = 0;
-  for (const child of el.toArray()) {
-    if (child instanceof Y.XmlElement) blocks += 1;
-    else if (child instanceof Y.XmlText && showsText(child)) return false;
-  }
-  return blocks > 0;
-}
-
-/**
- * `table`'s rows, or null for a shape a window shows otherwise than Yjs
- * holds it, as far as checked here (text or a block between rows or in a
- * row, a cell holding no block or text; #450 for the rest): left as it is
- * (`shownRows`).
- */
-function readRows(table: Y.XmlElement): Row[] | null {
-  const rows = elements(table);
-  if (!rows || rows.length === 0) return null;
-  const out: Row[] = [];
-  for (const el of rows) {
-    if (el.nodeName !== "tableRow") return null;
-    const cells = elements(el);
-    if (!cells?.every(shownCell)) return null;
-    out.push({ el, cells });
-  }
-  return out;
-}
 
 const cellOf = (el: Y.XmlElement): Cell => ({
   name: el.nodeName,
@@ -204,51 +160,6 @@ function spansKept(rows: Cell[][], budget: SpanBudget): boolean {
   );
 }
 
-/**
- * The cells a window shows of `row`, or null when y-tiptap drops the row,
- * for the shapes checked here (text or a block in the row); see
- * `shownRows`.
- */
-function shownRow(row: Y.XmlElement): Y.XmlElement[] | null {
-  const cells: Y.XmlElement[] = [];
-  for (const child of row.toArray()) {
-    if (child instanceof Y.XmlText) {
-      if (showsText(child)) return null;
-    } else if (child instanceof Y.XmlElement) {
-      if (!CELL_NAMES.has(child.nodeName)) return null;
-      if (shownCell(child)) cells.push(child);
-    }
-  }
-  return cells;
-}
-
-/**
- * The rows a window shows of a table `readRows` refuses, or null when it
- * shows no table, for the shapes the tests cover. y-tiptap builds each
- * node from the ones it could build inside it and drops one whose content
- * then doesn't fit: a cell holding no block, a row holding text or a
- * block, then a table with text or a block between its rows, or no rows
- * left. The window's guard bounds the rows that remain, spending the
- * shared budget. These are ad-hoc checks, not the schema's content rules:
- * other hand-written shapes (blocks that don't fit a cell, an element of a
- * name the schema lacks, which counts here as a block where y-tiptap drops
- * just it) can still disagree with a window (#450), within the allowance
- * each table's spans get (`spanAllowance`).
- */
-function shownRows(table: Y.XmlElement): Y.XmlElement[][] | null {
-  const rows: Y.XmlElement[][] = [];
-  for (const child of table.toArray()) {
-    if (child instanceof Y.XmlText) {
-      if (showsText(child)) return null;
-    } else if (child instanceof Y.XmlElement) {
-      if (child.nodeName !== "tableRow") return null;
-      const row = shownRow(child);
-      if (row) rows.push(row);
-    }
-  }
-  return rows.length > 0 ? rows : null;
-}
-
 /** Whether `rows` is whole at a glance: same widths, no spans, no widths. */
 const plain = (rows: Cell[][]) =>
   rows.every(
@@ -282,60 +193,42 @@ function skeletonOf(rows: Cell[][]): PMNode {
 }
 
 /** A table to fill: its Yjs rows, its skeleton and the skeleton filled. */
-type Planned = { rows: Row[]; raw: PMNode; fill: TableFill };
+type Planned = { rows: ShownRow[]; raw: PMNode; fill: TableFill };
 
 /**
- * Every table in `parent` a window shows, a table before the ones nested
- * in its cells: `visit` returns the cells it shows, the only ones read.
+ * The tables in `fragment` to fill, in document order: of the tables a
+ * window shows (`shownTables`, by the editor's `schema`), those it shows
+ * as Yjs holds them, whose fill is past `minFillBytes` as a window sizes
+ * it (`isLargeFill`, the same `fillSize`, which leaves out new cells'
+ * widths), so a table is the window's or Hocus's, never both. A table a
+ * window shows otherwise (a row or cell it drops) is left to its repair,
+ * but spends the span budget as the window does. The fill's full size
+ * (`fillBytes` of `fillTable`, widths included) is what counts against
+ * the room left. Tables are mapped in linear time (`linearTableMap`):
+ * this runs on every load, on Hocus's one event loop, and
+ * prosemirror-tables' map is quadratic in rows under a rowspan.
  */
-function forEachTable(
-  parent: Y.XmlFragment | Y.XmlElement,
-  visit: (table: Y.XmlElement) => readonly Y.XmlElement[],
-): void {
-  for (const child of parent.toArray()) {
-    if (!(child instanceof Y.XmlElement)) continue;
-    if (child.nodeName !== "table") forEachTable(child, visit);
-    else for (const cell of visit(child)) forEachTable(cell, visit);
-  }
-}
-
-/**
- * The tables in `fragment` to fill, in document order: those whose fill
- * is past `minFillBytes` as a window sizes it (`isLargeFill`, the same
- * `fillSize`, which leaves out new cells' widths), so a table is the
- * window's or Hocus's, never both. The fill's full size (`fillBytes` of
- * `fillTable`, widths included) is what counts against the room left.
- * Tables are mapped in linear time (`linearTableMap`): this runs on every
- * load, on Hocus's one event loop, and prosemirror-tables' map is
- * quadratic in rows under a rowspan.
- */
-function plan(fragment: Y.XmlFragment, minFillBytes: number): Planned[] {
+function plan(
+  fragment: Y.XmlFragment,
+  schema: Schema,
+  minFillBytes: number,
+): Planned[] {
   const budget = spanBudget();
   const planned: Planned[] = [];
-  forEachTable(fragment, (table) => {
-    const rows = readRows(table);
-    if (!rows) {
-      // Never filled here, but windows bound what they show of it: spend
-      // the budget as they do, for the shapes `shownRows` reads (#450).
-      const shown = shownRows(table) ?? [];
-      if (shown.length > 0)
-        boundTableSpans(
-          shown.map((row) => row.map(cellOf)),
-          budget,
-        );
-      return shown.flat();
-    }
-    const shown = rows.flatMap((row) => row.cells);
+  for (const { rows, whole } of shownTables(fragment, schema)) {
     const cells = rows.map((row) => row.cells.map(cellOf));
-    if (plain(cells) || !spansKept(cells, budget)) return shown;
+    if (!whole) {
+      boundTableSpans(cells, budget);
+      continue;
+    }
+    if (plain(cells) || !spansKept(cells, budget)) continue;
     const raw = skeletonOf(cells);
-    if (!isLargeFill(raw, minFillBytes, linearTableMap)) return shown;
+    if (!isLargeFill(raw, minFillBytes, linearTableMap)) continue;
     const fill = fillTable(raw, linearTableMap);
     const count = cells.reduce((sum, row) => sum + row.length, 0);
     if (fill && fill.cells <= spanAllowance(rows.length, count).fill)
       planned.push({ rows, raw, fill });
-    return shown;
-  });
+  }
   return planned;
 }
 
@@ -405,6 +298,18 @@ const tally = (): TableFillTally => ({
   estimatedBytes: 0,
 });
 
+/** `doc`'s editor fragment, or null when it has none (none is made). */
+const editorFragment = (doc: Y.Doc) =>
+  doc.share.has(EDITOR_FRAGMENT_NAME)
+    ? doc.getXmlFragment(EDITOR_FRAGMENT_NAME)
+    : null;
+
+/** Whether `doc`'s editor fragment holds a table; reads no text. */
+export function holdsTables(doc: Y.Doc): boolean {
+  const fragment = editorFragment(doc);
+  return fragment !== null && holdsTable(fragment);
+}
+
 /**
  * Fills the ragged tables in `doc`'s editor fragment that the editor
  * would leave as stored (fill past `minFillBytes`, by default the
@@ -412,17 +317,20 @@ const tally = (): TableFillTally => ({
  * in document order, while their estimated size fits
  * `tableFillLimit(docBytes, maxDocBytes)`, in one transaction under
  * `doc`'s client id. A table past what is left is skipped; a smaller one
- * after it may still fill.
+ * after it may still fill. `schema` is the editor's (the headless one):
+ * it decides which tables windows show.
  */
 export function fillRaggedTables(
   doc: Y.Doc,
   {
+    schema,
     maxDocBytes,
     minFillBytes = TABLE_FILL_CLIENT_MAX_BYTES,
-  }: { maxDocBytes: number; minFillBytes?: number },
+  }: { schema: Schema; maxDocBytes: number; minFillBytes?: number },
 ): TableFillOutcome {
-  if (!doc.share.has(EDITOR_FRAGMENT_NAME)) return { status: "none" };
-  const planned = plan(doc.getXmlFragment(EDITOR_FRAGMENT_NAME), minFillBytes);
+  const fragment = editorFragment(doc);
+  if (!fragment) return { status: "none" };
+  const planned = plan(fragment, schema, minFillBytes);
   if (planned.length === 0) return { status: "none" };
 
   const docBytes = Y.encodeStateAsUpdate(doc).byteLength;
@@ -477,27 +385,46 @@ export type LoadFillLog = {
   ): void;
 };
 
+/** The editor's schema, imported on first use: about 12 MB and 20 ms. */
+const loadHeadlessSchema = async (): Promise<Schema> =>
+  (await import("@/lib/headless/headless-schema")).getHeadlessSchema();
+
 /**
  * Hocus's load-time fill, for `afterLoadDocument`: fills `doc`'s large
  * ragged tables (`fillRaggedTables`), logs a fill, and logs a skip once per
- * document. It never throws. A fill that throws is logged once per
- * document as `table_fill_failed` (the error's name only: a ProseMirror
- * message can quote the document) and the document loads as stored, since
- * a load that fails each time would send its clients into a reconnect loop
- * that Throttle bans. The fill writes in one transaction after it plans, so
- * a throw while planning writes nothing; one while writing (not expected)
- * keeps what was written before it.
+ * document. A document without a table is left at a glance
+ * (`holdsTables`), and the editor's schema (`loadSchema`) is loaded only
+ * for the first one with a table, so Hocus pays for it only when it fills.
+ * It never throws. A fill that throws (or a schema that fails to load) is
+ * logged once per document as `table_fill_failed` (the error's name only:
+ * a ProseMirror message can quote the document) and the document loads as
+ * stored, since a load that fails each time would send its clients into a
+ * reconnect loop that Throttle bans. The fill writes in one transaction
+ * after it plans, so a throw while planning writes nothing; one while
+ * writing (not expected) keeps what was written before it.
  */
 export function createLoadFill(
   log: LoadFillLog,
   fill: typeof fillRaggedTables = fillRaggedTables,
+  loadSchema: () => Promise<Schema> = loadHeadlessSchema,
 ) {
   const skips = createTableFillSkipLog();
   const failures = createTableFillSkipLog();
-  return (doc: Y.Doc, documentName: string, maxDocBytes: number): void => {
+  let schema: Promise<Schema> | undefined;
+  return async (
+    doc: Y.Doc,
+    documentName: string,
+    maxDocBytes: number,
+  ): Promise<void> => {
     let outcome: TableFillOutcome;
     try {
-      outcome = fill(doc, { maxDocBytes });
+      if (!holdsTables(doc)) return;
+      // A failed import is forgotten, so the next document tries again.
+      schema ??= loadSchema().catch((error) => {
+        schema = undefined;
+        throw error;
+      });
+      outcome = fill(doc, { schema: await schema, maxDocBytes });
     } catch (error) {
       if (failures.first(documentName))
         log.event("table_fill_failed", {

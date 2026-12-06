@@ -11,11 +11,14 @@ import { join } from "node:path";
  * - `@tiptap/markdown`: `parseHTMLToken` builds one schema per manager
  *   instead of one per inline HTML token.
  * - `@tiptap/y-tiptap`: a transaction appended to one with
- *   `addToHistory: false` stays out of the Yjs undo history; and a block
- *   holding several Yjs texts side by side (two windows typing first into
- *   one empty paragraph, #436) has each edited in place
- *   (`alignTextRuns`) and emptied in place when the block is cleared, never
- *   rewritten into the first, merged away or deleted.
+ *   `addToHistory: false` stays out of the Yjs undo history; and a
+ *   textblock whose inline children don't line up one to one with its Yjs
+ *   children (several Yjs texts side by side after two windows typed first
+ *   into one empty paragraph, #436, or an inline node added in or next to
+ *   a text, #445) is written as in-place edits (`alignInlineChildren`): a
+ *   text is never rewritten into another, merged away or deleted, a new
+ *   inline node goes between the texts, and one inside a text splits only
+ *   that text, moving its shorter side.
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -50,13 +53,20 @@ const MARKERS: Record<
     files: ["dist/index.js", "dist/index.cjs"],
     markers: [
       'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
-      "const pChildren = alignTextRuns(normalizePNodeContent(pNode), yChildren);",
-      "if (pChildCnt === 0 && yChildren.every((yChild) => yChild instanceof Y.XmlText)) yChildren.forEach((ytext) => {",
+      "if (alignInlineChildren(y, yDomFragment, pNode, pChildren, yChildren, meta)) return;",
+      "const moveBefore = split && a - starts[left] < starts[left] + ySegs[left].length - yEnd;",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
     // or deferred through `pendingTextMerges`), deleting one another window
     // still types into (#436). The patch removes the calls and the helper.
-    absent: ["mergeNextYText(", "pendingTextMerges", "deferTextMerge"],
+    // #441's first take (`alignTextRuns`) is replaced by
+    // `alignInlineChildren`.
+    absent: [
+      "mergeNextYText(",
+      "pendingTextMerges",
+      "deferTextMerge",
+      "alignTextRuns",
+    ],
   },
 };
 

@@ -45,6 +45,8 @@ function setup(
     docBytes?: number;
     answers?: ConsentAnswer[];
     assets?: ShareAssetsMain;
+    /** The server's switch as it last answered (`knownShares`). */
+    knownShares?: boolean | null;
   } = {},
 ) {
   const registry = new OpenDocRegistry();
@@ -71,16 +73,21 @@ function setup(
         throw new Error(`unexpected ${op}`);
     }
   };
+  const infoCalls: number[] = [];
   const service = {
-    info: async () => ({
-      ok: true,
-      value: {
-        shares: true,
-        maxDocBytes: 2_000_000,
-        minClientSchema: 3,
-        assets: LIMITS,
-      },
-    }),
+    knownShares: () => options.knownShares ?? null,
+    info: async () => {
+      infoCalls.push(1);
+      return {
+        ok: true,
+        value: {
+          shares: true,
+          maxDocBytes: 2_000_000,
+          minClientSchema: 3,
+          assets: LIMITS,
+        },
+      };
+    },
     begin: async (docId: string) => {
       begun.push(docId);
       return {
@@ -117,7 +124,7 @@ function setup(
     askConsent,
     now: () => 0,
   });
-  return { handlers, broker, stored, begun, replies, shown };
+  return { handlers, broker, stored, begun, replies, shown, infoCalls };
 }
 
 describe("share.* gates", () => {
@@ -131,6 +138,22 @@ describe("share.* gates", () => {
       ok: false,
       error: { code: "shares_off" },
     });
+  });
+
+  test("share.info asks the server nothing: opening a document stays offline", async () => {
+    const before = setup();
+    expect(await before.handlers.info(WINDOW)).toEqual({
+      ok: true,
+      value: { enabled: true, shares: true, protection: "os_keychain" },
+    });
+    expect(before.infoCalls).toEqual([]);
+    // Once Share has found sharing off on the server, the button says so.
+    const off = setup({ knownShares: false });
+    expect(await off.handlers.info(WINDOW)).toMatchObject({
+      ok: true,
+      value: { enabled: true, shares: false },
+    });
+    expect(off.infoCalls).toEqual([]);
   });
 
   test("only the window that holds the document", async () => {

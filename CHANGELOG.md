@@ -9,6 +9,200 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
+
+#### Fixed
+
+- **A Hocus rolled back without the bundle paused editors.** Since #434,
+  a session moves its acknowledged clocks only on sync-check echoes, and
+  a Hocus older than #434 never echoes. On such a Hocus every reconnect
+  after an edit held deletes, paused the document about 2.5 minutes later
+  (`update_overlap`), and re-sent more each time.
+- Every sync check now waits for its echo, also when nothing is held, and
+  re-syncs when it goes unanswered (`lib/sync/overlap-verify.ts`). When
+  the server has answered all `HOLD_RESYNCS` (3) re-syncs and no check on
+  the connection was ever echoed, the server read the checks and ignored
+  them: Hocuspocus answers a sync step 1 only after the frames before it,
+  and a current Hocus echoes each check as it reads it. For the rest of
+  that connection the session works as before #434: it acknowledges by
+  the provider's count, holds nothing, and doesn't pause.
+- **This can't be used to turn the protection off.**
+  - One echo on the connection rules the fallback out, so a current Hocus
+    that skips an echo still pauses as before. A current Hocus skips one
+    only past `SYNC_CHECKS_PER_MINUTE` (20) per connection, and only the
+    session's own checks count; an honest session sends about 6 a minute
+    at most in steady state.
+  - The unanswered count is now per connection, so a new connection can
+    only fall back after its own server has answered its own re-syncs.
+  - The fallback ends with the connection.
+- A re-sync no longer resets the provider's count of unacknowledged
+  frames (`forceSync()` sets it to 1), so a session with frames in flight
+  never looks saved early: tab close keeps guarding them, and a deferred
+  release keeps the session.
+
+#### Still open
+
+- While Hocus is rolled back, #428's planted delete at a reconnecting
+  person's offline clocks is open again: on such a Hocus nothing tells an
+  accepted re-send apart. Deletes over the text a reconnect re-sends show
+  up to 2.5 minutes late there.
+
+#### Deploy
+
+Nothing to do. A Hocus older than the bundle (from #414 on) keeps editors
+working; this is a compatibility guarantee, not a rollback procedure: see
+"Rollback" in `docs/operations/deploy-runbook.md`.
+
+### Fixed: a lost concurrent title-id write no longer doubles text for a moment (#444)
+
+#### Fixed
+
+- **Two windows typing first into one empty paragraph could briefly show
+  a word twice.** About 1 run in 10 (found in #441). Each window's first
+  edit also sets the title's id, two map entries at its first clocks. When
+  Hocus took the other window's entries first, it collected this window's
+  as they landed. Hocus merges what one turn broadcasts into one frame, so
+  this window could get its own entries back, collected, together with
+  the winning ones, before it saw them. `squattedClock`
+  (`lib/sync/overlap-verify.ts`) took that for a squat and re-issued the
+  window's text under a new client id, so other windows saw it twice until
+  the delete arrived. The final text was always right.
+- Deleted content over a live map entry is no longer a squat when the
+  same frame deletes that entry and holds an entry at the same key,
+  written from the same state under a higher client id. The frame's
+  delete is what keeps every side converged (the other entry may itself
+  be collected or deleted in that frame); the higher id only narrows the
+  exemption to what a concurrent write that won looks like.
+- **Squat checks are otherwise unchanged:** text and list items, an entry
+  the frame leaves live, an entry under a lower client id or at another
+  key, an item anchored elsewhere that once shared the entry's index key
+  (the first text in the value the entry overwrote), and a plant with no
+  winning entry are all still squats. The frame's entries are indexed
+  once, so a crafted frame costs linear time.
+
+### Docs: the submenu chevron follow-up is done (bubble design §17) (#461)
+
+#### Changed
+
+- **The bubble and quick insert design marks the submenu chevron
+  follow-up done** (§13.5 decision 7, §17). #353 and #373 already point
+  every submenu's chevron at the side it opened on, in both directions.
+  Before and after shots of ⋯ › Appearance (LTR and RTL, light and dark,
+  1400 and 900 px) are in `docs/design/t3-appearance-chevron-side/`. No
+  code changes.
+
+### Fix: a hard break added next to another window's text keeps its keystrokes (#445)
+
+#### Fixed
+
+- **Keystrokes lost or words doubled around a hard break.** In a
+  paragraph two windows typed into first (it holds one Yjs text per
+  window, #436), a hard break one window added at the boundary or inside
+  the other's word lost a keystroke the other typed at the same moment,
+  and both windows adding a break at once doubled a word
+  (`quickbrownbrown`). In any paragraph, two breaks added at once inside
+  one text could double letters (`quickbrownwn`, upstream y-tiptap), and
+  deleting a hard break lost a keystroke typed after it at the same
+  moment.
+  - Cause, in `@tiptap/y-tiptap`: when a paragraph's inline nodes
+    changed, the sync rewrote its first Yjs text with the text before the
+    node and deleted the rest. A keystroke crossing that landed in a
+    deleted text, and two windows splitting one text each moved
+    everything after their split.
+  - The y-tiptap patch's `alignInlineChildren` replaces `alignTextRuns`
+    (#436). It compares the paragraph's characters and inline nodes with
+    its Yjs texts and elements from both ends and writes the one changed
+    range in place. A break at a boundary goes in between the texts. One
+    inside a text splits only that text and moves its shorter side to a
+    new text, so two splits on either side of its middle move nothing
+    twice. Deleting a break leaves both texts, and no text is deleted.
+    Paragraphs whose children already line up (plain typing) keep
+    upstream's path, and the walk is linear in the paragraph's length:
+    adding a break to a paragraph of 2,000 children costs about 0.1–0.3
+    ms more, and typing into two texts of 50,000 characters is faster.
+  - Editor chunk group +1,085 B gz (y-tiptap's sync plugin is eager;
+    ledger line in `scripts/check-editor-chunk-size.ts`, measured with
+    clean builds on `main` at dd1bf8f: 410,208 → 411,293 B).
+- Tests: `tests/e2e/concurrent-first-typing.spec.ts` adds a race where
+  both windows press Shift+Enter after their word at once and type on;
+  every letter and both breaks must land once in both editors, both Yjs
+  copies and on the server. Before the fix it doubled a word in 20 of 20
+  runs (`alphabravo|xybravo|zw`); after it, 20 of 20 pass. A second
+  block in `tests/unit/lib/y-concurrent-first-typing.test.ts`
+  crosses updates headless for each reproduction in #445 (a break between
+  the two texts or inside the other window's with a crossing keystroke,
+  both windows adding a break at once, two splits of one text at offsets
+  2 and 8), a break deleted under a crossing keystroke, and 300 seeded
+  schedules of keystrokes, breaks and crossings; each fails on the patch
+  before this fix. The convergence check now also compares both servers.
+  `tests/unit/ci/tiptap-patches.test.ts` checks the new markers in both
+  builds and that `alignTextRuns` is gone.
+
+#### Known gaps
+
+- Two windows splitting one text on the same side of its middle at the
+  same moment still double the letters between their splits: a split
+  moves characters to a new Yjs text, and no choice each window makes
+  alone of which side to move avoids both moving the same ones. Three or
+  more windows splitting one text at once always double, since two of
+  them are on the same side. How often two windows hit it depends on the
+  workload: 1–2 in 2,000 seeded schedules with the editor's caret restore,
+  but 131 in 2,000 with random carets and deletes mixed in (review of
+  this PR). Letters are doubled, never lost (`main` loses keystrokes in
+  most of those schedules). Closing it for good means storing breaks as
+  embeds inside the Y.XmlText, a document format change.
+- A keystroke crossing a split, typed after letters that move, stays with
+  the letters left behind: kept, not lost, as upstream. A concurrent
+  delete or mark on the moved side is undone the same way (a deleted `w`
+  comes back; a bold on `own` is lost), because the other window's edit
+  hits the old letters, not the moved copies. `main` does the same.
+- A text is never deleted, only emptied, so repeated break, select-all,
+  delete and retype cycles leave empty Y.XmlText children (1,000 cycles:
+  1,001 children, a keystroke 0.25 ms instead of 0.11 ms). Cleaning them
+  up safely needs care: deleting a text a lagging peer still types into
+  brings the lost keystroke back.
+- Found, not fixed (#470): a collaborator's hard break earlier in your
+  paragraph moves your next keystroke one place early, with no
+  concurrency needed. Yjs resolves the caret right, but upstream
+  y-tiptap's `recoverSelectionEndpoint` replaces it when the caret's
+  offset in its block changed. `main` does the same.
+
+### Fixed: Hocus fills the ragged tables windows show, read from the editor's schema (#450)
+
+#### Fixed
+
+- **Hocus and windows could disagree about which tables a document
+  shows.** Hocus's load-time fill (#423) read tables with checks of its
+  own, not the editor's content rules. y-tiptap drops any node whose
+  children don't fit, with everything in it. On hand-written Yjs:
+  - **A table windows lock stayed locked.** A big table above was dropped
+    in every window (a cell holding only a `listItem`, a `hardBreak` or a
+    paragraph in a paragraph; the table in a top-level paragraph), so the
+    table below kept its spans, but Hocus counted the dropped table's spans
+    and never filled it. Empty texts in a table's rows stopped Hocus too.
+  - **Hocus filled a table windows show whole.** A cell windows drop made
+    the rows look short: 1,000 cells were added, an extra column of empty
+    cells once windows deleted the cell.
+  - An unknown element, or text with an unknown mark, now drops only
+    itself, as in windows, not its whole row or table.
+- Hocus now decides with the editor's schema (`lib/table-fill-shown.ts`):
+  one linear walk over each top-level block that holds a table. Only a
+  table windows show as Yjs holds it is filled; one they show in part
+  spends the span budget and is left to their schema repair.
+
+#### Security
+
+- The document guard now refuses a Yjs element named `text`
+  (`schema_rejected`). y-prosemirror stores text as `Y.XmlText` and never
+  writes one; a window's schema repair deletes it, so Hocus's fill and the
+  repaired document could disagree.
+
+#### Deploy
+
+- Nothing to do. Hocus loads the editor's schema (about 12 MB of memory
+  and 20 ms) with the first loaded document that holds a table, only with
+  `HOCUS_TABLE_FILL_ON_LOAD` on.
+
 ### Added: the desktop app keeps crash reports on the computer (#456)
 
 #### Added
@@ -50,6 +244,147 @@ since the previous tag.
   for those 5 s. Playwright's `app.close()` waited for them, and the #106
   quit spec failed on the macOS runner. `exit-watcher.test.ts` now checks
   that the watcher's group is gone after a healthy exit.
+
+### Added: comments in My documents (#466)
+
+#### Added
+
+- **Comments in My documents.** A web library document now takes comments,
+  as a Local desktop document does (comments design §6.3, D39): Comment in
+  the selection bubble, the palette or ⌥⌘M, replies, Resolve and Reopen,
+  the panel and Hide Comments. The writer owns the document, so they may
+  resolve or delete any thread. Comments live in the document's own Yjs,
+  so they stay in this browser with it and survive a reload.
+  - The editor is given `{ lineage, kind: "library", role: "owner" }`. The
+    lineage comes from the rows the library index already holds
+    (`IdbDocumentIndex.lineageOf`), so a new document takes comments
+    before its row is saved.
+  - A document in Trash, or one open for editing in another tab, shows
+    its comments read-only. Reading mode still takes comments.
+  - The sandbox and the Playground still offer none.
+- The e2e shards, nightly and the snapshot workflow build with
+  `NEXT_PUBLIC_COMMENTS=on` (the `e2e-env` anchor also carries it to the
+  perf and quarantine jobs, which open no library page), as production does. `library-comments.spec.ts`
+  covers adding, replying, resolving and a reload.
+
+#### Deploy
+
+- Nothing to set: production already has `NEXT_PUBLIC_COMMENTS=on`
+  (`deploy/production.env`) and `HOCUS_COMMENTS=on`. Library comments show
+  once My documents is on.
+
+### Changed: desktop sharing on by default in release builds (#469)
+
+#### Changed
+
+- **Desktop: live sharing is on in release builds.** P4.4b (the sync driver
+  and the upload) and P4.4d (images) have merged, so Share, Join, Copy link
+  and Manage sharing no longer need `TINYDOCY_SHARING=1` in a release build.
+  They go through the one production pair: the server
+  `wss://ws.tiny.docs.plus`, with links that name `tiny.docs.plus`. A
+  release build with any other sync server still has sharing off.
+  - `TINYDOCY_SHARING=0` turns sharing off on one machine.
+  - Test builds and dev runs still share only with `TINYDOCY_SHARING=1`,
+    so they never reach production unasked (`sharingOn`,
+    `desktop/main/share-endpoint.ts`).
+- **Opening a document no longer contacts the server.** `share.info`
+  asked `/api/info` each time a document window opened, so with sharing on
+  every Local document would have reached the server. It now answers from
+  main with no request (plan Goal 1). Only Share asks `/api/info`. If
+  Share finds sharing off on the server, the reason shows beside the button,
+  which stays pressable: each press asks again, so Share recovers once the
+  server's switch is back on, with no restart. The reply no longer carries
+  `maxDocBytes`; nothing read it.
+
+#### Fixed
+
+- **Desktop live documents could not connect to production.** A live
+  document's socket opens from the app's window with
+  `Origin: app://tinydocy`, which production's `HOCUS_ALLOWED_ORIGINS`
+  refused at the upgrade. `ecosystem.config.cjs` now allows it beside
+  `https://tiny.docs.plus`, and `deploy-config.test.ts` checks both.
+
+#### Deploy
+
+- Restart Hocus with `--update-env` (the deploy does this) so
+  `HOCUS_ALLOWED_ORIGINS` includes `app://tinydocy`. The web is unchanged.
+- **Before the first desktop release with sharing on:**
+  - The desktop privacy text needs its shared-documents section
+    (`docs/operations/privacy-desktop-draft.md`, open item 5).
+  - `HOCUS_ASSETS` is `readonly` in production, so a document with images
+    can't be shared from the desktop until the owner turns it `on`.
+  - See "Live sharing" in `docs/operations/desktop-release-runbook.md`.
+
+### Fixed: a just-joined desktop document no longer flashes "in Trash" (#446)
+
+#### Fixed
+
+- **Desktop: right after joining a shared document, the window briefly said
+  "This document is in Trash".** Main stores the joined document a moment
+  before the library lists it, and the shell read any document missing
+  from the lists as trashed. Now a document is trashed only when the
+  library lists it in the Trash (`docListing` in
+  `components/desktop/doc-listing.ts`):
+  - A document or template in the Trash (a template is a Trash row only)
+    still shows the notice and is read-only, also after a restart. Once
+    shown as trashed it stays trashed while the library lists it nowhere,
+    a guard for a future path: no desktop control empties the Trash yet,
+    but `RpcLibraryIndex.purgeTrash` drops every Trash row at once, before
+    storage would refuse to delete the open document.
+  - A document listed nowhere yet keeps the loading skeleton (with the
+    join's banner while it waits for its first sync) until the library
+    lists it, for at most 2 s (`UNLISTED_WAIT_MS`): `doc.open` already
+    found it, so a failed library reload never leaves the window waiting
+    with nothing to say. After that it never waits for the library again.
+  - `share-join.spec.ts` no longer waits for the notice to clear. Its
+    Open Link… test is the regression test for #446: it watches the window
+    and fails on `main` when the notice shows. The `tinydocy://` test
+    watches every window as a guard only; there the window opens after
+    storage has the document, so it passes on `main` too.
+    `templates.spec.ts` moves an open template to Trash and reloads it.
+
+### Nightly Firefox: a held-back Markdown paste returns at once (#462)
+
+#### Fixed
+
+- **A Markdown paste built a slice it threw away.** While the paste worker
+  converts, the rule holds the paste back and `handlePaste` swallows it.
+  ProseMirror still turned the text into a paragraph per line and parsed
+  them first, only for that slice to be dropped: 184–223 ms of the paste
+  event for 64 KiB of table rows in Firefox on CI (35–42 ms on an Apple M5
+  Max; 18–27 ms in Chromium). A held-back paste now hands ProseMirror an
+  empty slice, so the event takes 0–2 ms in both.
+- **A dropped Markdown text could replace a later paste.** A drop asks the
+  same parser, which held its text back for a `handlePaste` that never
+  follows a drop. The next paste that skips the parser (any HTML paste, or
+  a paste into a code block) then inserted the dropped text instead of
+  its own. A drop is no longer held back; it gets ProseMirror's plain text,
+  as before.
+- **The palette's first open in `palette.spec.ts` waited 5 s.** The trace
+  of the flaky nightly run shows Alt+/ handled at once and the palette's
+  lazy chunks still loading at 5 s under `next dev`. Every first open on a
+  page now waits `PALETTE_FIRST_OPEN_MS`, as `openPalette()` already did;
+  one test typed its query before the palette had opened.
+
+### Fixed: an edit inside a table under a long rowspan lands at once (#465)
+
+#### Fixed
+
+- **An edit inside a table under a long rowspan took about a second.**
+  Every edit in a table gives it a new node, which prosemirror-tables maps
+  again (`TableMap`). Once a table had a rowspan, its `findWidth` rescanned
+  every earlier row for each row, so the time grew with the square of the
+  row count: at 14,000 rows under one cell, 1.1 s per keystroke in Chromium
+  and 1.0 s in Firefox. Firefox paid it again when the table first showed.
+  `patches/prosemirror-tables@1.8.5.patch` keeps a running sum of the
+  columns that spans carry into each row instead: 22–31 ms per keystroke
+  in both engines (#431). The width it finds is unchanged for whole-number
+  spans; a unit test checks it against the stock function on 500 random
+  tables. Reported upstream as ProseMirror/prosemirror-tables#347; drop the
+  patch once a release fixes it.
+- `tests/unit/ci/prosemirror-tables-patch.test.ts` fails if prosemirror-tables
+  moves off 1.8.5 (it comes in through `@tiptap/pm`'s `^1.8.5`), so a lockfile
+  refresh drops or re-makes the patch instead of leaving it behind.
 
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
