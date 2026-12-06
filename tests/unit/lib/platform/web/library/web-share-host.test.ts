@@ -84,6 +84,7 @@ function makeHost(
     shares?: "on" | "off";
     on?: { library: LibraryDb; secrets: IdbSecretStore };
     broadcast?: ShareBroadcast;
+    restoreDoc?: (docId: string, title: string) => Promise<void>;
   } = {},
 ) {
   const lib = options.on?.library ?? library;
@@ -117,6 +118,7 @@ function makeHost(
     session: fakeSession(),
     blobs: noBlobs,
     forkCopy: async () => "fork",
+    restoreDoc: options.restoreDoc ?? (async () => undefined),
     locks: options.locks === undefined ? new FakeLocks() : options.locks,
     broadcast: options.broadcast ?? null,
   });
@@ -556,6 +558,69 @@ describe("web share host (W10)", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(heard).toEqual([{ docId: id }]);
     expect(told).toEqual([{ docId: id }]);
+  });
+
+  /** A live share from this library and its edit link's join target. */
+  async function editLinkOf(host: WebShareHost) {
+    const owner = await newDoc();
+    const shareId = await shareLive(host, owner);
+    const links = await host.invoke("share.links", { docId: owner });
+    if (!links.ok) throw new Error(links.error.code);
+    const edit = links.value.find((link) => link.role === "edit")?.url ?? "";
+    const secret = new URLSearchParams(new URL(edit).hash.slice(1)).get("e");
+    return { shareId, role: "edit" as const, secret: secret ?? "" };
+  }
+
+  test("joining a held share whose document is in Trash restores it", async () => {
+    const link = await editLinkOf(makeHost());
+    const other = await createFakeBrowser().open();
+    try {
+      const restored: string[] = [];
+      const guest = makeHost({
+        on: { library: other, secrets: new IdbSecretStore(other) },
+        restoreDoc: async (docId) => {
+          restored.push(docId);
+        },
+      });
+      const added = await guest.join(link);
+      if (!added.ok) throw new Error(added.error.code);
+      const docId = added.value.docId;
+      await other.run([STORES.docs], "readwrite", "strict", (tx) => {
+        const docs = tx.objectStore(STORES.docs);
+        const request = docs.get(docId);
+        request.onsuccess = () =>
+          docs.put({ ...request.result, trashed_at: Date.now() });
+      });
+      expect(await guest.join(link)).toEqual({
+        ok: true,
+        value: { docId, existing: true },
+      });
+      expect(restored).toEqual([docId]);
+    } finally {
+      other.close();
+    }
+  });
+
+  test("two tabs joining one link at once open the same document", async () => {
+    const link = await editLinkOf(makeHost());
+    const other = await createFakeBrowser().open();
+    try {
+      const otherSecrets = new IdbSecretStore(other);
+      const tab = () =>
+        makeHost({ on: { library: other, secrets: otherSecrets } });
+      const [first, second] = await Promise.all([
+        tab().join(link),
+        tab().join(link),
+      ]);
+      if (!first.ok || !second.ok)
+        throw new Error(`${JSON.stringify(first)} ${JSON.stringify(second)}`);
+      expect(second.value.docId).toBe(first.value.docId);
+      expect(
+        (await otherSecrets.listRemotes()).map((row) => row.docId),
+      ).toEqual([first.value.docId]);
+    } finally {
+      other.close();
+    }
   });
 
   test("a joined document with no content yet waits for its first sync", async () => {

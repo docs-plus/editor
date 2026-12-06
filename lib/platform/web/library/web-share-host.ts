@@ -115,6 +115,8 @@ export type WebShareHostDeps = {
   blobs: BlobStore;
   /** A Local copy of a document's current state (the fork on downgrade). */
   forkCopy(docId: string, state: Uint8Array): Promise<string>;
+  /** Brings a document back from Trash (a held share joined again). */
+  restoreDoc(docId: string, title: string): Promise<void>;
   locks: LocksLike | null;
   /** Null without BroadcastChannel: other tabs learn from the server. */
   broadcast?: ShareBroadcast | null;
@@ -462,6 +464,20 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
     }
   }
 
+  /** The document a held share is in, restored from Trash; else null. */
+  async function opened(
+    link: JoinLink,
+  ): Promise<HostResult<{ docId: string; existing: boolean }> | null> {
+    const held = await client.heldShare(link);
+    if (held.kind !== "held") return null;
+    if (held.trashed)
+      await deps.restoreDoc(
+        held.docId,
+        (await docRow(held.docId))?.title ?? "",
+      );
+    return ok({ docId: held.docId, existing: true });
+  }
+
   // Another tab stopped a link with a key. Believed only once the
   // document holds no share here: a stray message, or one about a share
   // the document no longer holds, changes nothing (and never lets a join
@@ -551,7 +567,14 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
       return done;
     },
     async join(link) {
-      return fromShare(await client.join(link), (value) => value);
+      // Already here: open it, out of Trash (as desktop's join does).
+      const before = await opened(link);
+      if (before) return before;
+      const joined = await client.join(link);
+      if (joined.ok) return ok(joined.value);
+      // Another tab joined the same link at the same moment: its row won
+      // the share id, so open that document.
+      return (await opened(link)) ?? fail(joined.code);
     },
     dispose() {
       unlisten?.();

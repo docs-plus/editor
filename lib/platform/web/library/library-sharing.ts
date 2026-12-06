@@ -155,6 +155,10 @@ export function createLibrarySharing(
     blobs: deps.blobs,
     locks: deps.locks,
     broadcast,
+    async restoreDoc(id, title) {
+      await index.restore([{ id, title }]);
+      await index.settled();
+    },
     async forkCopy(docId, state) {
       const title =
         index.snapshot().items.find((item) => item.id === docId)?.title ?? "";
