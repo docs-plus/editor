@@ -39,8 +39,9 @@ since the previous tag.
   `classic`, whose 18.4 px rows keep the target one line tall.
 - `tests/e2e/task-list.spec.ts` checks each fix in Chromium and Firefox
   (each new test fails on `main`), with a unit twin in
-  `tests/unit/extensions/task-item.test.ts`. The Linux Chromium visual
-  baselines show the darker open boxes.
+  `tests/unit/extensions/task-item.test.ts`. Six Linux Chromium visual
+  baselines (classic desktop light and dark, the compact page at each
+  width) show the darker open boxes; only those boxes' pixels changed.
 - Editor chunk group +667 B gz with production's flags (+415 B in the
   default build) and library group +4 B, recorded in the ledgers:
   `EDITOR_CHUNK_LEDGER_BYTES` 28,040, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`
