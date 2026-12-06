@@ -51,6 +51,9 @@ since the previous tag.
   is production's from 2026-11-22, before shared documents existed; a run
   that finds it missing writes only a dated copy (kept 14 days), so no
   permanent backup can hold shares. `/privacy` now says so.
+- **An ended share's images go in the next daily sweep**:
+  `ASSET_UNREFERENCED_GRACE_HOURS` defaults to 23, not 24, so a run a day
+  later is always past it and `/privacy`'s "within three days" holds.
 
 #### Known gaps
 
