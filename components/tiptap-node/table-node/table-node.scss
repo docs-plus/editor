@@ -24,10 +24,13 @@
   //
   // A table wider than the page scrolls sideways in its wrapper, never the
   // page (#505). `overflow-x: auto` also clips vertically; the table's own
-  // `overflow: hidden` already clips the resize handle to it.
+  // `overflow: hidden` already clips the resize handle to it. The wrapper
+  // is as wide as the page column, so it is the query container for the
+  // column floor below.
   .tableWrapper {
     margin: 1.5em 0;
     overflow-x: auto;
+    container-type: inline-size;
   }
 
   // One grid line between cells, drawn with separated borders: every cell
@@ -41,16 +44,15 @@
     border-spacing: 0;
     border-top: 1px solid var(--tt-table-border);
     border-left: 1px solid var(--tt-table-border);
-    // The page's width, but never so narrow that a column without a stored
-    // width gets under `--table-col-min` (#505): cells ignore `min-width`
-    // under `table-layout: fixed`, so a phone squeezed five columns to
-    // 68 px and split words mid-letter. About a 12-letter word plus the
-    // cell's padding, in `ch` so it follows the text size and the font (a
-    // 12-letter word is 6.2em in Default but 7.5em in Legible; 11 to 12.7ch
-    // in each). A longer word can still break. The counts come from the
-    // table view (`extensions/table-span/column-floor.ts`). A table whose
-    // every column has a stored width keeps Tiptap's inline width.
-    --table-col-min: calc(12ch + 1.5em);
+    // The page's width, but in a narrow page column never so narrow that a
+    // column without a stored width gets under `--table-col-min` (#505):
+    // cells ignore `min-width` under `table-layout: fixed`, so a phone
+    // squeezed five columns to 68 px and split words mid-letter. The counts
+    // come from the table view (`extensions/table-span/column-floor.ts`). A
+    // table whose every column has a stored width keeps Tiptap's inline
+    // width. The floor is 0 in a wider column (below), so desktop tables
+    // keep their layout.
+    --table-col-min: 0px;
     width: max(
       100%,
       calc(
@@ -106,6 +108,19 @@
       width: 4px;
       background-color: var(--tt-brand-color-500);
       pointer-events: none;
+    }
+  }
+
+  // The floor only where the page column is narrower than any desktop
+  // page: Narrow (30em) at the smallest text size (14 px) is 420 px, every
+  // phone's column is under 400 px (342 px at 390). A container query on
+  // the wrapper, not the viewport, so a narrow desktop window gets it too.
+  // About a 12-letter word plus the cell's padding, in `ch` so it follows
+  // the text size and the font (a 12-letter word is 6.2em in Default but
+  // 7.5em in Legible; 11 to 12.7ch in each). A longer word can still break.
+  @container (max-width: 25rem) {
+    table {
+      --table-col-min: calc(12ch + 1.5em);
     }
   }
 
