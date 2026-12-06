@@ -907,6 +907,8 @@ export function verifyOnSync(
     echoed = false;
     fallback = false;
   };
+  // The flush comes after this document's sync step 1 only because
+  // `collab-session` passes a fixed token: an async `token` would break it.
   const onOpen = () => {
     onClose();
     opened = true;
