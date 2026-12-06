@@ -34,7 +34,9 @@ import { join } from "node:path";
  *   it, Backspace at a block's start, #523), where Yjs leaves it at the
  *   split or loses it, is mapped the same way through the text blocks the
  *   change made around it, a block boundary counting as one more token
- *   (`blockSplitOrJoined`, `blocksAround`).
+ *   (`blockSplitOrJoined`, `blocksAround`); a block upstream's recovery
+ *   finds outside those that no change touched only has the same text
+ *   (`unchangedElsewhere`).
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -83,6 +85,7 @@ const MARKERS: Record<
       "const offset = mapThroughEdit(around.prev, around.next, around.at, around.y, kept(), recovered, budget);",
       "if (offset > 0) tokens[offset - 1] = BLOCK_BREAK;",
       "if (lost && oldKept.has(found.node)) for (const dir of [-1, 1]) {",
+      "if (recovered < 0 && expected !== null && unchangedElsewhere(newDoc, oldDoc, split.$old, expected)) expected = null;",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
     // or deferred through `pendingTextMerges`), deleting one another window

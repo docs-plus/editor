@@ -6,6 +6,7 @@ import { Fragment, Slice } from "@tiptap/pm/model";
 import type { CollabEditorFixture } from "../../helpers/collab-editor";
 import {
   BODY,
+  bodyShape,
   bodyShapes,
   closeAll,
   expectConverged,
@@ -260,5 +261,77 @@ describe("a collaborator's join of your paragraph", () => {
         },
       ),
     ).toBe("ab|cdqu|ick!brown");
+  });
+});
+
+describe("another block with your paragraph's text", () => {
+  // Upstream's recovery finds a block by its text and that text's
+  // occurrence, so once the caret's block is split or joined it found the
+  // other, unchanged block with the old text and moved the caret there.
+  const quick = [paragraph("quickbrown"), paragraph("middle")];
+
+  it("keeps your caret in your paragraph through an Enter before it", () => {
+    for (const blocks of [
+      [...quick, paragraph("quickbrown")],
+      [paragraph("quickbrown"), paragraph("quickbrown")],
+    ]) {
+      const got = afterRemote(blocks, BODY + 7, (b) => {
+        b.editor.commands.setTextSelection(BODY + 2);
+        b.editor.commands.splitBlock();
+      });
+      expect(got.split("§").slice(0, 2)).toEqual(["qu", "ickbr!own"]);
+      closeAll();
+    }
+  });
+
+  it("keeps your caret in your paragraph through a paste before it", () => {
+    expect(
+      afterRemote([...quick, paragraph("quickbrown")], BODY + 7, (b) =>
+        pasteParagraphs(b, BODY + 2, ["X", "Y"]),
+      ),
+    ).toBe("quX§Yickbr!own§middle§quickbrown");
+  });
+
+  it("keeps your caret in your paragraph through a join", () => {
+    const blocks = [
+      paragraph("intro"),
+      paragraph("abcdef"),
+      paragraph("middle"),
+      paragraph("abcdef"),
+    ];
+    const join = (b: CollabEditorFixture) => {
+      b.editor.commands.setTextSelection(second(5));
+      b.editor.commands.joinBackward();
+    };
+    expect(afterRemote(blocks, second(5) + 3, join)).toBe(
+      "introabc!def§middle§abcdef",
+    );
+  });
+
+  it("still follows your paragraph when a collaborator moves it near or far", () => {
+    const filler = Array.from({ length: 12 }, (_, i) => paragraph(`f${i}`));
+    for (const [blocks, to] of [
+      [[paragraph("quickbrown"), paragraph("other")], 1],
+      [[paragraph("quickbrown"), ...filler], 12],
+      [[paragraph("quickbrown"), ...filler, paragraph("quickbrown")], 6],
+    ] as const) {
+      const { a, b } = twoWindows([...blocks]);
+      a.editor.commands.setTextSelection(BODY + 5);
+      const { doc } = b.editor.state;
+      const moved = doc.child(1);
+      let at = BODY - 1;
+      for (let i = 1; i <= to + 1; i++) at += doc.child(i).nodeSize;
+      b.editor
+        .chain()
+        .command(({ tr }) => {
+          tr.insert(at, moved).delete(BODY - 1, BODY - 1 + moved.nodeSize);
+          return true;
+        })
+        .run();
+      press(a, "!");
+      expectConverged(a, b);
+      expect(bodyShape(a, to + 1)).toBe("quick!brown");
+      closeAll();
+    }
   });
 });
