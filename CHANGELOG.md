@@ -35,14 +35,22 @@ since the previous tag.
   document's images already on the share are fetched, checked against
   their hash and stored in the library.
 - My documents' CSP allows the Hocus socket and its HTTP origin only while
-  the flag is on.
+  the flag is on, and a production build shares only through the build's
+  sync server (never the e2e hook's).
+- **Across tabs:** a share a closed tab left half made no longer blocks
+  Share live in the tab that took over the document, and Stop a link with
+  a key in one tab takes the document's writer tab to Local.
 
 #### Deploy
 
-Nothing to do: the flag is off. To turn it on, set
-`NEXT_PUBLIC_LIBRARY_SHARING=1` with `NEXT_PUBLIC_LIBRARY=1` and
-`NEXT_PUBLIC_SHARES=1`, and make sure the library's origin is in
-`HOCUS_SHARE_ORIGINS` (today the sandbox's, `https://tiny.docs.plus`).
+Nothing to do: the flag is off, and `deploy/production.env` now says so.
+To turn it on, set `NEXT_PUBLIC_LIBRARY_SHARING=1` with
+`NEXT_PUBLIC_LIBRARY=1` and `NEXT_PUBLIC_SHARES=1`, and make sure the
+library's origin is in `HOCUS_SHARE_ORIGINS`. Without `LIBRARY_HOST` a
+production build with it on fails unless
+`LIBRARY_SHARING_ALLOW_SHARED_ORIGIN=1` is set too: on the sandbox's
+origin a sandbox script could read every share secret, so that is the
+owner's call.
 
 ### Added: one share client for desktop and the web library (#467)
 
