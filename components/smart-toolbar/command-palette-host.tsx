@@ -14,6 +14,7 @@ import { t } from "@/lib/i18n/t-core";
 import { stylesApplied } from "@/lib/styles-applied";
 
 import { SurfaceBoundary } from "./lazy-surface";
+import { shouldHandlePaletteKey } from "./palette/hotkey";
 import {
   closePalette,
   getPaletteState,
@@ -50,17 +51,33 @@ const loadPalette = () =>
 /** Loaded on the first open only. */
 let CommandPalette = lazy(loadPalette);
 
+/** What the writer typed while the palette loaded: its search on mount. */
+let typedAhead = "";
+const readTypedAhead = () => typedAhead;
+
+/** Keys that never cancel a pending open: held for the next key. */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+
 /**
  * Mounted only while an open waits for the palette's chunks (the Suspense
- * fallback). A local edit or selection move drops that open (#476): the
- * writer has gone on typing, and a palette landing seconds later would
- * take focus mid-word. Remote edits only remap the selection, so they
- * keep it. Repeat pressed before the engine lands is dropped the same way
- * (`runWithEngine`).
+ * fallback; #476). Alt+/ asked for the palette, so what the writer types
+ * next is its query: characters and Backspace go to a buffer the search
+ * starts with, never into the document, and Enter waits for the list
+ * (dropped: nothing runs unseen). Esc, or anything else that edits or
+ * moves the caret (an arrow, a shortcut, a click, a paste, IME input, a
+ * key in another text field), drops the open instead and keeps its own
+ * effect, as Repeat pressed before the engine lands is dropped when the
+ * selection moves (`runWithEngine`). Remote edits only remap the
+ * selection, so they keep it.
  */
 function PendingOpen({ editor }: { editor: Editor }) {
   useEffect(() => {
+    typedAhead = "";
     let { selection } = editor.state;
+    const cancel = () => {
+      typedAhead = "";
+      closePalette();
+    };
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
       if (isChangeOrigin(transaction)) {
         selection = editor.state.selection;
@@ -68,12 +85,38 @@ function PendingOpen({ editor }: { editor: Editor }) {
         transaction.docChanged ||
         !editor.state.selection.eq(selection)
       ) {
-        closePalette();
+        cancel();
       }
     };
+    const onKey = (event: KeyboardEvent) => {
+      const { key } = event;
+      if (event.defaultPrevented || MODIFIERS.has(key)) return;
+      const char =
+        key.length === 1 &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.isComposing;
+      if (
+        !shouldHandlePaletteKey(event.target) ||
+        !(char || key === "Backspace" || key === "Enter" || key === "Escape")
+      ) {
+        cancel();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === "Escape") cancel();
+      else if (key === "Backspace") typedAhead = typedAhead.slice(0, -1);
+      else if (char) typedAhead += key;
+    };
     editor.on("transaction", onTransaction);
+    window.addEventListener("keydown", onKey, true);
     return () => {
+      // Read by the palette's first render, before this runs.
+      typedAhead = "";
       editor.off("transaction", onTransaction);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [editor]);
   return null;
@@ -139,6 +182,7 @@ export function CommandPaletteHost({ editor: provided }: SurfaceProps) {
       <CommandPalette
         editor={editor}
         mode={state.mode}
+        readTypedAhead={readTypedAhead}
         onClose={closePalette}
         onRemoveFormat={() => emitUiIntent(editor, { type: "formats.remove" })}
       />

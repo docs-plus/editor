@@ -313,41 +313,89 @@ test.describe("action palette", () => {
     expect(early).toEqual([]);
   });
 
-  for (const typed of [true, false]) {
-    test(`a slow first open ${typed ? "is dropped when the writer types before it lands" : "still opens with focus in its search"} (#476)`, async ({
+  /**
+   * #476: a slow network holds the palette's chunk until `release()`. What
+   * is typed after Alt+/ meanwhile is the palette's query, never text in
+   * the document; a caret move drops the open instead.
+   */
+  async function slowOpen(page: Page) {
+    const palette = await holdChunk(page, CHUNK_MARKERS.palette);
+    await openDoc(page);
+    const before = await html(page);
+    await page.keyboard.press("Alt+Slash");
+    return {
+      before,
+      async land() {
+        const served = page.waitForResponse(
+          async (response) =>
+            response.url().includes("/_next/static/chunks/") &&
+            (await response.text()).includes(CHUNK_MARKERS.palette),
+        );
+        palette.release();
+        await served;
+        await palette.restore();
+      },
+    };
+  }
+
+  test("typing while a slow first open loads becomes its query (#476)", async ({
+    page,
+  }) => {
+    const search = page.getByPlaceholder("Search actions…");
+    const open = await slowOpen(page);
+    await page.keyboard.type("Bolx");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(500);
+    await expect(page.locator(PALETTE)).toHaveCount(0);
+    expect(await html(page)).toBe(open.before);
+
+    await open.land();
+    await expect(search).toBeFocused({ timeout: PALETTE_FIRST_OPEN_MS });
+    await expect(search).toHaveValue("Bol");
+    // The best match is highlighted, as when typed into the open palette.
+    const highlighted = page.locator(
+      `${PALETTE} [cmdk-item][data-selected="true"]`,
+    );
+    await expect(highlighted).toHaveAttribute("data-action-id", "mark.bold");
+    // The caret is at the end of the query.
+    await page.keyboard.type("d");
+    await expect(search).toHaveValue("Bold");
+    await expect(highlighted).toHaveAttribute("data-action-id", "mark.bold");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".tiptap")).toBeFocused();
+    expect(await html(page)).toBe(open.before);
+  });
+
+  test("a slow first open with nothing typed opens with an empty search (#476)", async ({
+    page,
+  }) => {
+    const search = page.getByPlaceholder("Search actions…");
+    const open = await slowOpen(page);
+    await open.land();
+    await expect(search).toBeFocused({ timeout: PALETTE_FIRST_OPEN_MS });
+    await expect(search).toHaveValue("");
+  });
+
+  for (const key of ["ArrowLeft", "Escape"]) {
+    test(`${key} drops a slow first open; what follows goes into the document (#476)`, async ({
       page,
     }) => {
-      // A slow network: the palette's chunk is held until released.
-      const palette = await holdChunk(page, CHUNK_MARKERS.palette);
-      await openDoc(page);
       const editor = page.locator(".tiptap");
-      await page.keyboard.press("Alt+Slash");
-      if (typed) await page.keyboard.type(" hello");
-      await page.waitForTimeout(500);
-      await expect(page.locator(PALETTE)).toHaveCount(0);
-
-      const served = page.waitForResponse(
-        async (response) =>
-          response.url().includes("/_next/static/chunks/") &&
-          (await response.text()).includes(CHUNK_MARKERS.palette),
-      );
-      palette.release();
-      await served;
-      await palette.restore();
-      if (!typed) {
-        await expect(page.getByPlaceholder("Search actions…")).toBeFocused({
-          timeout: PALETTE_FIRST_OPEN_MS,
-        });
-        return;
-      }
+      const open = await slowOpen(page);
+      await page.keyboard.press(key);
+      await page.keyboard.type("hello");
+      await open.land();
       // Time for the palette's formatter and CSS, had it still been due.
       await page.waitForTimeout(1500);
       await expect(page.locator(PALETTE)).toHaveCount(0);
       await expect(editor).toBeFocused();
-      await page.keyboard.type(" world");
-      expect(await html(page)).toContain("alpha beta gamma delta hello world");
-      // The next Alt+/ opens it, now loaded.
+      expect(await html(page)).toContain(
+        key === "Escape" ? "gamma deltahello" : "gamma delthelloa",
+      );
+      // The next Alt+/ opens it, now loaded, with an empty search.
       await openPalette(page);
+      await expect(page.getByPlaceholder("Search actions…")).toHaveValue("");
       await page.keyboard.press("Escape");
       await expect(editor).toBeFocused();
     });

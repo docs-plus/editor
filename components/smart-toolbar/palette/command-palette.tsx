@@ -10,7 +10,15 @@
  */
 import type { Editor } from "@tiptap/core";
 import { defaultFilter } from "cmdk";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
 import {
@@ -66,6 +74,11 @@ export interface CommandPaletteProps {
   editor: Editor;
   mode: PaletteMode;
   onClose: () => void;
+  /**
+   * What the writer typed while this chunk loaded (#476): the search (or
+   * the Save view's name) starts with it. Read once, on mount.
+   */
+  readTypedAhead: () => string;
   /**
    * Opens "Remove a format ▸" (the Save view's link at the cap); true when
    * a listener took it. From the host, so this chunk imports no UI intents.
@@ -299,6 +312,23 @@ function PaletteRow({
 }
 
 /**
+ * Puts what was typed while the chunk loaded in the search (#476). Inside
+ * `Command`, after its list: cmdk highlights the best match only when the
+ * search changes once its items are in, as when typed.
+ */
+function TypedAhead({
+  text,
+  apply,
+}: {
+  text: string;
+  apply: (text: string) => void;
+}) {
+  // `apply` clears `text`, which unmounts this.
+  useLayoutEffect(() => apply(text), [text, apply]);
+  return null;
+}
+
+/**
  * The ICU engine this chunk's plurals need (#404: one chunk the lazy
  * surfaces share); the host waits for it before the first render.
  */
@@ -308,9 +338,16 @@ export function CommandPalette({
   editor,
   mode,
   onClose,
+  readTypedAhead,
   onRemoveFormat,
 }: CommandPaletteProps) {
   const [view, setView] = useState<PaletteMode>(mode);
+  const [typedAhead] = useState(readTypedAhead);
+  const [search, setSearch] = useState("");
+  // The list's search only once: never again on the way back from Save.
+  const [typedSearch, setTypedSearch] = useState(
+    mode === "actions" ? typedAhead : "",
+  );
   const [notice, setNotice] = useState("");
   const mac = useMemo(() => isMac(), []);
   const engineReady = useEngineReady();
@@ -362,6 +399,8 @@ export function CommandPalette({
       return;
     }
     if (item.actionId === formatsSaveAction.id && item.arg === undefined) {
+      // Back from the Save view, the list starts afresh, as it always has.
+      setSearch("");
       setView("save-format");
       return;
     }
@@ -414,6 +453,7 @@ export function CommandPalette({
           <Suspense fallback={<div className="h-80" />}>
             <SaveFormatForm
               editor={editor}
+              initialName={mode === "save-format" ? typedAhead : ""}
               onClose={close}
               onSave={save}
               onRemoveFormat={onRemoveFormat}
@@ -430,6 +470,8 @@ export function CommandPalette({
             {/* Back from the save view: focus returns here. */}
             <CommandInput
               autoFocus
+              value={search}
+              onValueChange={setSearch}
               placeholder={t("palette.placeholder", "Search actions…")}
             />
             <ResultStatus notice={notice} />
@@ -453,6 +495,15 @@ export function CommandPalette({
                 </CommandGroup>
               ))}
             </CommandList>
+            {typedSearch ? (
+              <TypedAhead
+                text={typedSearch}
+                apply={(text) => {
+                  setTypedSearch("");
+                  setSearch(text);
+                }}
+              />
+            ) : null}
           </Command>
         )}
       </DialogContent>

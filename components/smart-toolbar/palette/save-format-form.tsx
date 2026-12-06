@@ -34,6 +34,8 @@ import { FormatPreview } from "../formats/format-preview";
 
 export interface SaveFormatFormProps {
   editor: Editor;
+  /** The name it starts with: what was typed while the palette loaded. */
+  initialName?: string;
   /** Closes the palette and returns focus to the editor. */
   onClose: () => void;
   /** Runs `formats.save` with the clean name; true when it saved. */
@@ -44,12 +46,13 @@ export interface SaveFormatFormProps {
 
 export function SaveFormatForm({
   editor,
+  initialName = "",
   onClose,
   onSave,
   onRemoveFormat,
 }: SaveFormatFormProps) {
   const id = useId();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [error, setError] = useState<string | null>(null);
   // Keys the alert, so the same error is read again on each submit.
   const [attempt, setAttempt] = useState(0);

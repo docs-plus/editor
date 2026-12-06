@@ -520,15 +520,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   418,536 B gz); CI's flag-off build is unchanged (+33,426 B).
  *   23,636 + 5 = 23,641; in `integrate/2026-12-06-batch-3`: 24,013 + 5 =
  *   24,018.
- * - A slow palette open dropped when the writer types first (#476,
- *   `t3/fix-palette-slow-load-focus`): +76 B. `CommandPaletteHost`
+ * - Typing while a slow palette open loads (#476,
+ *   `t3/fix-palette-slow-load-focus`): +317 B. `CommandPaletteHost`
  *   (eager) renders a Suspense fallback that, while the palette's chunks
- *   load, closes the pending open on a local edit or selection move, so
- *   the palette never lands later and takes focus mid-word. Clean builds,
- *   no flags, on `main` at 92cbe06: +33,802 → +33,878 B (411,690 →
- *   411,766 B gz). 24,018 + 76 = 24,094.
+ *   load, keeps what the writer types for the palette's search (never the
+ *   document), and drops the open on Esc, a caret move or a local edit,
+ *   so the palette never lands later and takes keys meant for the text.
+ *   Clean builds, no flags, on `main` at 92cbe06: +33,802 → +34,119 B
+ *   (411,690 → 412,007 B gz). 24,018 + 317 = 24,335.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 24_094;
+export const EDITOR_CHUNK_LEDGER_BYTES = 24_335;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
