@@ -168,7 +168,7 @@ async function bobSession(env: Record<string, string> = {}) {
   paragraph.insert(0, [new Y.XmlText("some text")]);
   bob.getXmlFragment("default").insert(0, [paragraph]);
   await waitFor(() => !session.provider.hasUnsyncedChanges, "Bob's text");
-  return { name, session, socket, bob };
+  return { name, session, socket, bob, sessions };
 }
 
 describe("a struct planted at Bob's next clock (#414)", () => {
@@ -703,6 +703,117 @@ describe("deleted content at Bob's offline clocks with his predicted placement (
       paragraphText(bob).insert(11, "d");
       await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
       expect(await stored(name)).toBe("some textbcd");
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("the unsent-clock check against a real Hocus (#457 review)", () => {
+  for (const peerDeletes of [false, true])
+    it(
+      `the queue goes out on another document's frame and the socket drops before Bob's gets one: nothing re-issued (${peerDeletes ? "a peer deletes his text" : "no peer"})`,
+      async () => {
+        const { name, session, socket, bob, sessions } = await bobSession();
+        // Another document on the shared socket (the tab list, another tab).
+        const other = sessions.acquireCollabSession(crypto.randomUUID());
+        await waitFor(() => other.provider.isSynced, "other synced");
+        const before = bob.clientID;
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        // Offline, honest typing: queued on the socket.
+        paragraphText(bob).insert(9, "bc");
+        // Bob's document opens, the other document's first frame flushes
+        // the queue, and the socket drops before Bob's document gets one.
+        const map = socket.configuration.providerMap;
+        const hide = () => map.delete(session.provider.effectiveName);
+        socket.on("open", hide);
+        void socket.connect();
+        const peer = await client(name);
+        await waitFor(() => text(peer.document) === "some textbc", "landed");
+        socket.off("open", hide);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "dropped",
+        );
+        map.set(session.provider.effectiveName, session.provider);
+        if (peerDeletes) {
+          paragraphText(peer.document).delete(9, 2);
+          await waitFor(() => !peer.hasUnsyncedChanges, "peer acked");
+        }
+        void socket.connect();
+        const expected = peerDeletes ? "some text" : "some textbc";
+        await waitFor(
+          () =>
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges &&
+            text(bob) === expected,
+          "Bob synced",
+        );
+        expect(bob.clientID).toBe(before);
+        expect(await stored(name)).toBe(expected);
+      },
+      TIMEOUT_MS,
+    );
+
+  it(
+    "text anchored on the re-issued clocks still reaches Bob after the re-issue",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      paragraphText(bob).insert(9, "b");
+      paragraphText(bob).insert(10, "c");
+      const attacker = await client(name);
+      sendRaw(
+        attacker,
+        encodeUpdate([
+          {
+            client: before,
+            clock: next,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next - 1 },
+                content: { k: "deleted", len: 2 },
+              },
+            ],
+          },
+          {
+            client: 4242,
+            clock: 0,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next + 1 },
+                content: { k: "string", s: "ZZ" },
+              },
+            ],
+          },
+        ]),
+      );
+      await waitFor(() => text(attacker.document).includes("ZZ"), "plant");
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges &&
+          text(bob).includes("ZZ"),
+        "Bob recovered",
+      );
+      expect(bob.store.pendingStructs).toBeNull();
+      expect(text(bob)).toBe(await stored(name));
+      // Their order follows the fresh id, which is random.
+      expect(["some textbcZZ", "some textZZbc"]).toContain(text(bob));
     },
     TIMEOUT_MS,
   );

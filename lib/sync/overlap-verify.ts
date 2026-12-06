@@ -645,8 +645,8 @@ export function verifyOnSync(
     // Clocks no peer could have seen (#442): re-issued before the provider
     // answers, so its sync step 2 carries the moved items; never re-sent,
     // and what the server sends over them hits only the given-up id.
-    if (bound)
-      for (const hint of unsentHeld(doc, server, clocks, bound)) reissue(hint);
+    const unsent = bound ? unsentHeld(doc, server, clocks, bound) : [];
+    for (const hint of unsent) reissue(hint);
     const runs = unverifiedRuns(doc, server, clocks);
     const held: Hold | null =
       canHold && runs ? { runs, deletes: null, nonce: null } : null;
@@ -664,6 +664,10 @@ export function verifyOnSync(
       held.nonce = nonce;
       waitFor(held);
     });
+    // The server's sync step 2 answers the state vector sent before the
+    // re-issue, so what others anchored on the given-up clocks would stay
+    // pending here: sync again once the re-issue is out.
+    if (unsent.length > 0) queueMicrotask(() => provider.forceSync());
   };
   const onEcho = (nonce: string) => {
     const index = checks.findIndex((check) => check.nonce === nonce);
@@ -701,10 +705,8 @@ export function verifyOnSync(
   };
   /** `data` as the provider should apply it. */
   const receive = (data: ArrayBuffer | Uint8Array): Uint8Array | null => {
-    if (unflushed) {
-      unflushed = false;
-      sent?.flushed();
-    }
+    // Attached to an already connected socket: no `connect` comes.
+    onConnect();
     const incoming = readIncoming(data);
     if (!incoming) return null;
     if (incoming.kind === "status") {
@@ -772,6 +774,16 @@ export function verifyOnSync(
     unflushed = true;
     sent?.opened();
   };
+  /**
+   * The socket is about to flush what it queued offline: on its own first
+   * message, which can be another document's, so this one may get none
+   * before a drop.
+   */
+  const onConnect = () => {
+    if (!unflushed) return;
+    unflushed = false;
+    sent?.flushed();
+  };
   const onDisconnect = () => {
     onClose();
     opened = false;
@@ -787,6 +799,7 @@ export function verifyOnSync(
     provider.on("unsyncedChanges", onCount);
   }
   provider.on("open", onOpen);
+  provider.on("connect", onConnect);
   provider.on("close", onDisconnect);
   provider.on("destroy", onDisconnect);
   return () => {
@@ -806,6 +819,7 @@ export function verifyOnSync(
       }
     }
     provider.off("open", onOpen);
+    provider.off("connect", onConnect);
     provider.off("close", onDisconnect);
     provider.off("destroy", onDisconnect);
   };

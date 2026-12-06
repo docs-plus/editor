@@ -19,23 +19,23 @@ import type { OverlapHint } from "@/lib/sync/overlap-hint";
  * only through an open socket, so the server can't honestly hold its
  * clocks past the highest one it ever handed to one. HocuspocusProvider
  * queues the frames made offline and flushes them when the socket gets
- * its first message, after the session's sync step 1 went out, and Hocus
- * handles a connection's frames in order, so the server's sync step 1
- * doesn't hold them yet. The bound for that sync step 1 is therefore what
+ * its first message (any document's; it emits `connect` right before),
+ * after the session's sync step 1 went out, and Hocus handles a
+ * connection's frames in order, so the server's sync step 1 doesn't hold
+ * them yet. The bound for that sync step 1 is therefore what
  * was sent when the connection opened ({@link opened}).
  *
  * Under-counting a clock is what would cost an honest person something
  * (their own landed text re-issued, a peer's delete of it undone), so
  * everything counts as sent as soon as it might be: the document's own id
  * after every transaction while the socket is open ({@link wrote}), and
- * the whole document once a connection gets its first frame
- * ({@link flushed}), since the queue went out then. Over-counting only
+ * the whole document once the socket flushes its queue ({@link flushed}). Over-counting only
  * leaves a squat to the re-send's check, as before #442.
  *
  * Not caught: a plant over frames that were in flight when the socket
- * dropped (they were sent), and ids taken in from the device copy (the
- * earlier page load's sends aren't stored): both still rely on the
- * re-send and its check.
+ * dropped (they were sent), and ids taken in from the device copy after a
+ * reload or a discarded tab (nothing records what the earlier page load
+ * sent): both still rely on the re-send and its check.
  */
 export class SentClocks {
   /** The highest clock of each client handed to an open socket. */
@@ -50,7 +50,7 @@ export class SentClocks {
     this.atOpen = new Map(this.sent);
   }
 
-  /** The connection got its first frame: the provider flushed its queue. */
+  /** The socket flushed its offline queue (`connect`, or this document's first frame). */
   flushed(): void {
     for (const client of this.doc.store.clients.keys()) this.raise(client);
     this.raise(this.doc.clientID);
