@@ -374,3 +374,46 @@ for (const look of ["new", "classic"] as const) {
     await context.close();
   });
 }
+
+// #506: the open box's border is what shows it is a control (WCAG 1.4.11).
+for (const look of ["new", "classic"] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`the open box has a 3:1 border (${look} look, ${theme})`, async ({
+      page,
+    }) => {
+      await page.addInitScript((value) => {
+        localStorage.setItem("tinydocy-theme", value);
+      }, theme);
+      await page.emulateMedia({ contrast: "no-preference" });
+      await openTasks(page, look);
+      const html = page.locator("html");
+      await expect(html).not.toHaveAttribute("data-contrast", "more");
+      if (theme === "dark") await expect(html).toHaveClass(/\bdark\b/);
+      else await expect(html).not.toHaveClass(/\bdark\b/);
+      for (const value of ["Open task", "Nested task"]) {
+        expect(
+          await borderContrast(item(page, value)),
+          `${value}: border against the page`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+}
+
+test("an open box prints with the done box's outline", async ({ page }) => {
+  await openTasks(page);
+  await page.emulateMedia({ media: "print" });
+  const border = (value: string) =>
+    item(page, value).evaluate(
+      (li) =>
+        getComputedStyle(
+          li.querySelector(":scope > label") as Element,
+          "::before",
+        ).borderTopColor,
+    );
+  // Polled: the border's colour change is a short transition.
+  await expect.poll(() => border("Open task")).toBe(await border("Done task"));
+  expect(await borderContrast(item(page, "Open task"))).toBeGreaterThanOrEqual(
+    3,
+  );
+});
