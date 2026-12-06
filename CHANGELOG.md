@@ -77,11 +77,13 @@ group measures 4 B smaller (123,279 → 123,275 B gz), and its fence stays.
   diagram out at its host's width and shrinks a sankey to fit (down to
   160 px), so in a 308 px phone column "Browsed trees 34" ran over "Left
   early 14" and labels crossed the next column's nodes. A sankey's host
-  now keeps at least 420 px and the diagram preview scrolls sideways
-  instead; the page never scrolls, and the whole picture stays reachable.
-  Every desktop page style and width already gives the diagram more room,
-  except Compact at Narrow (384 px), where the same labels overlapped and
-  now get the floor too. Gantt and timeline stay as they were (they scale
+  now keeps at least 480 px (wide enough for Linux's wider system font,
+  which still overlapped at 440 px) and the diagram preview scrolls
+  sideways instead; the page never scrolls, and the whole picture stays
+  reachable. Desktop pages at their default text size already give the
+  diagram more room; Compact at Narrow and the narrower pages at the
+  smallest text sizes, where the same labels overlapped, get the floor
+  too. Gantt and timeline stay as they were (they scale
   down or stack). Print fits the paper. The cause is in Pele's sankey
   fit; the upstream report is ready to file in
   `docs/upstream/pele-sankey-narrow-labels.md`.
