@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: batch 5 lands #493, #497, #501 and #495 together
+
+#### Changed
+
+- **Bundle ledgers for the batch** (`integrate/2026-12-06-batch-5`, on
+  `main` at 5d5864d): the four PRs' lines below sum to +1,008 B gz with
+  production's flags and +959 B in the default build. Together they push
+  the production-flags build past the module count at which Turbopack
+  writes every module id with one more digit (5 → 6, found in #497),
+  which costs +631 B gz on the editor chunk group and +376 B on the
+  library group with no code of its own; the default build, with fewer
+  modules, stays at 5 digits. Clean builds of the batch: editor 420,545 B
+  gz with production's flags and 412,651 B by default, library 123,273 B.
+  `EDITOR_CHUNK_LEDGER_BYTES` is 27,373, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`
+  7,894 and `LIBRARY_CHUNK_LEDGER_BYTES` 102,129. The ledger lines in the
+  PRs' own entries below were measured on their own and are superseded by
+  these totals.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: a share-stop unit test that raced a loaded runner (#502)
 
 #### Fixed
