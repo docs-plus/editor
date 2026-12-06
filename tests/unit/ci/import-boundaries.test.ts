@@ -353,7 +353,12 @@ describe("web library", () => {
       .filter((file) => banned.some((rule) => rule.test(file)))
       // The sync code's shared clock helpers (pure, no storage): never the
       // sandbox's IndexedDB cache itself.
-      .filter((file) => file !== "lib/offline/local-doc-store.ts");
+      .filter((file) => file !== "lib/offline/local-doc-store.ts")
+      // Reached through `acknowledged-clocks.ts` (#472), whose owner checks
+      // the share session uses. Only `deviceClocks` reads or writes the
+      // device's sent records, and the share session passes a plain Map
+      // and never binds one, so it touches no `tinydocy-sent/` key.
+      .filter((file) => file !== "lib/offline/sent-record.ts");
     expect(reached).toEqual([]);
     expect(
       [...bare.keys()].filter((spec) => spec.includes("hocuspocus")),
