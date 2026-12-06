@@ -142,8 +142,13 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   grammar stays out of a build without sharing. Clean builds with the
  *   library and comments on and sharing off: base #473 measures
  *   120,370 B, this 120,600 B.
+ * - #486 (W10 exit: first-share backup reminder): +50 B. The backup pill
+ *   listens for the reminder-changed event (`reminder-events.ts`), and the
+ *   sharing chip carries `data-connection`. Clean builds with the library
+ *   and comments on and sharing off: base #478 measures 120,600 B, this
+ *   120,650 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 99_456;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 99_506;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
