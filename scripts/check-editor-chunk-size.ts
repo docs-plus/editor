@@ -645,8 +645,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   on `main` at 646240c, then the branch: production's flags 420,545 →
  *   420,605 B gz, default 412,651 → 412,711 B gz; P = D, so
  *   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 27,373 + 60 = 27,433.
+ * - Batch 8 (#520, #519, #521 on batch 7 at b14d9f9): the three lines
+ *   above, each measured alone on 646240c, sum to +1,106 B (P) and +1,126 B
+ *   (D); together on batch 7 clean builds measure +1,100 B (production's
+ *   flags, 422,299 → 423,399 B gz) and +1,117 B (default, 414,191 →
+ *   415,308 B gz), which the ledger records. 29,127 + 1,100 = 30,227.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 29_127;
+export const EDITOR_CHUNK_LEDGER_BYTES = 30_227;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -667,14 +672,16 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894. #476's
  * typed-ahead palette search: 1,070 − 1,102 = −32 B (7,862). Task boxes
  * (#506, #503), measured in batch 7: P 645 − D 399 = 246 B. 7,862 + 246 =
- * 8,108. [+ The remote  * caret's edit mapping (#496): P 828 − D 829 = −1 B, 7,893.] [+ The table  * column floor (#505): P 218 − D 237 = −19 B. 7,894 − 19 = 7,875.]
+ * 8,108. Batch 8 (the remote caret's edit mapping #520, the table column
+ * floor #519, the sankey floor #521), measured together: P 1,100 − D 1,117
+ * = −17 B. 8,108 − 17 = 8,091.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_108;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_091;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

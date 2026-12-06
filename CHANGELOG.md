@@ -9,7 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: a Mermaid sankey keeps its labels apart on a phone (#507)
+### Changed: batch 8 lands #520, #519 and #521 on batch 7
+
+#### Changed
+
+- **Batch 8** merges the remote caret's edit mapping (#520, #496), the
+  table column floor on phones (#519, #505) and the sankey floor on
+  phones (#521, #507), since each edits this file's top and the ledgers.
+  #519's narrow-column query is 29em of the page's text rather than
+  25rem, so a large text size in a mid-width window gets the floor too
+  (the re-check's finding; every desktop page is still left out). Clean
+  builds of the batch: editor chunk group 423,399 B gz with production's
+  flags (+1,100 B on batch 7) and 415,308 B in the default build
+  (+1,117 B); library group 123,279 B (+3 B). Recorded:
+  `EDITOR_CHUNK_LEDGER_BYTES` 30,227, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`
+  8,091 and `LIBRARY_CHUNK_LEDGER_BYTES` 102,135; each fence has 0 B left.
+  The three entries below give each PR's growth measured alone.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: a Mermaid sankey keeps its labels apart on a phone (#521)
 
 #### Fixed
 
@@ -66,7 +87,7 @@ flags and 237 B in the default build, measured with clean builds on
 `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,894 → 7,875 B. The library chunk
 group is unchanged (123,273 B).
 
-### Fixed: your caret follows a collaborator's edits on both sides of it (#496)
+### Fixed: your caret follows a collaborator's edits on both sides of it (#520)
 
 #### Fixed
 
