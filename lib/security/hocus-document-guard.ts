@@ -951,9 +951,11 @@ export class DocumentGuard implements Extension {
     // (`BROADCAST_FLUSH_OPTIONS`), while the echo goes out at once, so a
     // frame applied in the same turn would otherwise reach the sender after
     // it. A relaying session counts its relay on the echo only if no other
-    // items at those clocks came first. Safe for the root sweep: its
-    // deletion is queued in the releasing update's own transaction, so both
-    // go out together here as at the turn's end. Checks are rate-limited.
+    // items at those clocks came first. Safe for the root sweep: it runs in
+    // the fragment observer, a follow-on transaction in the same synchronous
+    // `applyUpdate` as the releasing update, so its deletion is pending
+    // before the check frame is read and goes out here with that update, as
+    // it would at the turn's end. Checks are rate-limited.
     document?.flush?.();
     connection.sendStateless?.(encodeSyncChecked(nonce));
   }

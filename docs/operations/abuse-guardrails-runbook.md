@@ -423,6 +423,12 @@ Search logs for these JSON event names:
       is rolled back, #428's planted delete over frames that were in
       flight is open again (clocks the session never sent are still
       re-issued at the sync, #442); roll Hocus forward as soon as possible.
+      A Hocus rolled back alone to a version that echoes but doesn't flush
+      pending broadcasts before the echo (after #434, before #472) reopens
+      #472's same-turn race: a plant applied in the same server turn as a
+      relaying tab's sync step 2 can reach that tab after the echo, so the
+      relay is counted and the owner's offline text can be lost (about 1 in
+      6 under a precisely timed attack). Roll Next and Hocus back together.
   - Clocks a session never sent (#442, `lib/sync/sent-clocks.ts`): a
     session records, per client id, the highest clock it handed to an open
     socket, and takes a snapshot when each connection opens, before the
