@@ -6,8 +6,8 @@
  * mail link scanner or a chat preview never opens the document. On mount
  * it reads the secret from the fragment into memory, then strips it from
  * the address bar and history. Continue in browser loads the view chunk;
- * with `NEXT_PUBLIC_LIBRARY_SHARING=1`, Add to My documents hands the link
- * to the library's join address (W10).
+ * with `NEXT_PUBLIC_LIBRARY=1` and `NEXT_PUBLIC_LIBRARY_SHARING=1`, Add to
+ * My documents hands the link to the library's join address (W10).
  */
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
@@ -95,7 +95,8 @@ export function ShareHandoff({ shareId }: { shareId: string }) {
               </Button>
               {/* W10: keep it in My documents, live (§8.1). The secret
                   rides in the library URL's fragment, never to a server. */}
-              {process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1" ? (
+              {process.env.NEXT_PUBLIC_LIBRARY === "1" &&
+              process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1" ? (
                 <Button
                   variant="outline"
                   onClick={() =>
