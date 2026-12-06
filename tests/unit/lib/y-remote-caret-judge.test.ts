@@ -237,7 +237,8 @@ function bodyToken(tr: Transaction, pos: number): string {
  * At 5,000 seeds per alphabet (25,000 cases) #496 fixes 1,827 cases
  * `main` missed and misses 40 it got right, 14 of them outside every
  * reading: each time the collaborator typed and deleted the same letter
- * around the caret, so their edit is not one of the cheapest readings of
+ * (36) or deleted and re-added a break or chip (4) around the caret in one
+ * change, so their edit is not one of the cheapest readings of
  * the change and `main`'s old guess happened to match (the known limits in
  * `y-remote-inline-caret.test.ts`).
  */
@@ -276,6 +277,9 @@ describe("your caret through one remote change in its text block", () => {
   }
 });
 
+/** Edit-table cells a selection may still spend (`MAX_EDIT_CELLS`). */
+type Budget = { cells: number };
+
 type MapThroughEdit = (
   prev: Int32Array,
   next: Int32Array,
@@ -283,13 +287,19 @@ type MapThroughEdit = (
   y: number,
   kept: boolean,
   recovered: number,
+  budget: Budget,
 ) => number;
+
+/** Where the edit tables are filled, row by row (`editCosts`). */
+const TABLE_FILL = "const row = new Float64Array(cols + 1);";
 
 /**
  * The patch's `mapThroughEdit` and the helpers it calls, read from the
- * installed y-tiptap build (they are not exported).
+ * installed y-tiptap build (they are not exported), with a count of every
+ * table cell they fill (`filled.cells`), kept apart from the patch's own
+ * budget.
  */
-function patchedMapThroughEdit(): MapThroughEdit {
+function patchedMapThroughEdit() {
   const source = readFileSync(
     join(
       import.meta.dir,
@@ -300,7 +310,18 @@ function patchedMapThroughEdit(): MapThroughEdit {
   const from = source.indexOf("const inlineTokens = ");
   const to = source.indexOf("const relativePositionKept = ");
   expect(from >= 0 && to > from).toBe(true);
-  return new Function(`${source.slice(from, to)}\nreturn mapThroughEdit;`)();
+  const helpers = source.slice(from, to);
+  expect(helpers).toContain(TABLE_FILL);
+  const filled = { cells: 0 };
+  const counted = helpers.replace(
+    TABLE_FILL,
+    `${TABLE_FILL}\nfilled.cells += (cols + 1) * (to - from + 1);`,
+  );
+  const { mapThroughEdit, maxCells } = new Function(
+    "filled",
+    `${counted}\nreturn { mapThroughEdit, maxCells: MAX_EDIT_CELLS };`,
+  )(filled) as { mapThroughEdit: MapThroughEdit; maxCells: number };
+  return { mapThroughEdit, maxCells, filled };
 }
 
 /**
@@ -340,7 +361,7 @@ function cheapestOffsets(prev: number[], next: number[], at: number) {
 
 describe("mapping a position through a text block's change", () => {
   it("always lands where one of the cheapest edits puts it", () => {
-    const mapThroughEdit = patchedMapThroughEdit();
+    const { mapThroughEdit, maxCells } = patchedMapThroughEdit();
     const rng = seededRng(496);
     for (let round = 0; round < 3000; round += 1) {
       const letters = [[97], [97, 98], [97, 97, 98], [97, 98, 99, 100]][
@@ -369,6 +390,7 @@ describe("mapping a position through a text block's change", () => {
         y,
         kept,
         recovered,
+        { cells: maxCells },
       );
       expect({
         prev,
@@ -388,5 +410,76 @@ describe("mapping a position through a text block's change", () => {
         ok: true,
       });
     }
+  });
+
+  it("fills at most MAX_EDIT_CELLS table cells for one selection when a collaborator replaces a long span around it", () => {
+    // One call compares the blocks up to about ten times (the least cost,
+    // then each offset it checks, then the tables it picks from), and a
+    // range's ends both map: they share one budget, so a remote paste over
+    // the caret's span costs at most the cap, then goes to the recovery.
+    const { mapThroughEdit, maxCells, filled } = patchedMapThroughEdit();
+    const rng = seededRng(4960);
+    const BREAK = 65536;
+    const span = (letters: number[], length: number) =>
+      Array.from({ length }, () =>
+        rng() < 0.05 ? BREAK : letters[randInt(rng, 0, letters.length - 1)],
+      );
+    const outer = span([97, 98, 99], 60);
+    let fellBack = 0;
+    for (const letters of [[97], [97, 98], [97, 98, 99, 100]]) {
+      for (let round = 0; round < 12; round += 1) {
+        const length = 200 + randInt(rng, 0, 100);
+        const prev = Int32Array.from([
+          ...outer,
+          ...span(letters, length),
+          ...outer,
+        ]);
+        const next = Int32Array.from([
+          ...outer,
+          BREAK,
+          ...span(letters, length),
+          ...outer,
+        ]);
+        const budget = { cells: maxCells };
+        filled.cells = 0;
+        for (const at of [
+          60 + randInt(rng, 0, length),
+          60 + randInt(rng, 0, length),
+        ]) {
+          const got = mapThroughEdit(
+            prev,
+            next,
+            at,
+            at,
+            rng() < 0.5,
+            -1,
+            budget,
+          );
+          if (got < 0) fellBack += 1;
+          expect(got).toBeLessThanOrEqual(next.length);
+        }
+        expect({ letters, round, cells: filled.cells <= maxCells }).toEqual({
+          letters,
+          round,
+          cells: true,
+        });
+      }
+    }
+    // Spans this long are past the cap: upstream's recovery places them.
+    expect(fellBack).toBeGreaterThan(0);
+    // A collaborator typing in a long paragraph stays far below it.
+    const long = Int32Array.from(span([97, 98, 99], 5000));
+    const typed = Int32Array.from([
+      ...long.slice(0, 2000),
+      120,
+      BREAK,
+      ...long.slice(2000),
+    ]);
+    const budget = { cells: maxCells };
+    filled.cells = 0;
+    expect(mapThroughEdit(long, typed, 3000, 3000, true, -1, budget)).toBe(
+      3002,
+    );
+    expect(filled.cells).toBeLessThan(100);
   });
 });

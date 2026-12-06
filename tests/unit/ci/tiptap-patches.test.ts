@@ -27,7 +27,9 @@ import { join } from "node:path";
  *   back at its old offset in the block, one place early per node before
  *   it. Where repeated letters let several places fit, the text's own
  *   reading, Yjs's offset while its anchor survived
- *   (`relativePositionKept`) and upstream's recovery go first.
+ *   (`relativePositionKept`) and upstream's recovery go first. A
+ *   selection's ends share one budget of table cells (`MAX_EDIT_CELLS`);
+ *   past it, upstream's recovery places them.
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -64,11 +66,13 @@ const MARKERS: Record<
       'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
       "if (alignInlineChildren(y, yDomFragment, pNode, pChildren, yChildren, meta)) return;",
       "const moveBefore = split && a - starts[left] < starts[left] + ySegs[left].length - yEnd;",
-      "const offset = mapThroughEdit(moved.prev, moved.next, moved.$old.parentOffset, moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset);",
-      "const least = editCost(prev, 0, n, next, 0, m, weight);",
-      "anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, () => relativePositionKept(binding.doc, relSel.anchor));",
+      "const offset = mapThroughEdit(moved.prev, moved.next, moved.$old.parentOffset, moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset, budget);",
+      "const least = editCost(edit, 0, n, 0, m);",
+      "if (cells > edit.budget.cells) {",
+      "const budget = { cells: MAX_EDIT_CELLS };",
+      "anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, () => relativePositionKept(binding.doc, relSel.anchor), budget);",
       "const collapsed = relSel.absAnchor === relSel.absHead && anchor === head;",
-      "head = collapsed ? anchor : recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () => relativePositionKept(binding.doc, relSel.head));",
+      "head = collapsed ? anchor : recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () => relativePositionKept(binding.doc, relSel.head), budget);",
       "if ($expected === null || $expected.start() === moved.$new.start()) {",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
