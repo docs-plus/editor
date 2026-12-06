@@ -80,6 +80,17 @@ working; this is a compatibility guarantee, not a rollback procedure: see
   winning entry are all still squats. The frame's entries are indexed
   once, so a crafted frame costs linear time.
 
+### Docs: the submenu chevron follow-up is done (bubble design §17) (#461)
+
+#### Changed
+
+- **The bubble and quick insert design marks the submenu chevron
+  follow-up done** (§13.5 decision 7, §17). #353 and #373 already point
+  every submenu's chevron at the side it opened on, in both directions.
+  Before and after shots of ⋯ › Appearance (LTR and RTL, light and dark,
+  1400 and 900 px) are in `docs/design/t3-appearance-chevron-side/`. No
+  code changes.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
