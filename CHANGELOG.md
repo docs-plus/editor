@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a Mermaid sankey keeps its labels apart on a phone (#507)
+
+#### Fixed
+
+- **A sankey's node labels overlapped at phone width**: Pele lays a
+  diagram out at its host's width and shrinks a sankey to fit (down to
+  160 px), so in a 308 px phone column "Browsed trees 34" ran over "Left
+  early 14" and labels crossed the next column's nodes. A sankey's host
+  now keeps at least 420 px and the diagram preview scrolls sideways
+  instead; the page never scrolls, and the whole picture stays reachable.
+  Every desktop page style and width already gives the diagram more room,
+  except Compact at Narrow (384 px), where the same labels overlapped and
+  now get the floor too. Gantt and timeline stay as they were (they scale
+  down or stack). Print fits the paper. The cause is in Pele's sankey
+  fit; the upstream report is ready to file in
+  `docs/upstream/pele-sankey-narrow-labels.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 60 B gz in both builds (CSS),
+measured with clean builds on `main` at 646240c and recorded in the D23
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 27,433 B;
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays at 7,894 B. The library chunk
+group is unchanged (123,273 B).
+
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 
 #### Changed
