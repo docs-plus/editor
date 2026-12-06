@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a desktop window whose first library load failed loads it later (#516)
+
+#### Fixed
+
+- **Desktop: a window whose first library load failed kept an empty
+  sidebar all session.** When storage is slow at launch the index gives
+  up on its first load after about 3.75 s of retries, and nothing tried
+  again, so the sidebar stayed empty and a trashed document's notice said
+  "Restore it to keep editing" with no way to restore until a relaunch.
+  `RpcLibraryIndex` now loads again 5 s, 15 s and 30 s after the failure,
+  then every minute, 10 tries in all (one load each, well inside the
+  window's library budget), and at once when a "library changed" event
+  shows storage answering. Closing or quitting the window, or a load that
+  succeeds, ends the schedule and clears its timer; a window whose library
+  loaded schedules nothing. The person hears of the first failure only.
+  Once the library loads, the sidebar fills and the library's Trash state
+  takes over from the open-time flag (#480), so Restore works. A unit test
+  drives the schedule with a fake clock, and an electron test brings the
+  library up with `__tinydocyLibraryUp` after the first load failed.
+
+#### Deploy
+
+- Nothing to deploy. Desktop only: the web editor and library chunks
+  don't change.
+
 ### Fixed: a trashed document reopened at launch is read-only from its first frame (#480)
 
 #### Fixed
