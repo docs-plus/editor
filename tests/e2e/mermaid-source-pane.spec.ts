@@ -5,50 +5,15 @@
  * the block; folded, an empty band of about 80 px stayed between the head
  * and the diagram. Real code blocks keep their box.
  */
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 
-import { openToolbarTestDoc } from "./helpers/a11y";
-import { type Look, lookMarker } from "./helpers/look";
-
-const text = (value: string) => [{ type: "text", text: value }];
-
-const DOC = {
-  type: "doc",
-  content: [
-    { type: "heading", attrs: { level: 1 }, content: text("Mermaid source") },
-    {
-      type: "codeBlock",
-      attrs: { language: "mermaid" },
-      content: text("flowchart LR\n  A --> B\n  B --> C"),
-    },
-    {
-      type: "codeBlock",
-      attrs: { language: "javascript" },
-      content: text("const total = 1 + 2;"),
-    },
-    { type: "paragraph" },
-  ],
-};
-
-const diagram = (page: Page) => page.locator(".tiptap .mermaid-diagram");
-
-async function openMermaidDoc(page: Page, look: Look, dark: boolean) {
-  await page.addInitScript(
-    ({ marker, theme }) => {
-      localStorage.setItem("tinydocy-look", marker);
-      localStorage.setItem("tinydocy-theme", theme);
-    },
-    { marker: lookMarker(look), theme: dark ? "dark" : "light" },
-  );
-  const editorPage = await openToolbarTestDoc(page);
-  await expect(page.locator("html")).toHaveClass(
-    dark ? /\bdark\b/ : /^(?!.*\bdark\b)/,
-  );
-  await editorPage.setContent(DOC);
-  await expect(
-    diagram(page).locator(".mermaid-diagram__preview"),
-  ).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
-}
+import {
+  mermaidDiagram as diagram,
+  expectOneRowHead,
+  expectTextAtStart,
+  measureHead,
+  openMermaidDoc,
+} from "./helpers/mermaid";
 
 /** Rects and the box properties of the head, source pane and preview. */
 function measure(block: Locator) {
@@ -173,3 +138,74 @@ test("the head's Syntax and Copy controls still work", async ({ page }) => {
   await block.getByRole("button", { name: /Mermaid syntax guide/ }).click();
   expect((await recorded()).opened).toEqual([expect.stringMatching(/mermaid/)]);
 });
+
+/**
+ * The folded head on a phone-width page (#515): "Mermaid source · 3 lines
+ * hidden" used to wrap one word per line beside the actions' column, four
+ * lines at 390 px. It is one row at every width now: the actions turn to
+ * icons on a narrow head and the summary truncates with an ellipsis. A
+ * desktop-width head is as it was: labelled actions, the whole summary.
+ */
+for (const look of ["new", "classic"] as const) {
+  for (const dark of [false, true]) {
+    test(`${look}, ${dark ? "dark" : "light"}: the folded head is one row at phone width, as before at desktop width`, async ({
+      page,
+    }) => {
+      await openMermaidDoc(page, look, dark);
+      const block = diagram(page);
+      await block.hover();
+      await block.getByRole("button", { name: "Hide source" }).click();
+      await expect(block).toHaveAttribute("data-source", "folded");
+
+      // Desktop width (1280): as on main, a 32 px row with the whole
+      // summary at the head's start and the labelled actions, both ways.
+      for (const rtl of [false, true]) {
+        await page.evaluate(
+          (dir) => document.documentElement.setAttribute("dir", dir),
+          rtl ? "rtl" : "ltr",
+        );
+        const wide = await measureHead(block);
+        expect(wide.head.height).toBeCloseTo(32, 0);
+        expect(wide.summary.text).toBe("Mermaid source · 3 lines hidden");
+        expect(wide.summary.textWidth).toBeLessThanOrEqual(
+          wide.summary.clientWidth,
+        );
+        expect(wide.summary.rect.height).toBeCloseTo(
+          wide.summary.lineHeight,
+          0,
+        );
+        expectTextAtStart(wide, rtl);
+        expect(wide.actionLabels).toEqual(["Syntax", "Copy", "Show source"]);
+        expect(wide.fold.height).toBe(22);
+      }
+
+      for (const rtl of [false, true]) {
+        await page.evaluate(
+          (dir) => document.documentElement.setAttribute("dir", dir),
+          rtl ? "rtl" : "ltr",
+        );
+        for (const width of [390, 320]) {
+          await page.setViewportSize({ width, height: 720 });
+          await block.hover();
+          const narrow = await measureHead(block);
+          expect(narrow.head.height, `${width} px`).toBeCloseTo(32, 0);
+          expect(narrow.actionLabels, `${width} px`).toEqual([]);
+          expectOneRowHead(narrow, { rtl, minTarget: 24 });
+          // 320 px leaves the summary too little room: it truncates.
+          if (width === 320) {
+            expect(narrow.summary.textWidth).toBeGreaterThan(
+              narrow.summary.clientWidth,
+            );
+          }
+        }
+        await page.setViewportSize({ width: 1280, height: 720 });
+      }
+
+      // The fold button still opens the source from the narrow head.
+      await page.setViewportSize({ width: 390, height: 720 });
+      await block.hover();
+      await block.getByRole("button", { name: "Show source" }).click();
+      await expect(block).toHaveAttribute("data-source", "open");
+    });
+  }
+}

@@ -55,6 +55,51 @@
     padding: 0;
   }
 
+  // The Mermaid head stays one row at any width (#515). The package's
+  // `1fr` column could not shrink below the folded summary's words, which
+  // wrapped one per line on phones beside the actions' column. The summary
+  // now truncates with an ellipsis, and a narrow head shows its actions as
+  // icons (each keeps its aria-label), as the package does for touch. The
+  // summary is English package text: in an RTL page it keeps its own
+  // direction, so it starts with its first word and the ellipsis cuts its
+  // end, while it still sits at the head's start. The side is set from the
+  // `dir` attribute: `start` would follow the text's own direction under
+  // `plaintext`, and the CSS pipeline lowers `:dir()` to `:lang()`.
+  .mermaid-diagram__head {
+    container: mermaid-head / inline-size;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .mermaid-diagram__summary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    unicode-bidi: plaintext;
+    text-align: left;
+
+    :where([dir="rtl"]) & {
+      text-align: right;
+    }
+  }
+
+  // The head's text is 12 px in every look, so the width is in px: below
+  // it the labelled actions and the summary no longer fit side by side.
+  // Touch already gets icons on 44 px targets from the package.
+  @container mermaid-head (width < 480px) {
+    .mermaid-diagram__actions .mermaid-diagram__text {
+      display: none;
+    }
+
+    @media not (pointer: coarse) {
+      .mermaid-diagram__actions button {
+        justify-content: center;
+        min-width: 24px;
+        min-height: 24px;
+      }
+    }
+  }
+
   pre {
     code {
       background-color: transparent;
