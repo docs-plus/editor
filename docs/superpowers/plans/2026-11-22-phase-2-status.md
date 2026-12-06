@@ -218,7 +218,8 @@ as the owner's own.
   the same amount (`AGENTS.md`, "Editor-chunk budget"). The ledger was
   2,231 B on 2026-11-22, 5,117 B after wave 2, and is 26,398 B now, after
   #475 recorded the 1,716 B production's flags had added unmeasured and
-  #493 its 664 B caret fix and #501 its 274 B task-list checkboxes.
+  #493 its 664 B caret fix , #501 its 274 B task-list checkboxes and #468 its 40 B of interface-text
+  isolation.
 - **Bubble redesign:** approved as recommended (#124, spec §13.5); P1–P4
   shipped together in #183; P5 shipped after P4.10 (#292). P3.2 (Page
   width ▸) was dropped; P2.9c-2 owns all page-width UI.

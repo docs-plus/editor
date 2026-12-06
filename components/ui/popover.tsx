@@ -5,6 +5,8 @@ import type * as React from "react";
 
 import { cn } from "@/lib/utils";
 
+import { isolateText } from "./isolate-text";
+
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />;
 }
@@ -59,18 +61,25 @@ function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function PopoverTitle({ className, ...props }: PopoverPrimitive.Title.Props) {
+function PopoverTitle({
+  className,
+  children,
+  ...props
+}: PopoverPrimitive.Title.Props) {
   return (
     <PopoverPrimitive.Title
       data-slot="popover-title"
       className={cn("font-medium", className)}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </PopoverPrimitive.Title>
   );
 }
 
 function PopoverDescription({
   className,
+  children,
   ...props
 }: PopoverPrimitive.Description.Props) {
   return (
@@ -78,7 +87,9 @@ function PopoverDescription({
       data-slot="popover-description"
       className={cn("text-muted-foreground", className)}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </PopoverPrimitive.Description>
   );
 }
 

@@ -180,8 +180,13 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  * - Task-list checkboxes drawn on the label (#501): +1 B, the editor's list
  *   CSS the library's group shares. Clean builds with production's flags on
  *   `main` at 80fec89: 122,799 → 122,800 B.
+ * - #468 (English interface text isolated in RTL): +97 B. `isolateText`
+ *   in the shared buttons, menus, dialogs, sheets and popovers the library
+ *   renders, and its first run's two `<bdi>`s. Clean builds with
+ *   production's flags: `main` at 1207a20 measures 122,799 B, the branch
+ *   122,896 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_656;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_753;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;

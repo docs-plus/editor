@@ -575,8 +575,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   +34,076 B (411,690 → 411,964 B gz), production's flags +41,018 →
  *   +41,292 B (418,906 → 419,180 B gz); P = D, so
  *   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 25,734 + 274 = 26,008.
+ * - English interface text isolated in RTL (#468): +32 B (+29 B in the
+ *   default build). `isolateText` (one `<bdi>` per run of text) in the
+ *   eager tooltip and button primitives, and the presence count's `<bdi>`.
+ *   Clean builds, `main` at 1207a20 then the branch: production's flags
+ *   418,906 → 418,938 B gz, default 411,690 → 411,719 B gz.
+ *   25,734 + 32 = 25,766.
+ * - The placeholder's isolate marks kept out of the accessibility tree
+ *   (#495 review): +8 B in both builds (CSS alternative text). CI's builds
+ *   of 323e1f3 on `main` at 80fec89: production's flags 418,938 → 418,946
+ *   B gz, default 411,719 → 411,727 B gz. 25,766 + 8 = 25,774.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 26_702;
+export const EDITOR_CHUNK_LEDGER_BYTES = 26_742;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -592,6 +602,8 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * the editor's second importer, comments, touch organise, phone keyboards
  * and the rest of `deploy/production.env`). #493's line grows the
  * production build 664 B and the default build 643 B: 7,216 + 21 = 7,237.
+ * #468 (#495): +40 − +37 = 3 B. Batch 5 total: see the line above the
+ * constant.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
@@ -600,7 +612,7 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  *
  * Sandbox `?doc=` links (#497): P 30 − D 5 = +25 B, 7,216 → 7,241.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_262;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_265;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {
