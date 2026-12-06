@@ -9,6 +9,37 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: open a listed sandbox document from a `?doc=` link
+
+#### Added
+
+- **`<site>/?doc=<documentId>#<headingId>` opens that sandbox tab at that
+  heading** (search-linking §4.8; the showcase seed writes these links).
+  On load, once the shared tab list has synced, a listed id becomes the
+  active tab as a tab click makes it, the caret goes to the end of the
+  heading and the heading scrolls to the top (`goToHeading`), and `doc` and
+  the fragment leave the URL (`history.replaceState`, the rest kept). An id
+  that isn't listed or fails the app's id rules is ignored and stripped; a
+  URL never creates, reopens or restores a document.
+- **Following such a link inside a document switches tabs in place** (the
+  preview card's link, or a click in reading mode): no load and no new
+  browser tab. Mod-click, middle-click and every other link open a new
+  browser tab as before; the sandbox now passes the editor a link host with
+  only `navigate`, and the new tab honours the link on load.
+
+#### Changed
+
+- **Bundle ledgers:** the editor chunk group grows 44 B gz with
+  production's flags (P) and 13 B in the default build (D), measured with
+  clean builds on `main` at 1207a20: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 →
+  25,778 B, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,247 B. The
+  library chunk group grows 1 B (122,799 → 122,800 B):
+  `LIBRARY_CHUNK_LEDGER_BYTES` 101,655 → 101,656 B.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Added: bundle fences on the build production ships (#491)
 
 #### Added
