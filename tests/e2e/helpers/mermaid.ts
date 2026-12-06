@@ -146,7 +146,11 @@ export type HeadLayout = Awaited<ReturnType<typeof measureHead>>;
  */
 export function expectOneRowHead(
   layout: HeadLayout,
-  { rtl, minTarget }: { rtl: boolean; minTarget: number },
+  {
+    rtl,
+    minTarget,
+    browserName = "chromium",
+  }: { rtl: boolean; minTarget: number; browserName?: string },
 ) {
   const { head, summary, actions, fold } = layout;
   expect(head.height).toBeCloseTo(layout.rowHeight, 0);
@@ -161,7 +165,10 @@ export function expectOneRowHead(
   expectTextAtStart(layout, rtl);
   // Layout first, so a failure shows the wrap rather than the style.
   expect(summary.whiteSpace).toBe("nowrap");
-  expect(summary.textOverflow).toBe("ellipsis");
+  // Firefox needs the two-value form to draw it at the overflowing end.
+  expect(summary.textOverflow).toBe(
+    browserName === "firefox" ? "ellipsis ellipsis" : "ellipsis",
+  );
   expect(summary.overflowX).toBe("hidden");
   expect(fold.name).toBe("Show source");
   expect(fold.reachable).toBe(true);

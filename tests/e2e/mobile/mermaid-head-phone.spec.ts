@@ -19,6 +19,7 @@ for (const look of ["new", "classic"] as const) {
   for (const dark of [false, true]) {
     test(`${look}, ${dark ? "dark" : "light"}: the folded head is one row with a 44 px Show source`, async ({
       page,
+      browserName,
     }) => {
       expect(
         await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
@@ -37,7 +38,7 @@ for (const look of ["new", "classic"] as const) {
         for (const width of [null, 390]) {
           if (width) await page.setViewportSize({ width, height: 800 });
           const layout = await measureHead(block);
-          expectOneRowHead(layout, { rtl, minTarget: 44 });
+          expectOneRowHead(layout, { rtl, minTarget: 44, browserName });
           expect(layout.actionLabels).toEqual([]);
           if (width === 390) {
             expect(layout.summary.textWidth).toBeGreaterThan(

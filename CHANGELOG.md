@@ -25,13 +25,14 @@ since the previous tag.
   keeping its accessible name; touch keeps the package's 44 px icons. In
   a right-to-left page the English summary keeps its own direction, so it
   starts with "Mermaid" and still sits at the head's start, also in a
-  list or quote whose stored direction differs from the page's (the grid
-  places it, so a click on the summary unfolds where its text is, not in
-  the empty space beside it). An open head keeps its labels.
-  The Default page at 1280 px is unchanged (its 524 px head is
-  pixel-identical to `main` in both looks, light and dark, both
-  directions); narrower desktop pages at small text sizes get the folded
-  icons too. `mermaid-source-pane.spec.ts`
+  list or quote whose stored direction differs from the page's; Firefox
+  draws its ellipsis at the cut end too, and the whole summary column
+  still unfolds. Open heads get the same icons, so the fold button keeps
+  its shape and place under the pointer when it toggles. The Default page
+  at 1280 px is unchanged (its 524 px head is pixel-identical to `main` in
+  both looks, light and dark, both directions); narrower desktop pages at
+  small text sizes, list items and table cells get the icons too (the
+  480 px leaves room for wider system fonts). `mermaid-source-pane.spec.ts`
   covers 1280, 390 and 320 px in both looks, light and dark, left to
   right and right to left, and `mobile/mermaid-head-phone.spec.ts` the
   phone projects with 44 px targets. An upstream note for
@@ -40,11 +41,11 @@ since the previous tag.
 
 #### Changed
 
-- **Bundle ledger:** +105 B gz on the editor chunk group in both builds
+- **Bundle ledger:** +131 B gz on the editor chunk group in both builds
   (CSS). Clean builds on `main` at aa6d3a7 (batch 8), then the branch:
-  production's flags 423,397 → 423,502 B, default 415,305 → 415,410 B;
+  production's flags 423,397 → 423,528 B, default 415,305 → 415,436 B;
   library unchanged (123,279 B). `EDITOR_CHUNK_LEDGER_BYTES` 30,227 →
-  30,332; `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 8,091 and
+  30,358; `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 8,091 and
   `LIBRARY_CHUNK_LEDGER_BYTES` 102,135.
 
 ### Changed: batch 8 lands #520, #519 and #521 on batch 7

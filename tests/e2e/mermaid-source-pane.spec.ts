@@ -11,6 +11,7 @@ import {
   mermaidDiagram as diagram,
   expectOneRowHead,
   expectTextAtStart,
+  MERMAID_DOC,
   measureHead,
   openMermaidDoc,
 } from "./helpers/mermaid";
@@ -150,6 +151,7 @@ for (const look of ["new", "classic"] as const) {
   for (const dark of [false, true]) {
     test(`${look}, ${dark ? "dark" : "light"}: the folded head is one row at phone width, as before at desktop width`, async ({
       page,
+      browserName,
     }) => {
       await openMermaidDoc(page, look, dark);
       const block = diagram(page);
@@ -191,7 +193,7 @@ for (const look of ["new", "classic"] as const) {
           const narrow = await measureHead(block);
           expect(narrow.head.height, `${width} px`).toBeCloseTo(32, 0);
           expect(narrow.actionLabels, `${width} px`).toEqual([]);
-          expectOneRowHead(narrow, { rtl, minTarget: 24 });
+          expectOneRowHead(narrow, { rtl, minTarget: 24, browserName });
           // 320 px leaves the summary too little room: it truncates.
           if (width === 320) {
             expect(narrow.summary.textWidth).toBeGreaterThan(
@@ -202,53 +204,90 @@ for (const look of ["new", "classic"] as const) {
         await page.setViewportSize({ width: 1280, height: 720 });
       }
 
-      // A block whose direction differs from the page's (a list, quote or
-      // cell with a stored `dir`, inside the editor) lays its head out in
-      // its own direction: the summary sits at that side, wide or narrow.
+      // The fold button keeps its shape and place when it toggles, so a
+      // second click on the same spot folds it again.
+      await page.evaluate(() =>
+        document.documentElement.setAttribute("dir", "ltr"),
+      );
+      await page.setViewportSize({ width: 390, height: 720 });
+      await block.hover();
+      const foldedFold = (await measureHead(block)).fold.rect;
+      await block.getByRole("button", { name: "Show source" }).click();
+      await expect(block).toHaveAttribute("data-source", "open");
+      const open = await measureHead(block);
+      expect(open.actionLabels).toEqual([]);
+      expect(open.fold.rect).toEqual(foldedFold);
+      await block.getByRole("button", { name: "Hide source" }).click();
+      await expect(block).toHaveAttribute("data-source", "folded");
+
+      // The whole summary column unfolds, not only its text, as on main.
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await block.hover();
+      const wide1280 = await measureHead(block);
+      expect(
+        wide1280.actions.left - wide1280.summary.rect.right,
+      ).toBeGreaterThan(20);
+      await page.mouse.click(
+        wide1280.actions.left - 8,
+        wide1280.head.top + wide1280.head.height / 2,
+      );
+      await expect(block).toHaveAttribute("data-source", "open");
+      await block.getByRole("button", { name: "Hide source" }).click();
+      await expect(block).toHaveAttribute("data-source", "folded");
+
+      // A quote whose stored direction differs from the page's lays its
+      // head out in its own direction: the summary sits at that side.
+      const source = MERMAID_DOC.content[1];
       for (const [pageDir, blockDir] of [
         ["rtl", "ltr"],
         ["ltr", "rtl"],
       ] as const) {
         await page.evaluate(
-          ([pageDir, blockDir]) => {
+          ([pageDir, blockDir, source]) => {
             document.documentElement.setAttribute("dir", pageDir);
-            document
-              .querySelector(".tiptap .mermaid-diagram")
-              ?.parentElement?.setAttribute("dir", blockDir);
+            window.__tiptap_editor?.commands.setContent({
+              type: "doc",
+              content: [
+                {
+                  type: "heading",
+                  attrs: { level: 1 },
+                  content: [{ type: "text", text: "Mermaid source" }],
+                },
+                {
+                  type: "blockquote",
+                  attrs: { dir: blockDir },
+                  content: [source],
+                },
+              ],
+            });
           },
-          [pageDir, blockDir] as const,
+          [pageDir, blockDir, source] as const,
         );
+        const quoted = page.locator(
+          `.tiptap blockquote[dir="${blockDir}"] .mermaid-diagram`,
+        );
+        await expect(
+          quoted.locator(".mermaid-diagram__preview"),
+        ).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+        if ((await quoted.getAttribute("data-source")) === "open") {
+          await quoted.hover();
+          await quoted.getByRole("button", { name: "Hide source" }).click();
+        }
+        await expect(quoted).toHaveAttribute("data-source", "folded");
         for (const width of [1280, 390]) {
           await page.setViewportSize({ width, height: 720 });
-          await block.hover();
-          const nested = await measureHead(block);
+          await quoted.hover();
+          const nested = await measureHead(quoted);
           expect(
             nested.head.height,
             `${blockDir} in ${pageDir}, ${width} px`,
           ).toBeCloseTo(32, 0);
           expectTextAtStart(nested, blockDir === "rtl");
         }
-        await page.evaluate(() =>
-          document
-            .querySelector(".tiptap .mermaid-diagram")
-            ?.parentElement?.removeAttribute("dir"),
-        );
       }
       await page.evaluate(() =>
         document.documentElement.setAttribute("dir", "ltr"),
       );
-
-      // The fold button still opens the source from the narrow head, and
-      // the open head (no summary beside them) keeps its labelled actions.
-      await page.setViewportSize({ width: 390, height: 720 });
-      await block.hover();
-      await block.getByRole("button", { name: "Show source" }).click();
-      await expect(block).toHaveAttribute("data-source", "open");
-      expect((await measureHead(block)).actionLabels).toEqual([
-        "Syntax",
-        "Copy",
-        "Hide source",
-      ]);
     });
   }
 }
