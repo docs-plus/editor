@@ -63,14 +63,19 @@ export const FORCED_EXIT_LINE = "forced_exit";
 
 /**
  * The line is written before the kill: main's death closes the pipe, and
- * the shell then stops this subshell at once.
+ * the shell then stops this subshell at once, with its `sleep`: it signals
+ * its whole process group (`-$$`; `detached` makes the shell its leader,
+ * and a shell that leads none signals nothing). `kill $!` alone left the
+ * `sleep` running out its delay after every healthy quit, and on macOS a
+ * child inherits main's Mach exception port, so that `sleep` kept the
+ * Crashpad handler (and the stderr it inherited) alive for 5 s (#456).
  */
 const POSIX_SCRIPT = [
   '(sleep "$TINYDOCY_EXIT_DELAY_S"',
   ' && kill -0 "$TINYDOCY_EXIT_PID"',
   ` && { echo "${FORCED_EXIT_LINE} $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$TINYDOCY_EXIT_LOG";`,
   ' kill -9 "$TINYDOCY_EXIT_PID"; }) 2>/dev/null &',
-  "\ncat >/dev/null\nkill $! 2>/dev/null\n",
+  "\ncat >/dev/null\nkill -TERM -$$ 2>/dev/null\n",
 ].join("");
 
 const WINDOWS_SCRIPT = [
