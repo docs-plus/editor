@@ -105,12 +105,8 @@ import {
 } from "@/lib/platform/web/library/web-doc-session";
 import { withMaintenance } from "@/lib/platform/web/library/web-lease";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
-import {
-  isJoinPath,
-  type JoinTarget,
-  OWN_HOST_JOIN_PATH,
-  readJoinFragment,
-} from "@/lib/sharing/library-join";
+import { takeJoinFragment } from "@/lib/sharing/join-address";
+import { type JoinTarget, readJoinFragment } from "@/lib/sharing/library-join";
 import { LINK_PROBLEM_COPY } from "@/lib/sharing/link";
 import { isMac } from "@/lib/shortcuts";
 import { browserLocks } from "@/lib/web-locks";
@@ -390,25 +386,28 @@ function copyFailureMessage(failure: string): string {
 /**
  * (W10) The share a join address (`/library/join#id=…&e=…`) carried: read
  * once, then the fragment leaves the address bar and history at once,
- * before anything else can read it. Nothing is stored until Add.
+ * before anything else can read it. Nothing is stored until Add. A build
+ * without sharing still strips it, and reads nothing.
  */
 function useJoinLink(): [JoinTarget | null, () => void] {
   const [link, setLink] = useState<JoinTarget | null>(null);
   const captured = useRef(false);
   useEffect(() => {
-    if (process.env.NEXT_PUBLIC_LIBRARY_SHARING !== "1") return;
-    if (captured.current || !isJoinPath(location.pathname)) return;
+    if (captured.current) return;
+    // The flag is checked inline at each use, so a build without sharing
+    // keeps none of the link grammar or its copy.
+    const taken = takeJoinFragment(
+      window,
+      process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1" ? readJoinFragment : null,
+    );
+    if (!taken) return;
     captured.current = true;
-    const read = readJoinFragment(location.hash);
-    const base = location.pathname === OWN_HOST_JOIN_PATH ? "/" : LIBRARY_PATH;
-    // `null` state: Next's router adopts the URL (as the `/s/` page does),
-    // and again once its own patch of `replaceState` is in place.
-    const strip = () =>
-      history.replaceState(null, "", `${base}${location.search}`);
-    strip();
-    const timer = setTimeout(strip, 0);
-    if (read.kind === "join") setLink(read.link);
-    else announce(LINK_PROBLEM_COPY[read.kind]);
+    const timer = setTimeout(taken.clear, 0);
+    if (process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1") {
+      const { fragment } = taken;
+      if (fragment?.kind === "join") setLink(fragment.link);
+      else if (fragment) announce(LINK_PROBLEM_COPY[fragment.kind]);
+    }
     return () => clearTimeout(timer);
   }, []);
   return [link, useCallback(() => setLink(null), [])];

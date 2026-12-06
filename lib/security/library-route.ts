@@ -12,7 +12,7 @@
  *   ever runs on the library's origin.
  */
 import { LIBRARY_PATH } from "../library/surface";
-import { LIBRARY_JOIN_PATH, OWN_HOST_JOIN_PATH } from "../sharing/library-join";
+import { LIBRARY_JOIN_PATH, OWN_HOST_JOIN_PATH } from "../sharing/join-address";
 
 export type LibraryRoute =
   /** Not the library: leave the request alone. */

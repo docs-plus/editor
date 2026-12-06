@@ -15,6 +15,7 @@
  *
  * Pure and browser-safe.
  */
+import { LIBRARY_JOIN_PATH } from "./join-address";
 import {
   formatLinkFragment,
   type LinkProblem,
@@ -23,10 +24,12 @@ import {
 } from "./link";
 import { isShareId } from "./share-name";
 
-/** The join address on the sandbox origin (the library at `/library`). */
-export const LIBRARY_JOIN_PATH = "/library/join";
-/** The join address on the library's own host. */
-export const OWN_HOST_JOIN_PATH = "/join";
+export {
+  isJoinPath,
+  LIBRARY_JOIN_PATH,
+  OWN_HOST_JOIN_PATH,
+  takeJoinFragment,
+} from "./join-address";
 
 export type JoinTarget = { shareId: string; role: LinkRole; secret: string };
 
@@ -61,11 +64,6 @@ export function readJoinFragment(hash: unknown): JoinFragment {
     kind: "join",
     link: { shareId, role: parsed.kind, secret: parsed.secret },
   };
-}
-
-/** True on either join address. */
-export function isJoinPath(pathname: string): boolean {
-  return pathname === LIBRARY_JOIN_PATH || pathname === OWN_HOST_JOIN_PATH;
 }
 
 /**
