@@ -26,9 +26,10 @@ since the previous tag.
   caret to another top-level block, it measures the caret's distance from
   the editor's top each frame. When layout moves the caret, it runs the
   scroll again, until the caret holds still for two frames (at most 12
-  frames). Typing in the caret's block never starts it. A scroll by the
-  user moves the editor and the caret together, so the settle doesn't
-  undo it.
+  frames). Typing in the caret's block and a collaborator's change never
+  start it. A wheel, touch or pointer press ends it: a scroll up renders
+  blocks above the caret too, and the settle would otherwise pull the page
+  back to the caret.
 - Every look but classic estimates blocks in the page's own lines, so the
   estimates follow text size and spacing: 4 lines a paragraph (`4lh`),
   1 a heading (`1lh`), and `9em` for lists, quotes, code and tables.
