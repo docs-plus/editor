@@ -4,6 +4,11 @@
  * that make each feature visible. The coverage test
  * (`tests/unit/showcase/`) walks every document and requires each entry to
  * match at least one node.
+ *
+ * Embeds and media come only from `media.ts`, which records each one's
+ * licence. Smart chips and comment threads are content the showcase does
+ * use; the sandbox refuses them, so its writer turns chips into links and
+ * doesn't write threads (runbook: docs/operations/showcase-seed.md).
  */
 import type { Mark, Node as PMNode } from "@tiptap/pm/model";
 
@@ -11,17 +16,7 @@ import type { Mark, Node as PMNode } from "@tiptap/pm/model";
 export const SHOWCASE_EXCLUDED_NODES: Readonly<Record<string, string>> = {
   imageUpload:
     "A transient placeholder that exists only while an image uploads.",
-  youtube:
-    "Embeds third-party media from a real channel, which the story must not show (no real brands, people or content we can't vouch for).",
-  vimeo: "Third-party media embed; same reason as youtube.",
-  loom: "Third-party media embed; same reason as youtube.",
-  soundcloud: "Third-party media embed; same reason as youtube.",
-  spotify: "Third-party media embed; same reason as youtube.",
-  x: "Embeds a real post by a real account; same reason as youtube.",
-  video:
-    "Needs a video file: none is bundled under public/, and other hosts would be hotlinks.",
-  audio:
-    "Needs an audio file: none is bundled under public/, and other hosts would be hotlinks.",
+  loom: "No openly licensed Loom video could be verified: Loom has no licence field, and its own public videos are product promotion. Every other embed kind is shown with openly licensed media (media.ts).",
 };
 
 /** Schema marks the showcase leaves out, and why (none today). */
@@ -232,6 +227,35 @@ export const SHOWCASE_FEATURES: readonly ShowcaseFeature[] = [
       (named(node, "tableCell") || named(node, "tableHeader")) &&
       node.attrs.align === align,
   })),
+  ...(["youtube", "vimeo", "soundcloud", "spotify", "x"] as const).map(
+    (name) => ({
+      feature: `Embed with a caption: ${name}`,
+      matches: (node: PMNode) =>
+        named(node, name) && Boolean(node.attrs.caption),
+    }),
+  ),
+  ...(["video", "audio"] as const).map((name) => ({
+    feature: `Bundled ${name} file with a caption`,
+    matches: (node: PMNode) =>
+      named(node, name) &&
+      String(node.attrs.src).startsWith("/showcase/") &&
+      Boolean(node.attrs.caption),
+  })),
+  {
+    feature: "Media wrapped by text (Wrap right)",
+    matches: (node) => node.attrs.float === "right",
+  },
+  {
+    feature: "Image resized",
+    matches: (node) => named(node, "image") && node.attrs.width != null,
+  },
+  {
+    feature: "Table column resized",
+    matches: (node) =>
+      (named(node, "tableCell") || named(node, "tableHeader")) &&
+      Array.isArray(node.attrs.colwidth) &&
+      node.attrs.colwidth.some(Boolean),
+  },
   {
     feature: "Image with alt text and caption (bundled)",
     matches: (node) =>

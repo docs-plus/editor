@@ -5,6 +5,7 @@ import {
   chip,
   diagram,
   doc,
+  embed,
   h,
   highlight,
   hr,
@@ -25,6 +26,7 @@ import {
   ul,
 } from "../blocks";
 import { IDS, SLUGS } from "../ids";
+import { EMBEDS } from "../media";
 
 const ID = IDS.launchPlan;
 const TITLE = "Thimbleleaf 1.0 launch plan";
@@ -212,6 +214,25 @@ export function launchPlan(): ShowcaseDoc {
         task(false, "Persian guide proofread by two native speakers"),
         task(false, "Press kit and store screenshots"),
       ),
+
+      h(2, ID.film, "Launch film"),
+      p(
+        "Ama’s launch film is a ninety-second walk down one street, told through its trees. Until the storyboard is done, these are the references: open movies a small team made and shared, which is the spirit we want.",
+      ),
+      embed("youtube", EMBEDS.sintel.src, {
+        caption: `Light and weather. ${EMBEDS.sintel.credit}`,
+      }),
+      embed("vimeo", EMBEDS.bigBuckBunny.src, {
+        caption: `The meadow and its trees. ${EMBEDS.bigBuckBunny.credit}`,
+      }),
+      p(
+        "Temp music until the score arrives. It’s openly licensed, so the credit goes in the end titles:",
+      ),
+      embed("spotify", EMBEDS.somewhereSunny.src, {
+        caption: EMBEDS.somewhereSunny.credit,
+        // Spotify's compact player for a single track.
+        height: 152,
+      }),
 
       h(2, ID.risks, "Risks"),
       p(

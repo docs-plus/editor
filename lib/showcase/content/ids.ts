@@ -65,6 +65,7 @@ export const IDS = {
     "timeline",
     "keyDates",
     "checklist",
+    "film",
     "risks",
     "riskSync",
     "riskSyncPlan",

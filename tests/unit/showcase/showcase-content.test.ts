@@ -21,12 +21,21 @@ import {
   SHOWCASE_EXCLUDED_NODES,
   SHOWCASE_FEATURES,
 } from "@/lib/showcase/content/inventory";
+import {
+  BUNDLED_MEDIA,
+  EMBEDS,
+  SHOWCASE_MEDIA_SRCS,
+} from "@/lib/showcase/content/media";
 import { SHOWCASE_REF_SCHEME, type ShowcaseDoc } from "@/lib/showcase/types";
 
 /** Encoded Yjs size budget per document, well under the 2 MiB cap. */
 const DOC_BUDGET_BYTES = 24 * 1024;
 /** All documents together: the whole showcase stays a fast first load. */
 const TOTAL_BUDGET_BYTES = 96 * 1024;
+
+/** A bundled video or audio file stays a small download. */
+const MEDIA_FILE_BUDGET_BYTES = 300 * 1024;
+const EMBED_NODES = new Set(["youtube", "vimeo", "soundcloud", "spotify", "x"]);
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -149,8 +158,21 @@ describe("showcase content", () => {
               /^(?:showcase:|https:\/\/example\.(?:com|org)\/|mailto:[^@]+@example\.com$)/,
             );
           }
-          if (node.type.name === "image") {
+          if (["image", "video", "audio"].includes(node.type.name)) {
             expect(String(node.attrs.src)).toMatch(/^\/[a-z0-9/_.-]+$/);
+          }
+        }
+      });
+
+      test("embeds and plays only the vetted media in media.ts", () => {
+        for (const node of allNodes(nodeOf(doc))) {
+          const name = node.type.name;
+          if (EMBED_NODES.has(name) || name === "video" || name === "audio") {
+            expect({ name, src: node.attrs.src, vetted: true }).toEqual({
+              name,
+              src: node.attrs.src,
+              vetted: SHOWCASE_MEDIA_SRCS.has(String(node.attrs.src)),
+            });
           }
         }
       });
@@ -174,6 +196,30 @@ describe("showcase content", () => {
       });
     },
   );
+
+  test("bundles every video and audio file, each a small download", async () => {
+    for (const { src } of Object.values(BUNDLED_MEDIA)) {
+      const file = Bun.file(`public${src}`);
+      expect({ src, exists: await file.exists() }).toEqual({
+        src,
+        exists: true,
+      });
+      expect(file.size).toBeLessThan(MEDIA_FILE_BUDGET_BYTES);
+    }
+  });
+
+  test("embeds each kind from its own platform, over https", () => {
+    const hosts: Record<string, RegExp> = {
+      youtube: /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]+$/,
+      vimeo: /^https:\/\/vimeo\.com\/\d+$/,
+      soundcloud: /^https:\/\/soundcloud\.com\/[\w-]+\/[\w-]+$/,
+      spotify: /^https:\/\/open\.spotify\.com\/track\/\w+$/,
+      x: /^https:\/\/x\.com\/\w+\/status\/\d+$/,
+    };
+    for (const { kind, src } of Object.values(EMBEDS)) {
+      expect(src).toMatch(hosts[kind]);
+    }
+  });
 
   test("has unique, URL-safe slugs", () => {
     const slugs = showcase.docs.map((doc) => doc.slug);

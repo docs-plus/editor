@@ -157,8 +157,42 @@ export const image = (attrs: {
   height?: number;
 }): JSONContent => withAttrs({ type: "image" }, attrs);
 
+/**
+ * Media layout, as the media toolbar's presets store it: "Wrap right"
+ * floats the player beside the text that follows.
+ */
+export const WRAP_RIGHT = {
+  display: "block",
+  float: "right",
+  clear: "none",
+  margin: "0.25in",
+} as const;
+
+type MediaOptions = {
+  caption: string;
+  width?: number;
+  height?: number;
+} & Partial<Record<keyof typeof WRAP_RIGHT, string>>;
+
+/** A third-party player (YouTube, Vimeo, SoundCloud, Spotify, X post). */
+export const embed = (
+  type: "youtube" | "vimeo" | "soundcloud" | "spotify" | "x",
+  src: string,
+  options: MediaOptions,
+): JSONContent => withAttrs({ type }, { src, ...options });
+
+/** A video file played by the browser's own player. */
+export const video = (src: string, options: MediaOptions): JSONContent =>
+  withAttrs({ type: "video" }, { src, ...options });
+
+/** An audio file played by the browser's own player. */
+export const audio = (src: string, options: MediaOptions): JSONContent =>
+  withAttrs({ type: "audio" }, { src, ...options });
+
 type CellOptions = {
   colspan?: number;
+  /** A resized column's width in pixels, as the table's resize handle stores it. */
+  colwidth?: number[];
   rowspan?: number;
   align?: "left" | "center" | "right";
   dir?: "ltr" | "rtl";

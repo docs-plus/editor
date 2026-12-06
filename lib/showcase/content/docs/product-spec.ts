@@ -1,6 +1,7 @@
 import { type ShowcaseDoc, showcaseHref } from "@/lib/showcase/types";
 
 import {
+  audio,
   bold,
   br,
   color,
@@ -25,8 +26,11 @@ import {
   tr,
   ul,
   underline,
+  video,
+  WRAP_RIGHT,
 } from "../blocks";
 import { IDS, SLUGS, WIREFRAME_IMAGE } from "../ids";
+import { BUNDLED_MEDIA } from "../media";
 
 const ID = IDS.productSpec;
 const TITLE = "Product spec: Walks";
@@ -50,6 +54,9 @@ const WALK_STATES = `stateDiagram-v2
   Walking --> Finished: last stop
   Finished --> Synced: back online
   Synced --> [*]`;
+
+/** The summary's first column, narrowed with the table's resize handle. */
+const AREA_COLUMN = { colwidth: [120] };
 
 export function productSpec(): ShowcaseDoc {
   return {
@@ -143,6 +150,24 @@ export function productSpec(): ShowcaseDoc {
         src: WIREFRAME_IMAGE,
         alt: "Wireframe of the walk card: the route’s stops on the left, the walk title and a three-item checklist on the right.",
         caption: "Walk card wireframe, round three (Priya)",
+        // Resized narrower than the page, as dragging its corner does.
+        width: 400,
+        height: 225,
+      }),
+      video(BUNDLED_MEDIA.dawnToDusk.src, {
+        caption: BUNDLED_MEDIA.dawnToDusk.credit,
+        width: 240,
+        height: 135,
+        ...WRAP_RIGHT,
+      }),
+      p(
+        "The walk card follows the light. Its colours move from dawn to dusk with the local time, so the screen is bright enough at noon and never glares in the evening. Dark mode still wins when the phone asks for it.",
+      ),
+      p(
+        "Reaching a stop plays one soft chime, at most once a minute, and never when the phone is on silent:",
+      ),
+      audio(BUNDLED_MEDIA.arrivalChime.src, {
+        caption: BUNDLED_MEDIA.arrivalChime.credit,
       }),
       p("Identifying a tree on the way follows one path:"),
       diagram(IDENTIFY_FLOW),
@@ -158,13 +183,13 @@ export function productSpec(): ShowcaseDoc {
       h(2, ID.summary, "Requirement summary"),
       table(
         tr(
-          th("Area"),
+          th("Area", AREA_COLUMN),
           th("Requirement"),
           th("Priority", { align: "center" }),
           th("In 1.0", { align: "center" }),
         ),
         tr(
-          td("Planning", { rowspan: 2 }),
+          td("Planning", { rowspan: 2, ...AREA_COLUMN }),
           td("Three nearby walks"),
           td(t("Must", color("red")), { align: "center" }),
           td("Yes", { align: "center" }),
@@ -175,13 +200,13 @@ export function productSpec(): ShowcaseDoc {
           td("Yes", { align: "center" }),
         ),
         tr(
-          td("Walking"),
+          td("Walking", AREA_COLUMN),
           td("Offline identification"),
           td(t("Must", color("red")), { align: "center" }),
           td("Yes", { align: "center" }),
         ),
         tr(
-          td("After"),
+          td("After", AREA_COLUMN),
           td("Walk summary"),
           td(t("Should", color("orange")), { align: "center" }),
           td("Yes", { align: "center" }),
@@ -194,7 +219,8 @@ export function productSpec(): ShowcaseDoc {
               t("roadmap", link(showcaseHref(SLUGS.roadmap))),
               ").",
             ],
-            { colspan: 4 },
+            // Spans the resized column, so its first width is that column's.
+            { colspan: 4, colwidth: [120, 0, 0, 0] },
           ),
         ),
       ),

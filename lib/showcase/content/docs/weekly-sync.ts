@@ -4,6 +4,7 @@ import {
   bold,
   br,
   doc,
+  embed,
   h,
   highlight,
   italic,
@@ -18,6 +19,7 @@ import {
   ul,
 } from "../blocks";
 import { IDS, SLUGS } from "../ids";
+import { EMBEDS } from "../media";
 
 const ID = IDS.weeklySync;
 const TITLE = "Weekly sync, 2 December 2026";
@@ -104,6 +106,12 @@ export function weeklySync(): ShowcaseDoc {
       p(
         "Ama has a shortlist for the launch walks: Riverside, Harbourview and Old Town. All three have step-free routes and somewhere warm to finish.",
       ),
+      p(
+        "The Harbourview walk ends at the water, so Ama wants a minute of listening there before everyone heads off. This is the sound she means:",
+      ),
+      embed("soundcloud", EMBEDS.oceanWaves.src, {
+        caption: EMBEDS.oceanWaves.credit,
+      }),
 
       h(2, ID.decisions, "Decisions"),
       quote(

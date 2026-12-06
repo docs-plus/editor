@@ -5,6 +5,7 @@ import {
   color,
   diagram,
   doc,
+  embed,
   h,
   li,
   link,
@@ -18,6 +19,7 @@ import {
   ul,
 } from "../blocks";
 import { IDS, SLUGS } from "../ids";
+import { EMBEDS } from "../media";
 
 const ID = IDS.roadmap;
 const TITLE = "Roadmap 2027";
@@ -131,6 +133,10 @@ export function roadmap(): ShowcaseDoc {
       h(2, ID.discovery, "How people find a walk"),
       p("From the last four weeks of the beta, per hundred visits:"),
       diagram(DISCOVERY),
+      p(
+        "Shared links are the growth bet for 2027. The post we want walkers to share is one photo and one line, like the example X uses in its own docs:",
+      ),
+      embed("x", EMBEDS.sunsetPost.src, { caption: EMBEDS.sunsetPost.credit }),
 
       h(2, ID.quality, "Quality bar"),
       diagram(QUALITY),
