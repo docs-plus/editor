@@ -24,6 +24,8 @@ export interface TabList {
   /** The tab list's index; null once the hook has unmounted. */
   index: () => DocumentIndex | null;
   activate: (id: string) => void;
+  /** The open tab's id. */
+  active: () => string;
 }
 
 const titleOf = (tab: RestorableTab): string =>

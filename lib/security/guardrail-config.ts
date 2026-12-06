@@ -234,6 +234,29 @@ export const HOCUS_THROTTLE_WINDOW_SECONDS = parseEnvInt(
 /** `1` enables `@hocuspocus/extension-redis` for multi-instance pub/sub. */
 export const HOCUS_REDIS_ENABLED = process.env.HOCUS_REDIS?.trim() === "1";
 
+/**
+ * Whether Hocus fills a loaded document's large ragged tables (#423,
+ * `lib/table-fill-load.ts`): `1` on, `0` off. The fill assumes this process
+ * is the document's only writer, so it defaults to off with `HOCUS_REDIS=1`
+ * (more than one instance may hold a document) and on without. A
+ * deployment that runs Redis with a single instance sets `1`.
+ */
+export const HOCUS_TABLE_FILL_ON_LOAD = tableFillOnLoad(
+  process.env.HOCUS_TABLE_FILL_ON_LOAD,
+  HOCUS_REDIS_ENABLED,
+);
+
+/** `HOCUS_TABLE_FILL_ON_LOAD` as read: `1` or `0`, else off under Redis. */
+export function tableFillOnLoad(
+  value: string | undefined,
+  redis: boolean,
+): boolean {
+  const set = value?.trim();
+  if (set === "1") return true;
+  if (set === "0") return false;
+  return !redis;
+}
+
 /** Redis host used by Hocuspocus Redis extension. */
 export const HOCUS_REDIS_HOST = parseEnvString(
   process.env.HOCUS_REDIS_HOST,

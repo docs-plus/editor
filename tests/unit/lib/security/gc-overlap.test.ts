@@ -116,7 +116,7 @@ describe("an item re-sent over a collected struct (#378)", () => {
       expect(
         await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),
       ).toBe("update_overlap");
-      expect(hints).toEqual([{ client: 33, clock: 0 }]);
+      expect(hints).toEqual([{ client: 33, clock: 0, kind: "gc" }]);
       reissueClocks(bob, hints[0]);
       expect(
         await send(Y.encodeStateAsUpdate(bob, Y.encodeStateVector(server))),

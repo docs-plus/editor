@@ -15,6 +15,17 @@
  * is still pending, so a quit always ends. Re-entrant: a second request
  * (`before-quit` again, `quitAndInstall`) is ignored past `running`.
  *
+ * #430: `app.exit()` can't always end the process: teardown joins every
+ * worker thread, and one stuck in a native call holds it forever, past the
+ * reach of any timer in main. Every exit, the normal one and the
+ * watchdog's, first runs `beforeExit` (the updater's install step, which
+ * may take seconds), then arms the exit watcher (`exit-watcher.ts`), a
+ * process outside main that kills it if it is still alive
+ * `EXIT_BACKSTOP_MS` later, then calls `exit`. On the normal path storage
+ * has closed or been terminated by then. The watchdog exits whatever is
+ * pending, so a checkpoint or the daily copy still running at 6 s can be
+ * killed 5 s later (SQLite's WAL keeps every committed row).
+ *
  * Electron-free: everything it touches is injected.
  */
 
@@ -43,6 +54,14 @@ export type QuitDeps = {
     reason: FlushReason,
   ) => void;
   shutdownStorage: (timeoutMs: number) => Promise<string>;
+  /**
+   * Runs just before the exit watcher is armed: the updater's install at
+   * quit (P3.3), which can outlast `EXIT_BACKSTOP_MS`. A throw is ignored.
+   */
+  beforeExit?: () => void;
+  /** Spawns the exit watcher; throws if the spawn fails. */
+  armExitWatcher?: () => void;
+  /** `app.exit`: once it is called, nothing in main runs again. */
   exit: (code: number) => void;
   now: () => number;
   setTimer: (ms: number, run: () => void) => { cancel(): void };
@@ -138,10 +157,8 @@ export class QuitCoordinator {
     this.mark("quit_start", { windows: windows.length });
     let exited = false;
     const watchdog = this.deps.setTimer(WATCHDOG_MS, () => {
-      this.mark("watchdog_exit", { phase: this.phase });
       exited = true;
-      this.phase = "exiting";
-      this.deps.exit(0);
+      this.exit("watchdog_exit", { phase: this.phase });
     });
 
     try {
@@ -163,9 +180,46 @@ export class QuitCoordinator {
     this.mark("storage_closed", { outcome });
 
     if (exited) return; // the watchdog already exited
-    this.phase = "exiting";
     watchdog.cancel();
-    this.mark("exit");
-    this.deps.exit(0);
+    this.exit("exit", {});
+  }
+
+  /**
+   * Runs `beforeExit` (a throw adds `beforeExit: failed` to the mark),
+   * then arms the exit watcher and marks how that went
+   * (`watcher`: `spawned`, `failed` or `none`; `watcherMs`: the spawn's
+   * own time), then exits. `spawned` means only that the spawn returned: a
+   * watcher that fails after that (no shell, PowerShell blocked) is gone
+   * by the time main could log it, and the exit goes on unwatched.
+   */
+  private exit(
+    mark: "exit" | "watchdog_exit",
+    fields: Record<string, number | string>,
+  ): void {
+    this.phase = "exiting";
+    const marked = { ...fields };
+    try {
+      this.deps.beforeExit?.();
+    } catch {
+      // Nothing in a quit path may throw; the app still exits.
+      marked.beforeExit = "failed";
+    }
+    let watcher = "none";
+    const started = this.deps.now();
+    if (this.deps.armExitWatcher) {
+      try {
+        this.deps.armExitWatcher();
+        watcher = "spawned";
+      } catch {
+        watcher = "failed";
+      }
+    }
+    const watcherMs = Math.round((this.deps.now() - started) * 10) / 10;
+    this.mark(mark, { ...marked, watcher, watcherMs });
+    try {
+      this.deps.exit(0);
+    } catch {
+      // Nothing in a quit path may throw; the watcher ends the process.
+    }
   }
 }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, mock, vi } from "bun:test";
 
 import * as hocuspocusProvider from "@hocuspocus/provider";
+import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import * as serverGate from "@/lib/security/client-schema-gate";
@@ -9,10 +10,20 @@ import { SCHEMA_REJECTED } from "@/lib/security/hocus-document-guard";
 const created: FakeProvider[] = [];
 
 class FakeProvider {
+  /** Gives new providers an `onMessage`, so `verifyOnSync` holds (#428). */
+  static withOnMessage = false;
   isSynced = false;
+  isAttached = true;
+  awareness = null;
+  unsyncedChanges = 0;
   attach = vi.fn();
   detach = vi.fn();
   destroy = vi.fn();
+  send = vi.fn();
+  sendStateless = vi.fn();
+  forceSync = vi.fn();
+  incrementUnsyncedChanges = vi.fn();
+  onMessage?: (event: { data: Uint8Array }) => void;
   effectiveName = "";
   configuration = {
     websocketProvider: { configuration: { providerMap: new Map() } },
@@ -20,6 +31,7 @@ class FakeProvider {
   private handlers = new Map<string, Set<(payload: unknown) => void>>();
   constructor() {
     created.push(this);
+    if (FakeProvider.withOnMessage) this.onMessage = () => {};
   }
   on(event: string, handler: (payload: unknown) => void) {
     if (!this.handlers.has(event)) this.handlers.set(event, new Set());
@@ -56,6 +68,9 @@ const {
 const { RETRYABLE_STABLE_MS, RETRYABLE_TRIES } = await import(
   "@/lib/sync/retryable-refusals"
 );
+const { HOLD_RESYNCS, HOLD_TIMEOUT_MS } = await import(
+  "@/lib/sync/held-deletes"
+);
 
 const unique = () => `doc-${crypto.randomUUID()}`;
 
@@ -64,6 +79,7 @@ const acknowledge = (provider: FakeProvider) =>
   provider.emit("unsyncedChanges", { number: 0 });
 
 afterEach(() => {
+  FakeProvider.withOnMessage = false;
   // Sessions are module state: leave none dirty for the next test.
   for (const provider of created) acknowledge(provider);
   vi.useRealTimers();
@@ -379,5 +395,40 @@ describe("schema refusals", () => {
   it("shares reason strings with the server", () => {
     expect(CLIENT_OUTDATED_REASON).toBe(serverGate.CLIENT_OUTDATED_REASON);
     expect(SCHEMA_REJECTED_REASON).toBe(SCHEMA_REJECTED.reason);
+  });
+});
+
+describe("a re-send the server never answers (#428)", () => {
+  /** The server's sync step 1, holding `doc`'s own clocks. */
+  function serverStep1(doc: Y.Doc): Uint8Array {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarString(encoder, "");
+    encoding.writeVarUint(encoder, 0);
+    encoding.writeVarUint(encoder, 0);
+    encoding.writeVarUint8Array(encoder, Y.encodeStateVector(doc));
+    return encoding.toUint8Array(encoder);
+  }
+
+  it("pauses the document after the last re-sync, as a refusal's last try does", async () => {
+    vi.useFakeTimers();
+    FakeProvider.withOnMessage = true;
+    const session = acquireCollabSession(unique());
+    const provider = created[0] as FakeProvider;
+    // Typed, sent, and never acknowledged: the server holds it.
+    session.doc.getText("t").insert(0, "typed");
+    expect(hasUnsyncedCollabChanges()).toBe(true);
+    for (let round = 0; round <= HOLD_RESYNCS; round++) {
+      // Each sync: the re-send, then a check nobody answers.
+      provider.onMessage?.({ data: serverStep1(session.doc) });
+      await Promise.resolve();
+      expect(provider.sendStateless).toHaveBeenCalledTimes(round + 1);
+      expect(session.rejectedReason).toBeNull();
+      vi.advanceTimersByTime(HOLD_TIMEOUT_MS * 2 ** round);
+    }
+    expect(provider.forceSync).toHaveBeenCalledTimes(HOLD_RESYNCS);
+    expect(provider.detach).toHaveBeenCalledOnce();
+    expect(session.rejectedReason).toBe(UPDATE_OVERLAP_REASON);
+    // The device copy keeps the edits; the session can be released.
+    expect(hasUnsyncedCollabChanges()).toBe(false);
   });
 });

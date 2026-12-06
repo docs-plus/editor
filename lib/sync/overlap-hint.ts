@@ -14,14 +14,31 @@
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
 
-export type OverlapHint = { client: number; clock: number };
+export type OverlapHint = {
+  client: number;
+  clock: number;
+  /**
+   * `gc`: the server holds those clocks collected (#421). Absent for a
+   * placement or content conflict, and from servers before #428.
+   */
+  kind?: "gc";
+};
 
 const HINT_TYPE = "tinydocy:update_overlap";
 
 const MAX_UINT32 = 0xffff_ffff;
 
-export function encodeOverlapHint({ client, clock }: OverlapHint): string {
-  return JSON.stringify({ type: HINT_TYPE, client, clock });
+export function encodeOverlapHint({
+  client,
+  clock,
+  kind,
+}: OverlapHint): string {
+  return JSON.stringify({
+    type: HINT_TYPE,
+    client,
+    clock,
+    ...(kind === "gc" ? { kind } : {}),
+  });
 }
 
 /** The hint in a stateless payload, or null for any other payload. */
@@ -30,13 +47,15 @@ export function parseOverlapHint(payload: string): OverlapHint | null {
   try {
     const value: unknown = JSON.parse(payload);
     if (!value || typeof value !== "object") return null;
-    const { type, client, clock } = value as Record<string, unknown>;
+    const { type, client, clock, kind } = value as Record<string, unknown>;
     if (type !== HINT_TYPE) return null;
     if (!Number.isInteger(client) || !Number.isInteger(clock)) return null;
     const id = client as number;
     const at = clock as number;
     if (id < 0 || id > MAX_UINT32 || at < 0) return null;
-    return { client: id, clock: at };
+    return kind === "gc"
+      ? { client: id, clock: at, kind }
+      : { client: id, clock: at };
   } catch {
     return null;
   }

@@ -4,12 +4,13 @@
  * table view drew 5,000,000 `<col>` elements and prosemirror-tables mapped
  * `width × height` entries. Spans are bounded (at most 1,000 columns,
  * rowspans to the last row, and for every table of one paste or one
- * document together at most 10,000 cells of `fixTables` fill and 250,000
- * map entries added by spans, past each table's own allowance;
- * `lib/table-span.ts`) where cells are
- * parsed (paste, Markdown and Word import) and, by `TableSpanGuard`, when
- * a document that already holds one opens or a collaborator writes one
- * through Yjs. Honest merged tables come back unchanged.
+ * document together at most 10,000 cells of fill and 250,000 map entries
+ * added by spans, past each table's own allowance; `lib/table-span.ts`)
+ * where cells are parsed (paste, Markdown and Word import) and, by
+ * `TableSpanGuard`, when a document that already holds one opens or a
+ * collaborator writes one through Yjs. Honest merged tables come back
+ * unchanged. A table whose fill is past the editor's 64 KiB stays short,
+ * its layout locked (#423, `table-fill.spec.ts`).
  */
 import { join } from "node:path";
 
@@ -187,13 +188,40 @@ for (const [name, html, sourceCells, rows] of SHAPES) {
     expect(ms).toBeLessThan(LANDS_WITHIN_MS);
     const { cells, cols } = await readTable(page);
     expect(cols).toBeLessThanOrEqual(1000);
-    // `fixTables` filled the short rows with at most the fill budget,
-    // plus each table's own allowance.
+    // At most the fill budget, plus each table's own allowance, is
+    // filled (none here: each fill is past the editor's 64 KiB, #423).
     expect(cells.length).toBeLessThanOrEqual(
       sourceCells + FILL_BUDGET + FILL_ALLOWANCE_PER_ROW * rows,
     );
   });
 }
+
+test("a pasted ragged table past the editor's fill share lands as pasted, its layout locked (#423)", async ({
+  page,
+}) => {
+  await openEditor(page);
+  await page.evaluate(() => window.__tiptap_editor?.commands.focus("end"));
+  await dispatchClipboardEvent(page, "paste", {
+    "text/html": SHAPES[1][1],
+    "text/plain": "x",
+  });
+  await expect(page.locator(".tiptap .table-locked-note")).toHaveCount(1);
+  // As pasted (the colspan narrowed to the fill budget): 101 cells.
+  expect((await readTable(page)).cells).toHaveLength(101);
+  await page.evaluate(() => {
+    const editor = window.__tiptap_editor;
+    let at = -1;
+    editor?.state.doc.descendants((node, pos) => {
+      if (at < 0 && node.isText && node.text === "y") at = pos + 1;
+    });
+    editor?.chain().focus().setTextSelection(at).run();
+  });
+  await page.keyboard.type("z");
+  expect(
+    await page.evaluate(() => window.__tiptap_editor?.can().addColumnAfter()),
+  ).toBe(false);
+  expect((await readTable(page)).cells).toHaveLength(101);
+});
 
 test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`s", async ({
   page,
@@ -209,8 +237,9 @@ test("300 one-row colspan-1,000 tables paste with at most the span map's `<col>`
       "text/plain": "x",
     }),
   );
-  // Gecko parses and lays out these tables about three times slower than
-  // Chromium (0.5 s against 0.17 s on one machine): twice the time there.
+  // Gecko runs the paste about three times slower than Chromium (0.4 to
+  // 0.5 s against 0.16 s on one machine): its handler takes 1.6 times as
+  // long and it lays out the new tables at once (#431): twice the time.
   expect(ms).toBeLessThan(
     LANDS_WITHIN_MS * (browserName === "firefox" ? 2 : 1),
   );
@@ -463,8 +492,9 @@ test.describe("collaboration", () => {
     );
     await push(writer);
     // The editor shows with its tables, so the open waits for them within
-    // `timeUntilTable`'s 30 s rather than `goto`'s 10 s for `.tiptap`:
-    // Gecko lays out 14,000 rows in about 5 s here and over 10 s on CI.
+    // `timeUntilTable`'s 30 s rather than `goto`'s 10 s for `.tiptap`: 300
+    // hostile tables above a sheet take about 9 s to show on a busy CI
+    // runner, in every engine (#447).
     const editor = new EditorPage(page);
     const ms = await timeUntilTable(page, () =>
       editor.goto(docId, { waitForEditor: false }),
@@ -574,6 +604,55 @@ test.describe("collaboration", () => {
       `${height} rows under a narrowed rowspan: open ${ms} ms, remote changes ${times.join(", ")} ms`,
     );
     expect(times[1]).toBeLessThan(budget(400));
+  });
+
+  test("a stored table under a long rowspan lays out at once", async ({
+    page,
+  }) => {
+    // One cell spanning 14,000 one-cell rows. Gecko computed collapsed
+    // borders in time quadratic in the span's length: 1.7 s on one
+    // machine (5 s or more on CI) before the table first showed, where
+    // Chromium takes 0.1 s (#431). The editor draws separated borders.
+    const height = 14_000;
+    const table = tableJSON(
+      Array.from({ length: height }, (_, r): [number, string][] =>
+        r === 0
+          ? [
+              [1, "tall"],
+              [1, "x"],
+            ]
+          : [[1, ""]],
+      ),
+    );
+    const head = table.content?.[0]?.content?.[0];
+    if (head) head.attrs = { ...head.attrs, rowspan: height };
+    await openStored(page, table);
+    // The table's style and layout from scratch, as on first show: the
+    // fastest of three, so a scheduler pause can't fail it. Rendered as it
+    // is on screen: Chromium skips a block that only just returned under
+    // `content-visibility: auto` until its next frame.
+    const ms = await page.evaluate(() => {
+      const wrapper = document.querySelector<HTMLElement>(
+        ".tiptap .tableWrapper",
+      );
+      if (!wrapper) throw new Error("no table");
+      wrapper.style.contentVisibility = "visible";
+      let best = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i += 1) {
+        wrapper.style.display = "none";
+        void wrapper.offsetHeight;
+        wrapper.style.display = "";
+        const start = performance.now();
+        void wrapper.offsetHeight;
+        best = Math.min(best, performance.now() - start);
+      }
+      wrapper.style.contentVisibility = "";
+      return best;
+    });
+    console.info(
+      `${height} rows under one rowspan: layout ${Math.round(ms)} ms`,
+    );
+    expect(ms).toBeLessThan(budget(400));
   });
 
   test("an honest sheet below 300 hostile tables opens the same as when it was there first", async ({

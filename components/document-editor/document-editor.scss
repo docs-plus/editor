@@ -261,8 +261,24 @@ html:root {
   justify-content: center;
   gap: 0.5rem 0.75rem;
 
+  // Dark --destructive is a light red: light text on it is 2.8:1, dark text
+  // about 6.9:1 (WCAG AA asks 4.5:1 at this size).
+  .dark & {
+    color: var(--background);
+  }
+
   p {
     margin: 0;
+  }
+
+  // Copy's status line: in the page while empty, so a screen reader hears
+  // what fills it, but out of the layout.
+  [role="status"]:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 

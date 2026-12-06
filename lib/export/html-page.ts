@@ -22,7 +22,13 @@ import { isWebLink } from "@/lib/web-link";
 const CSP =
   "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 
-/** A readable page in light and dark, and on paper. */
+/**
+ * A readable page in light and dark, and on paper. On screen, tables draw
+ * separated borders (cells their right and bottom edge, the table its top
+ * and left), the model editor tables use (#437): Gecko lays out collapsed
+ * borders in time quadratic in a rowspan's length (#438). Printed, they
+ * collapse again, so a table split across pages keeps its edges on each.
+ */
 const STYLE = `
 :root { color-scheme: light dark; }
 body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -31,9 +37,9 @@ img { max-width: 100%; height: auto; }
 pre { overflow-x: auto; padding: 0.75rem; border-radius: 6px; background: rgba(127, 127, 127, 0.12); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
 blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 3px solid rgba(127, 127, 127, 0.4); }
-table { border-collapse: collapse; }
-td, th { border: 1px solid rgba(127, 127, 127, 0.4); padding: 0.25rem 0.5rem; vertical-align: top; }
-@media print { main { max-width: none; padding: 0; } }
+table { border-collapse: separate; border-spacing: 0; border-top: 1px solid rgba(127, 127, 127, 0.4); border-left: 1px solid rgba(127, 127, 127, 0.4); }
+td, th { border: 0 solid rgba(127, 127, 127, 0.4); border-right-width: 1px; border-bottom-width: 1px; padding: 0.25rem 0.5rem; vertical-align: top; }
+@media print { main { max-width: none; padding: 0; } table { border-collapse: collapse; border: 0; } td, th { border-width: 1px; } }
 `.trim();
 
 const EMBEDS = "iframe, video, audio, embed, object, source";

@@ -49,6 +49,22 @@ describe("describeDoc", () => {
     });
   });
 
+  test("side-by-side texts of one block read as one word (two windows' first typing, #436)", () => {
+    const runs = (node: Y.XmlElement, ...parts: string[]) => {
+      const texts = parts.map(() => new Y.XmlText());
+      node.insert(0, texts);
+      for (const [index, text] of texts.entries()) text.insert(0, parts[index]);
+      return node;
+    };
+    const title = new Y.XmlElement("heading");
+    title.setAttribute("level", 1 as unknown as string);
+    const doc = docWith(
+      runs(title, "Ab", "Cd"),
+      runs(new Y.XmlElement("paragraph"), "quick", "brown", ""),
+    );
+    expect(describeDoc(doc)).toEqual({ title: "AbCd", snippet: "quickbrown" });
+  });
+
   test("an empty or headless document has an empty title", () => {
     expect(describeDoc(new Y.Doc())).toEqual({ title: "", snippet: "" });
     expect(describeDoc(docWith(paragraph("Body")))).toEqual({

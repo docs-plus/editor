@@ -421,7 +421,8 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  * - Ragged tables fill once (#415, `fix/table-fill-once-415`): +1,145 B.
  *   `TableSpanGuard` (eager: it must run before the table plugin) fills
  *   short rows the way prosemirror-tables' `fixTable` does, in its one
- *   replace step (`extensions/table-span/table-fill.ts`), caches each raw
+ *   replace step (`extensions/table-span/table-fill.ts`, now
+ *   `lib/table-fill.ts`), caches each raw
  *   table's whole fix and each raw row's fill, maps the selection through
  *   the inserted cells and keeps a remote change's caret with the deepest
  *   unchanged node around it (not after undo or redo). Clean builds, no
@@ -432,8 +433,47 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   2g2j); the editor imports DOMPurify for Mermaid SVG. Clean builds, no
  *   flags, on `main` at 3ba2a2b: +29,304 → +29,839 B (407,192 → 407,727 B
  *   gz). 15,344 + 535 = 15,879.
+ * - Copy to a new document (#431, `t3/document-size-recovery-copy`):
+ *   +412 B. The size notice's button, its status line (Still saving,
+ *   offline, failed and tab-limit messages) and the `onCopyToNewDocument`
+ *   prop; it reuses the Copy icon already in the group, and the copy
+ *   itself (`lib/tab-copy.ts`) is a lazy chunk of the tab bar's. Clean
+ *   builds, no flags, on `main` at ebc2a0a: +29,839 → +30,251 B (407,727
+ *   → 408,139 B gz). 15,879 + 412 = 16,291.
+ * - Separated table borders (#437, `t3/firefox-large-table-render`):
+ *   +43 B. CSS only: editor tables draw each cell's right and bottom edge
+ *   and the table's top and left in place of `border-collapse: collapse`,
+ *   which Gecko computes in time quadratic in a rowspan's length (14,000
+ *   rows under one cell: 1.7 s before the table showed). Clean builds, no
+ *   flags, on `main` at ebc2a0a: +29,839 → +29,882 B (407,727 → 407,770 B
+ *   gz). On `main` at 45748a8, after #433's 412 B: 16,291 + 43 = 16,334.
+ * - Concurrent first typing (#436, `t3/fix-concurrent-empty-paragraph-
+ *   typing`): +119 B. The y-tiptap patch's `alignTextRuns` (y-tiptap is
+ *   eager: the sync plugin) edits each Yjs text of a block holding several
+ *   side by side in place instead of rewriting the first and deleting the
+ *   rest, empties them in place when the block is cleared, and drops
+ *   `mergeNextYText` and its deferral. Clean builds, no flags, on `main`
+ *   at ebc2a0a: +29,839 → +29,958 B (407,727 → 407,846 B gz). On `main`
+ *   at 12ebc50, after #433's 412 B and #437's 43 B: 16,334 + 119 = 16,453.
+ * - Ragged tables filled by size (#423, `t3/fix-ragged-table-fill-server`):
+ *   +1,907 B. `TableSpanGuard` fills a ragged table whose fill is at most
+ *   64 KiB with a local edit or caret in it (`fillSize`, `fillBytes`,
+ *   `lib/table-fill.ts`) and refuses local steps that change a larger,
+ *   locked one's rows, cells or spans (+633 B over the guard and fill on
+ *   `main`). `table-lock.ts` (eager: commands and plugins) turns the
+ *   structure commands off in a ragged table, wraps prosemirror-tables'
+ *   key, click, paste and fix-up handlers and column resizing to stand
+ *   aside there, turns a cell selection left over one into a caret, and
+ *   draws the locked table's note (`LockedTableView`), about 1 KB; it
+ *   also keeps `fixTables` off a large width-only fix, names the paste
+ *   errors it falls back on and re-reads the note's words (+155 B), and
+ *   `lib/table-fill.ts` takes a table mapper, Hocus's linear one (+55 B).
+ *   The load-time fill (`lib/table-fill-load.ts`, `lib/table-fill-map.ts`)
+ *   is Hocus's, not in the group. Clean builds, no flags, on `main` at
+ *   99531a3 (after #436): +30,413 → +32,320 B (408,301 → 410,208 B gz).
+ *   16,453 + 1,907 = 18,360.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 15_879;
+export const EDITOR_CHUNK_LEDGER_BYTES = 18_360;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

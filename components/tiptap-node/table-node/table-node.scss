@@ -25,8 +25,17 @@
     margin: 1.5em 0;
   }
 
+  // One grid line between cells, drawn with separated borders: every cell
+  // draws its right and bottom edge, the table its top and left. Gecko
+  // computes collapsed borders in time quadratic in a rowspan's length
+  // (14,000 rows under one cell: 1.7 s before the table shows, #431); this
+  // model is linear in every engine and draws the same lines, except where
+  // two lines cross: collapsed translucent borders paint that pixel twice.
   table {
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
+    border-top: 1px solid var(--tt-table-border);
+    border-left: 1px solid var(--tt-table-border);
     width: 100%;
     margin: 0;
     overflow: hidden;
@@ -34,7 +43,11 @@
 
     td,
     th {
-      border: 1px solid var(--tt-table-border);
+      border: 0 solid var(--tt-table-border);
+      border-right-width: 1px;
+      border-bottom-width: 1px;
+      // As under `collapse`, a border never sits over the cell's background.
+      background-clip: padding-box;
       padding: 0.5em 0.75em;
       vertical-align: top;
       position: relative;
@@ -77,5 +90,15 @@
 
   &.resize-cursor {
     cursor: col-resize;
+  }
+
+  // On a table left as stored, its layout locked (#423, `table-lock.ts`).
+  // Shadcn tokens, so it follows the light and dark themes.
+  .table-locked-note {
+    margin: 0 0 0.375rem;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    user-select: none;
   }
 }

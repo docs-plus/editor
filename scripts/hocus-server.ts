@@ -40,6 +40,7 @@ import {
   HOCUS_HOST,
   HOCUS_MAX_PAYLOAD_BYTES,
   HOCUS_MIN_CLIENT_SCHEMA,
+  HOCUS_TABLE_FILL_ON_LOAD,
   HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
   MAX_AWARENESS_STATE_BYTES,
   MAX_DOC_SIZE_BYTES,
@@ -72,6 +73,7 @@ import { isShareNamespace } from "../lib/sharing/share-name";
 import { createShareServer } from "../lib/sharing/share-server";
 import { getSqliteDbPath } from "../lib/sqlite-db-path";
 import { openSqlite } from "../lib/sqlite-open";
+import { createLoadFill } from "../lib/table-fill-load";
 import { migrateLegacyMarks } from "../lib/yjs-mark-migration";
 import packageJson from "../package.json";
 
@@ -134,6 +136,11 @@ const socketGate = createSocketGate({
   allowedOrigins: HOCUS_ALLOWED_ORIGINS,
 });
 const clientSchemaCounter = createClientSchemaCounter();
+// Ragged tables filled on load (#423): fills, skips and failures logged.
+const loadFill = createLoadFill({
+  info: (message) => console.info(message),
+  event: logAbuseEvent,
+});
 const db = openSqlite();
 bootstrapDocumentActivityTable(db);
 /**
@@ -316,6 +323,12 @@ const hocuspocus: Hocuspocus = new Hocuspocus({
         `[hocus] migrated ${migrated} legacy mark range(s) in ${JSON.stringify(documentName)}`,
       );
     }
+    // Ragged tables, filled once under the server's client id (#423). It
+    // assumes this process is the document's only writer while it loads:
+    // off by default with Redis (HOCUS_TABLE_FILL_ON_LOAD).
+    // A throw is logged once per document and the document loads as stored.
+    if (!HOCUS_TABLE_FILL_ON_LOAD) return;
+    loadFill(document, documentName, guardrails.maxDocumentBytes(documentName));
   },
 });
 
@@ -408,6 +421,10 @@ const server = Bun.serve<SocketData>({
 console.log(
   `[hocus] client schema gate: min=${MIN_CLIENT_SCHEMA} (floor ${SCHEMA_FLOOR}, env ${HOCUS_MIN_CLIENT_SCHEMA})`,
 );
+if (!HOCUS_TABLE_FILL_ON_LOAD)
+  console.log(
+    "[hocus] ragged table fill on load is off (HOCUS_TABLE_FILL_ON_LOAD; off by default with HOCUS_REDIS=1, which can run more than one writer per document) (#423)",
+  );
 console.log(`Hocuspocus listening on ws://${server.hostname}:${server.port}`);
 
 /**

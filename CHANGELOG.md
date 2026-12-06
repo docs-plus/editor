@@ -41,6 +41,658 @@ since the previous tag.
   visit:** text at 16 px with 1.6 line spacing in a 624 px card instead of
   15 px, 1.15 and 648 px. Nothing to do on the host.
 
+### Docs: status pages brought up to date with `main` (2026-12-06)
+
+Documentation only; no app or server change.
+
+- **Docs:** the Phase 2 status page gives every row's state on `main` at
+  `dd1bf8f`: wave 3 (#321, #340), wave 4 (#379, #385, #388), wave 5
+  (#403, #406), batches C and D (#416, #420) and the single PRs to #451. It
+  covers Phase 3, live sharing and comments, the web library, links,
+  onboarding, phones, languages and the sync guard. Its "Still open
+  (2026-12-06)" lists the work in progress (#431, #442–#446, #450), the
+  engineering left (W2's exit, W10, M25, Linux spelling languages, P2.5b,
+  awareness spoofing, T22, the comments typing gate, the phone undo
+  handler, the iPad O8b spike, the phone Help page, Q4, Q10, HTML, Notion
+  and TextBundle import, the web per-document width, and the B4 and B5
+  legal pages) and the owner's items.
+- **Docs:** the desktop release runbook's status table says signing is
+  built and waits on credentials, and the update feed waits on its host.
+  It also says the `desktop-release` environment and the tag ruleset don't
+  exist yet, and that no beta has been tagged, so its exit criterion is
+  still open.
+- **Docs:** the web library design's status line names what is built
+  (W3–W9, W11–W13), what W2 still needs, and W10.
+- **Docs:** the `#TBD` references now name #203, #216 and #218. The desktop
+  UX spec's P2.9a notes list the menus as built: a Document menu (Save as
+  Template…, Reset Playground…), no Format menu, and File's and Help's
+  newer items.
+- **Docs:** every spec and `tests/TESTING.md` is under 88% of
+  `MARKDOWN_PASTE_MAX_COST` (the architecture spec is at 85%), so none
+  needed splitting.
+
+### Fixed: a large ragged table no longer makes the editor read-only (#423)
+
+#### Fixed
+
+- **A large ragged table made the editor read-only.** Only a client writing
+  Yjs by hand makes a table whose rows have too few cells. Each window
+  filled such a table and wrote the fill to Yjs with its next edit. At
+  14,000 short rows that write was over 1 MB, so Hocus refused it
+  (`ws_update_too_large`, `document_too_large`) and the editor went
+  read-only.
+- **Two windows could double a ragged table's cells.** When two windows'
+  edits crossed, both wrote the fill.
+- Who fills a ragged table now depends on the fill's estimated size:
+  `fillSize` and `fillBytes` in `lib/table-fill.ts` count 96 B per cell
+  and 48 B per attribute fix. The limit is `TABLE_FILL_CLIENT_MAX_BYTES`
+  (64 KiB, or 682 empty cells):
+  - **A fill of at most 64 KiB:** a window fills the table when it edits
+    in it or places the caret in it, in the same transaction, so the fill
+    reaches Yjs with that edit. It joins the edit's undo step; a fill made
+    by placing the caret stays out of undo. A remote change shows the
+    table as stored and never fixes or writes it, and a read-only window
+    fills nothing.
+  - **A fill past 64 KiB:** no window fills, writes or shows it. The table
+    shows as stored with a short note above it ("This table is incomplete,
+    so its layout can't be changed here.", `role="note"`), and its layout
+    is locked (`extensions/table-span/table-lock.ts`):
+    - The row, column, merge, split, header, cell-attribute and
+      cell-selection commands report disabled through `editor.can()`, so
+      the toolbar, menus, slash menu and shortcuts show them off.
+    - prosemirror-tables' arrow keys, triple click, cell selection, fix-ups
+      and column resizing stand aside. Pasted cells go in as their text.
+    - A cell selection left over the table becomes a caret, so
+      prosemirror-tables' map of it, which has holes, is never read.
+    - The guard refuses local steps that change its rows, cells or spans.
+    - Typing in its cells works.
+  - **Hocus fills the large ones when a document loads.** It fills them in
+    `afterLoadDocument` (`lib/table-fill-load.ts`), before any client
+    syncs, under its own client id and with the editor's `fillTable`, so
+    the next load opens them whole. It fills a table only when:
+    - its fill is past the windows' limit, sized as a window sizes it (the
+      same `fillSize`, which leaves out new cells' column widths, so no
+      table is filled by both);
+    - the editor keeps its spans as stored;
+    - its fill is at most one cell per row;
+    - its estimated update fits half of the room left under the
+      document's cap (`TABLE_FILL_HEADROOM_SHARE`), counted in document
+      order.
+
+    It logs a fill as `[hocus] filled N cell(s) in M ragged table(s)` and
+    a skip as `table_fill_skipped` (once per document, sizes only). The
+    room it counts is the full fill, widths included. It assumes it is the
+    document's only writer, so `HOCUS_TABLE_FILL_ON_LOAD` (`1` or `0`)
+    turns it on or off. It is off by default with Redis (`HOCUS_REDIS=1`,
+    which can run more than one instance), and Hocus says so once at
+    startup. Production runs one instance with Redis, so it sets `1`.
+
+    It maps tables in linear time (`lib/table-fill-map.ts`), finding the
+    same width and problems as prosemirror-tables' `TableMap`, whose map is
+    quadratic in rows under a rowspan. With it, 30,000 rows under one
+    rowspan took 2.5-7 s per load on Hocus's one event loop, even with
+    nothing to fill; now about 40-90 ms.
+
+    It spends the windows' shared span budget on every table a window
+    shows, in document order, before deciding whether to fill it: a table
+    whose widths it can't read, or one a window shows only in part, still
+    narrows the tables after it in every window. It matches what windows
+    show for the shapes the tests cover (rows, cells and tables y-tiptap
+    drops for text or a missing block); other hand-written shapes can
+    still disagree (#450). A fill that
+    throws is logged once per document as `table_fill_failed` (the error's
+    name only) and the document loads as stored, so no load fails on it.
+- **Why 64 KiB:** two windows whose edits cross can each write a small
+  fill. At 64 KiB that doubling costs at most 128 KiB, 6% of production's
+  2 MiB cap, and one fill is a single step. It is a code constant, not an
+  environment setting, because windows and Hocus must read the same
+  number.
+- `fillTable` fills every short row at its end. prosemirror-tables puts the
+  last short row's cells at its start in some cases (#1023). `fillTable`
+  also sets new cells' column widths in the same pass, so one fill leaves
+  the table whole.
+- A table whose column widths only disagree is not locked. Up to 64 KiB a
+  window sets them in one pass with its next edit there. Past it no window
+  sets them: they stay as stored, and Hocus sets them on load.
+  prosemirror-tables' `fixTables` would set them a step per cell on every
+  keystroke there: typing one character in a header width over 3,000 rows
+  took 52 s, now about 40 ms.
+- prosemirror-tables 1.8.5 can throw when it pastes cells with some spans
+  into a table (`No cell with offset … found`, `No table found`, a row's
+  index out of range), as on `main`. That paste now falls back to the
+  plain paste. Any other error from it is logged with `console.warn`
+  before the fallback, and a paste that went in before a throw is not
+  pasted again.
+- A remote keystroke over the #423 table (14,000 short rows, two writable
+  windows) takes about 94 ms here (median of three), against about
+  335 ms before.
+- Editor chunk group +1,907 B gz: the guard's sizing and locked-table
+  filter (+633 B), `table-lock.ts` (about 1.2 KB) and the fill's table
+  mapper (55 B). The ledger line is in `scripts/check-editor-chunk-size.ts`,
+  after #436's, measured with clean builds on `main` at 99531a3:
+  408,301 → 410,208 B. The details spec's ledger Total row, which #436
+  left without its 119 B, now counts both lines.
+
+#### Known gaps
+
+- A locked table stays locked until Hocus loads the document again, after
+  its last client leaves. An always-open document such as the playground
+  waits for a Hocus restart.
+- Hocus skips some tables, and they stay locked:
+  - fills past half of the room under the cap, such as the #423 table at
+    the 2 MiB cap (about 1.3 MB of fill);
+  - fills past one cell per row.
+- A remote change can make a small table ragged while the caret is in it.
+  Its structure commands then stay off until this window's next edit or
+  caret move there.
+- Two windows that edit the same small ragged table before either has the
+  other's change both write its fill, up to 64 KiB each. Offline copies
+  do the same.
+- A local prosemirror-tables operation that leaves a ragged table with
+  more than 64 KiB of fill locks it until Hocus fills it on a later load,
+  where `main` filled it. An example is pasting cells over a rowspan in a
+  table of 700 or more rows.
+- An editor build from before this change keeps filling and writing as it
+  did until it reloads.
+- A local change to a table left as stored keeps prosemirror-tables from
+  fixing any table in that transaction (it fixes them all in one call), so
+  an empty table changed in the same transaction is removed only by a later
+  change to it.
+- The note is in the interface language the page loaded with; a change
+  of language shows on reload, as everywhere else.
+- Hocus's load fill is not idempotent. If Hocus stops after clients have
+  the fill but before its debounced store, the next load fills the table
+  again, and each filled row ends up with an extra column of empty cells.
+- Two tables past their span allowance in one document can be bounded
+  differently by a window that changed one of them than by a fresh window,
+  as on `main` (span guard).
+- A window showing a large table under a rowspan still maps it with
+  prosemirror-tables' `TableMap`, whose cost grows with the square of the
+  rows, as on `main`: every window showing it pays it on each change to
+  that table, local or remote (about 1 s a keystroke at 14,000 rows, about
+  9 s at 30,000). Hocus uses the linear map.
+- Hocus decides which rows and cells a window shows with its own checks,
+  not the schema's content rules: for hand-written shapes beyond those the
+  tests cover (blocks that don't fit a cell, element names the schema
+  lacks) it can spend the span budget otherwise than windows, and fill a
+  table they narrow or leave one they keep, within each table's span
+  allowance (#450).
+- y-tiptap 3.3.1 moves a caret in another block when two windows type
+  into the same empty paragraph at once (its text merge), with or without
+  tables.
+- `@docs.plus/extension-hyperlink` autolinks text inside a remote change
+  that spans several blocks, such as a table or list re-rendered from Yjs.
+  y-tiptap never writes that link, so only that window shows it until its
+  next reload. This happens without tables too and is not changed here.
+
+#### Tests
+
+- `tests/unit/extensions/table-fill-fuzz.test.ts` runs seeded ragged
+  tables in two windows with overlapping relays. After each step:
+  - (i) each window shows what a fresh window does;
+  - (ii) relative positions round-trip within and across windows;
+  - (iii) in the window that made the step, before the other window's
+    changes arrive: Yjs gains no cell in a locked table, and no more than
+    the step's own cells plus one fill (at most the limit) per table the
+    step changed or the caret entered;
+  - (iv) nothing throws.
+
+  It runs 60 seeds by default (about 1,300 steps in 3 s). 10,000 seeds
+  (222,358 steps, 7.8 minutes) passed on the final code, with #436's
+  y-tiptap patch; 9 relays skipped the caret check for y-tiptap's text
+  merge (31 before #436). Autolink is off in its windows (see Known gaps).
+- `tests/unit/lib/table-fill-load.test.ts` and
+  `tests/unit/scripts/hocus-table-fill.test.ts` cover the load-time fill.
+  `tests/unit/lib/table-fill-map.test.ts` compares the linear map with
+  `TableMap` (width, map, problems in order, fill size and fill) on 5,000
+  seeded random tables and loads 30,000 rows under a rowspan within a
+  time budget; `table-fill-map-fuzz.test.ts` compares them on 3,000
+  hostile ones (24 rows, spans of 30 and more and now and then a million,
+  empty, short and long width arrays, NaN, infinite, negative and 0
+  widths, and whether it throws). The load test puts 11
+  shapes of a crafted table above a spanned one and checks that Hocus
+  fills the second exactly when y-tiptap's projection keeps its spans
+  (those shapes only, #450), and that a fill that throws leaves the document loading.
+  `table-fill.test.ts` covers the editor: the 682 and 683 rows edge (also
+  with new cells that take column widths, read the same way by Hocus), the
+  limit minus one, at and plus one byte, the disabled commands, the note
+  (also with a catalog that loads after it), the paste fallback, TableMap
+  safety, and typing in a 3,000-row table whose widths alone disagree
+  (time budget). The Hocus test checks that Redis turns the load fill off
+  and `HOCUS_TABLE_FILL_ON_LOAD=1` turns it back on, with a Redis of its
+  own when `redis-server` is installed.
+- `table-fill.spec.ts` covers the #423 table (no fill written, never
+  read-only, remote keystrokes within budget), a short table and a load
+  filled by Hocus. `table-span.spec.ts` covers a pasted locked table.
+
+#### Deploy
+
+- Hocus behaviour changes, so restart it with the deploy (`scripts/deploy.sh`
+  already does). `ecosystem.config.cjs` gains `HOCUS_TABLE_FILL_ON_LOAD=1`
+  for Hocus, which the deploy's PM2 restart (`--update-env`) picks up.
+  Without it, Hocus with Redis skips the load fill and logs that at
+  startup. No data changes. Each document with a large
+  ragged table is filled once, on its next load: look for
+  `[hocus] filled` lines and `table_fill_skipped` events.
+
+### Desktop: the exit watcher no longer kills a slow but healthy quit (#449)
+
+#### Fixed
+
+- **A healthy quit could be killed and reported as a forced exit.** The
+  exit watcher (#430) killed main if it was still alive 1 s after
+  `app.exit()`. On the macOS runner Electron's ordinary teardown took
+  longer than that after a clean quit (storage closed `clean`), so the
+  self-test's app was SIGKILLed (exit 137); on a user's machine the next
+  launch would have logged `exit_forced_last_run`.
+  - **Fix:** `EXIT_BACKSTOP_MS` is now 5 s. In recent Desktop shell runs,
+    teardown after `app.exit()` took up to 2.9 s on Windows
+    (`quit-large-doc.spec.ts`), 1.5 s on macOS and under 0.1 s on Linux;
+    a hung join lasts forever, so waiting longer costs nothing. On
+    Windows the watcher's `Wait-Process` waits 5 s.
+  - `desktop/build/self-test.ts` now says what ended the app: its own
+    120 s limit (`timed out after 120000 ms`), a signal from elsewhere
+    (`killed by SIGKILL`), or the exit watcher (when `exit-watcher.log`
+    is in its temporary userData). It used to report every signal as
+    `killed after 120000 ms`.
+  - `quit-exit-watcher.spec.ts` blocks `beforeExit` for
+    `EXIT_BACKSTOP_MS` + 1 s (was twice the backstop) and gives up on a
+    hung app after 20 s (was 15 s).
+
+### Test: stored-table opens wait for the table again (#447)
+
+#### Fixed
+
+- **`table-span.spec.ts` failed on busy CI runners:** "an honest sheet below
+  300 hostile tables opens the same as when it was there first" timed out
+  waiting 10 s for the editor, on unrelated pull requests and in the merge
+  queue. The spec's `openStored` had waited for the table within 30 s
+  (`goto` with `waitForEditor: false`), but #437 put back the plain open,
+  with `goto`'s 10 s wait for `.tiptap`; that document takes about 9 s to
+  show on a busy runner. The 30 s wait and its note in `tests/TESTING.md`
+  are back. Test only.
+
+### Desktop: quitting always ends the process (#430)
+
+#### Fixed
+
+- **The app could keep running after quit on Windows.** With a large
+  document whose window didn't answer the quit flush, the quit coordinator
+  waited 3 s, terminated the storage worker at 5 s and called `app.exit()`,
+  but the process was still alive 15 s later (nightly, `windows-latest`,
+  `quit-large-doc.spec.ts`; the same signature as #106).
+  - **Why:** `app.exit()` stops main's loop at once, then teardown joins
+    every worker thread. A terminated storage worker stuck in one native
+    call (a SQLite step or checkpoint) is never joined, so the process
+    hangs there. No timer in main can fire by then, and `process.exit()`
+    takes the same path, so nothing inside main can end it.
+  - **Fix:** just before `app.exit()`, main spawns an exit watcher
+    (`desktop/main/exit-watcher.ts`): `/bin/sh` on macOS and Linux,
+    System32's Windows PowerShell on Windows. On Windows it is not
+    detached: a detached `powershell.exe` (no console) never ran its script
+    on `windows-latest`, and a child Node doesn't detach joins libuv's
+    kill-on-close job, which only main holds, so it ends with main: it
+    writes its line before the kill (a failed write never stops the kill)
+    and never outlives main. If main is still alive 1 s
+    (`EXIT_BACKSTOP_MS`) later, the watcher kills it (SIGKILL; on Windows
+    `TerminateProcess`, a non-zero exit code) and appends
+    `forced_exit <UTC time>` to `exit-watcher.log` in userData. The next
+    launch logs `exit_forced_last_run` and removes the file. A healthy quit
+    ends first, and the watcher ends with it. It is armed after the
+    updater's install at quit (`beforeExit`, now run by the quit
+    coordinator), so a slow AppImage install is never cut short. On the
+    normal path storage has closed or been terminated by then; the 6 s
+    watchdog exits whatever is pending, so a checkpoint or the daily copy
+    still running then can now be killed 1 s later (SQLite's WAL keeps
+    every committed row). Spawning it takes about 1 ms (macOS). The
+    `RunAsNode` fuse stays off: the watcher is not Electron.
+  - The `exit` (and `watchdog_exit`) mark now says `watcher` (`spawned`,
+    `failed`) and `watcherMs`. `spawned` means only that the spawn
+    returned: a watcher that fails later (PowerShell blocked by AppLocker
+    or WDAC, no `sleep` or `cat` on the watcher's fixed `PATH`) kills
+    nothing, and the quit goes on unwatched, as before. A storage worker
+    that shutdown terminates logs `storage_terminated` with the op it was
+    running (op name only) and for how long, so the next hang names its
+    native call.
+  - An updater `beforeExit` that throws no longer stops `app.exit()` from
+    running; the mark then carries `beforeExit: failed`.
+  - Test hooks strand a worker thread in a SQLite query at quit
+    (`TINYDOCY_TEST_STRANDED_THREAD=1`) and block `beforeExit` for a while
+    (`TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS`); both are release-bundle markers.
+    `quit-exit-watcher.spec.ts` checks that the watcher ends the app (it
+    hung past 15 s without it) and that a 2 s `beforeExit` still quits
+    with code 0. Its cleanup ends the whole process tree on Windows
+    (`taskkill /T /F`), where Playwright's process is main's parent.
+
+#### Operations
+
+- Every quit on Windows starts a hidden `powershell.exe` that endpoint
+  security may flag; blocking it is safe (see the desktop release runbook,
+  "The exit watcher's PowerShell on every quit").
+
+### Fix: two windows typing first into one empty paragraph keep both words (#436)
+
+#### Fixed
+
+- **One window's first words could vanish:** when two windows typed their
+  first letters into the same empty paragraph at nearly the same moment,
+  one window's word was lost, or letters came out doubled or scrambled,
+  for everyone. A two-window Playwright race lost or mangled text in 11 of
+  30 runs; it now keeps both words in every run (100 of 100).
+  - Cause, in `@tiptap/y-tiptap`: each window's first keystroke adds a
+    Yjs text to the paragraph, so it holds two side by side, which
+    ProseMirror joins into one text node. On the window's next keystroke
+    the sync wrote that node back by rewriting the first Yjs text with the
+    whole text and deleting the second, the other window's, whose later
+    keystrokes then landed in a deleted text. The other window, owning the
+    second text, also merged it into the first and deleted it on the next
+    remote change, which lost keystrokes crossing it and moved its own
+    caret before its first letter.
+  - The y-tiptap patch (`patches/@tiptap%2Fy-tiptap@3.3.1.patch`) now
+    splits the ProseMirror text across the Yjs texts and edits each in
+    place (`alignTextRuns`; an insert at a boundary joins the left text),
+    and no longer merges or deletes them. Clearing such a paragraph empties
+    each text in place, as y-tiptap already did for one text, so a
+    keystroke crossing the clear is kept. Only a block holding several Yjs
+    texts side by side takes the new path; the check costs nothing
+    elsewhere, so typing is unchanged. Not filed upstream yet.
+  - Editor chunk group +119 B gz (y-tiptap's sync plugin is eager; ledger
+    line in `scripts/check-editor-chunk-size.ts`, measured with clean
+    builds on `main` at ebc2a0a: 407,727 → 407,846 B).
+- Tests: `tests/e2e/concurrent-first-typing.spec.ts` (the two-window race
+  against the dev Hocus, settling to one order in both editors, both Yjs
+  copies and on the server) and `tests/unit/lib/y-concurrent-first-typing.test.ts`
+  (crossed updates headless: every keystroke crossing, 300 random
+  schedules, marks, a replace and a clear across both words with a
+  crossing keystroke, surrogate pairs; each fails on the patch before this
+  fix). `tests/unit/ci/tiptap-patches.test.ts` also checks that both
+  builds no longer contain the text-merge calls.
+
+#### Known gaps
+
+- An inline node added in or next to one of the side-by-side texts still
+  takes y-tiptap's old rewrite (#445): in a paragraph where A typed `quick`
+  and B typed `brown`, a hard break A adds at the boundary or inside
+  `brown` loses a crossing keystroke of B's, and both windows adding a
+  break at once can double a word (`quickbrownbrown`). A paragraph holding
+  one text keeps the keystroke, unless it already has a hard break: any
+  paragraph with one takes the same rewrite (on `main` too, upstream
+  y-tiptap), so deleting across the break loses a crossing keystroke.
+- Found while testing, not fixed here (`lib/sync/`, #434's area): when
+  both windows set the title's ids on their first edit, one window's
+  entries lose the map conflict, and the server's sync step 2 then holds
+  that window's clocks as deleted content while they are still live there.
+  `squattedClock` (`lib/sync/overlap-verify.ts`) reads that as a squat and
+  the window re-issues its items under a fresh client id, so the other
+  window briefly shows its word twice before the delete arrives. The
+  final text was right in every run.
+
+### Security: hold deletes over a reconnect's own unverified clocks (#428)
+
+#### Security
+
+- **Deleted text planted at someone's offline clocks:** client ids aren't
+  authenticated, so while a person is away someone can write text under
+  their id at their next clocks, in a paragraph of the attacker's own that
+  stays live, and delete only that text. When the person reconnects with
+  offline edits at those clocks, their state vector already covers them, so
+  the server's sync step 2 carries no structs there, only that delete. It
+  used to delete their own live offline text on their side before the
+  `placement` refusal of their re-send arrived, and the re-issue then moved
+  text that was already deleted: lost for everyone. It needed no guessed
+  placement, and it reproduced on `main` against a real Hocus.
+  - From the server's sync step 1 until the reconnect re-send's outcome is
+    known, a session now holds every received delete over the clocks that
+    re-send covers (its own clocks past their last acknowledgement, stored
+    ids from the device copy included) and applies the rest of each frame
+    (`lib/sync/held-deletes.ts`, `verifyOnSync` in
+    `lib/sync/overlap-verify.ts`).
+  - The outcome is explicit, not read from the provider's count (which
+    restarts at 1 on every open while frames queued offline are still in
+    flight, so their acknowledgements ended the hold early): right after
+    the re-send, the session sends a sync check, a stateless
+    `tinydocy:sync_check:<nonce>` that Hocus echoes back to that connection
+    only (`lib/sync/sync-check.ts`). Hocuspocus handles a connection's
+    frames one at a time and the guard echoes from `beforeHandleMessage`,
+    so an echo means every earlier frame was applied; a refusal closes the
+    document before the check is read.
+  - Echoed: the held deletes apply. This keeps the honest case: a peer
+    deleted text whose acknowledgement the dropped socket lost, and it ends
+    up deleted.
+  - Refused, or the socket closed first: they are dropped. Yjs puts a
+    document's whole delete set in every sync step 2, so the rejoin brings
+    them again, after the re-issue, when they hit only the given-up ids.
+  - Unanswered within 10 s (`HOLD_TIMEOUT_MS`; a slow uplink or a stalled
+    server): dropped, and the session syncs again, waiting twice as long
+    each time. After three re-syncs (`HOLD_RESYNCS`, about 2.5 min) the
+    deletes stay held and the document pauses as after a refusal's last
+    try, until a reload. An unanswered re-send never counts as accepted.
+  - The hold wraps the provider's `onMessage` on that one instance; nothing
+    in HocuspocusProvider is patched. Stopping it in any order leaves the
+    provider whole.
+  - Acknowledged clocks move on echoes too, to the state each check
+    covered, then by counting the server's acknowledgements of later
+    frames: the provider's count reached 0 with frames still in flight, so
+    a frame lost with the socket could be recorded as acknowledged and a
+    squat at its clocks went uncaught.
+  - An echo after a refused frame (a read-only connection refuses without
+    closing) acknowledges nothing, and every open, not only a close,
+    forgets the checks before it, so a check sent before a detach and
+    attach is never answered on the next connection.
+  - The guard answers at most 20 checks a minute per connection and
+    ignores malformed ones, logging `ws_sync_check_refused` once per
+    document per window. It never relays them.
+- **A pre-#399 copy racing in two tabs no longer stops on
+  `schema_rejected`:** the server's overlap hint now names a `gc` conflict
+  (`kind: "gc"`; older clients ignore the field), and a session skips the
+  re-issue of a `gc` hint at an id that neither it nor its device copy ever
+  wrote under (not its own id, no acknowledged or stored clock). Such an id
+  is a forged map entry an old copy still holds, which the guard collected;
+  re-issued as the session's own, it was refused for its schema on every
+  reload. That tab keeps the forged value locally, as a reload already did.
+
+#### Still open
+
+- A plant with the person's exact placement and deleted content at their
+  offline clocks: the server can't compare deleted content, so their
+  re-send passes as a repeat and the held deletes apply, exactly as in the
+  honest lost-acknowledgement case. Only an authenticated client id (the
+  per-device secret proposal in #428, an owner decision) tells them apart.
+  Guessing the placement means guessing where they typed offline (typing on
+  at the end of their own text is predictable). #442 proposes closing it
+  for offline clocks without one.
+- A Hocus rolled back without the bundle never echoes checks, so every
+  editor pauses after a reconnect (#443).
+- A `gc` plant at an id from a copy saved before #422 (it stored no ids):
+  the session can't tell it from a forged entry, so it no longer re-issues
+  it, and the document pauses after five refusals until a reload. Such
+  copies gain stored ids on their next save.
+- With `HOCUS_REDIS` across several instances, the guard's in-process
+  writer tracking still counts a person whose connection moves instance as
+  reconnected (production runs one instance). The desktop app has no
+  acknowledged clocks or reconnect re-send, so neither change covers it.
+
+#### Deploy
+
+- Nothing to do. Hocus restarts with the deploy, before the new bundle is
+  served. Clients from before this change keep working: they send no
+  checks, and they ignore the hint's new field.
+- A new bundle against a Hocus from before this change gets no echoes: its
+  reconnect re-sends pause the document after about 2.5 min instead of
+  applying anything. Roll Hocus back only together with the bundle.
+
+### Nightly: a joined live document keeps one title; the Firefox axe check fits its budget (#440)
+
+#### Fixed
+
+- **Desktop: a joined document could open as "Untitled" with the shared
+  title under an empty one** (nightly `share-join.spec.ts` on
+  windows-latest, both attempts). A join opens ready but not confirmed
+  until its first sync, and the editor mounted on its empty document.
+  Tiptap's Yjs binding writes the editor's own empty title and paragraph
+  into the document on its first view update (presence arriving, a
+  focus), so when the first sync came later than that, as on a loaded
+  Windows runner, the server's content landed beside them. Reproduced on
+  macOS by delaying main's `share.state` answer: 2 or 3 of 5 joins had two
+  titles.
+  - The window now shows the skeleton until the join's first sync, the
+    server's content arriving, or the join ending
+    (`components/desktop/share/first-sync-gate.tsx`). Every other
+    document is ready and confirmed at once and never waits; nothing can
+    be typed into a join that has no content yet, which would have landed
+    beside the server's title too. Once lifted it stays open and observes
+    nothing more.
+  - While it waits, a banner over the skeleton says why in the status
+    chip's words ("Opening the live document…", "You're offline…", or the
+    paused reason) with **Cancel joining**, so a join whose server is
+    unreachable no longer looks like a page that is just slow.
+  - Any sync now confirms the document, not only one that leaves Joining
+    (`use-live-share.ts`).
+- **Desktop: reopening a join that never synced made two titles too.**
+  Main told a join from its empty storage, but the window stores the
+  schema stamp before the first sync, so a join closed before its first
+  sync (a reload, a document switch, a quit) read as Live next time and
+  was seeded beside the shared title. Main now asks the share's row
+  whether anything from the server was ever stored (`received`, the
+  document's `remote_changed_at`, set by the first `remote` append; no
+  library format change). The chip says Joining, not "Live · connecting",
+  until then.
+- **Desktop: Cancel did nothing during a join.** It only aborted a share's
+  upload. During a join (Joining, Offline or Paused before the first
+  sync) it now gives the join up through the sync reducer
+  (`JOIN_CANCELLED`) and `share.stopSyncing`: an empty copy goes to Trash
+  and the window shows the library ("Stopped joining. The empty copy is in
+  Trash."); a copy that already holds text stays as a Local document. A
+  paused join's chip offers Cancel too.
+- **Desktop: renaming a join that never synced from the library** put a
+  title heading of its own into the empty document, beside the shared
+  title once it arrived. It is refused now: "This live document hasn't
+  arrived yet. Rename it once it opens." (`awaiting_first_sync`).
+- **Firefox nightly: the continue chip's axe test timed out.** It ran
+  light and dark in one test, each a full open, leave and reopen (about
+  15 s in Gecko on CI), past the 30 s test budget. Each theme is now its
+  own test. Axe itself finishes in about 1 s; nothing hangs.
+
+#### Tests
+
+- `tests/unit/components/desktop/first-sync-gate.test.ts`: a join shows
+  the skeleton, never the editor, until it is confirmed or the server's
+  content is in; a Local document shows the editor at once; the editor
+  shown while the document loads gives way to the skeleton once it is
+  known to be a join; once lifted the gate stays open and stops observing;
+  the banner's words follow the join (Joining, Offline, Paused) and its
+  Cancel; one handle per document, given back on unmount.
+- `tests/unit/components/desktop/live-share-first-sync.test.ts`: the first
+  sync confirms a join whether the share read says Joining or Live;
+  Cancel during a join leaves the share and hands an empty copy to the
+  shell unseeded, keeps a copy holding text as Local, and goes on joining
+  when main refuses.
+- `share-handlers.test.ts`: a join reads as joining until its row has
+  `received`, with the schema stamp stored; test builds hold only a
+  never-synced join's connection. `format-3-live.test.ts`: `received`
+  follows the first `remote` append only, not a migration or a local
+  edit. `desktop-root.test.ts`: a never-synced join's rename is refused
+  and nothing is written. `status-chip-present.test.ts`: a paused join
+  offers Cancel.
+- `share-join.spec.ts` holds the first sync (`__tinydocyJoinHold`, a
+  test-build hook in main, absent from release bundles) so every run sees
+  the skeleton and its banner before the content, then checks one title;
+  a new test lets a join wait past the grace (Offline banner), cancels it
+  and checks the library shows and the link asks again.
+
+### Fixed: Firefox shows a table under a long rowspan at once (#431)
+
+#### Fixed
+
+- **A table under a long rowspan froze Firefox.** Gecko works out
+  collapsed table borders in time quadratic in a rowspan's length. A
+  stored table with one cell over 14,000 rows took 1.7 s of style and
+  layout before it showed (stock Firefox 161 and Playwright's build;
+  5 s or more on CI). Chromium took 0.12 s. Anyone can write such a table
+  to the public sandbox through raw Yjs, so it could freeze every Firefox
+  reader.
+  - Editor tables now draw separated borders: each cell draws its right
+    and bottom edge, and the table draws its top and left
+    (`table-node.scss`). This is linear in both engines. The same table
+    now lays out in 0.05 s in Firefox and is unchanged in Chromium.
+  - In Chromium and Firefox, lines, cell sizes, header shading and the
+    selection tint look the same. Where two lines cross, collapsed
+    translucent borders painted the pixel twice, and now paint it once.
+    The hovered column-resize handle now covers 1 px of the table's
+    bottom edge in Firefox and Safari.
+  - Safari draws inner grid lines as light as the outer edges (it painted
+    shared collapsed borders twice, so they were darker). At 125% and 150%
+    zoom it now draws the grid at all (collapsed 1 px borders vanished
+    there), and each row is about 0.8 px taller.
+- `table-span.spec.ts` times that table's layout in each engine. It
+  fails on collapsed borders in Firefox (1.7 s against 0.4 s). Stored
+  tables open within `goto`'s 10 s again, as in Chromium.
+- The Page popover's axe check still skips in Firefox. Its "Page
+  crashed" was a crash of Playwright's Linux Gecko build, not a page
+  error: stock Firefox 161 runs the check clean.
+- Editor chunk group +43 B gz, CSS only. The ledger line is in
+  `scripts/check-editor-chunk-size.ts`, measured with clean builds on
+  `main` at ebc2a0a: 407,727 → 407,770 B.
+
+### Fixed: exported tables lay out fast in Firefox (#438)
+
+#### Fixed
+
+- **HTML export (Download as HTML, Send a copy):** exported tables drew
+  collapsed borders, which Gecko lays out in time quadratic in a rowspan's
+  length, so a hostile document with 14,000 rows under one cell took over
+  a second to show once exported and opened in Firefox. On screen they now
+  draw separated borders, the model editor tables use (#437), in
+  `lib/export/html-page.ts`: about 30 ms in Firefox and Chromium.
+  - In Chromium and Firefox the grid looks the same, light and dark, except
+    where two lines cross (painted once now, not twice). Safari draws inner
+    lines as light as the outer edges (it painted shared collapsed borders
+    twice).
+  - Printed, tables still collapse their borders, so a table split across
+    pages keeps its top and left edges on each page.
+
+### Fixed: a document over the size limit can be copied to a new one (#431)
+
+#### Fixed
+
+- **Paste-and-clear left a document read-only for good:** every deleted
+  paragraph stays in a document as a tombstone of about 19 bytes (Yjs keeps
+  it so concurrent and offline edits merge), so repeated paste-and-clear
+  cycles took a document past `MAX_DOC_SIZE_BYTES` with almost no content
+  left (40 cycles of an 8 KiB paste of one-word lines store 2 MiB, 0.1 KiB
+  of it content). The server refused it and nothing said what to do.
+  - The size notice now offers **Copy to a new document** in the sandbox
+    (`lib/tab-copy.ts`, a lazy chunk). The content, cloned without its
+    history and without its comments (they stay with the original), is
+    written under a new document id. It is listed as a tab, right after its
+    source, only once the server acknowledged it, so no visitor opens it
+    half-made; it opens, with keyboard focus in it, if its source is still
+    the open tab, and is announced either way.
+  - One copy per document at a time: trying again, or the notice shown
+    again, resumes it rather than making a second one.
+  - Its deadline is 20 s for the new document's first sync; past that, the
+    copy fails and nothing is listed. An upload already under way is never
+    failed on time alone: past 20 s the notice says "Still saving the
+    copy…" and waits until the server acknowledges it, refuses it, or the
+    connection drops. Offline, it fails at once and says so. The tab limit
+    and a refusal also keep the source open and say so.
+  - The cap still counts history: tombstones are real memory and storage,
+    and a cap on content alone would let anyone grow a document without
+    bound by inserting and deleting. `bun scripts/measure-paste-clear-growth.ts`
+    shows the split.
+  - `DocumentIndex.create` takes an optional `id`, for a document written
+    before it is listed; every implementation and both contract suites
+    cover it.
+  - A given id is listed only when it is a new-document UUID
+    (`lib/platform/document-id.ts`), so no caller can list a system
+    document or an arbitrary name through `create`.
+  - A copy whose rejoin the server turns away after the write ends as
+    offline and keeps the written copy, rather than failing it.
+  - In dark mode the notice's text is dark on its light red background
+    (about 6.9:1; light text there was 2.8:1).
+  - Editor chunk group +412 B gz (ledger line in
+    `scripts/check-editor-chunk-size.ts`).
+
 ### Security: a reload remembers the device's earlier client ids (#422)
 
 #### Security

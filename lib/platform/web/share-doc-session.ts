@@ -238,6 +238,15 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     }, delayMs);
   };
 
+  /** Out of tries: no more rejoins until the person retries or reloads. */
+  const pause = (reason: string) => {
+    cancelRetry?.();
+    cancelRetry = null;
+    reconnecting = true;
+    void provider.disconnect();
+    setConnection({ kind: "paused", reason });
+  };
+
   provider.on("authenticated", ({ scope }: { scope: string }) => {
     if (scope !== "read-write") readOnly = true;
     setConnection({ kind: "live", readOnly });
@@ -256,13 +265,7 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
       return stop({ kind: "refused", reason });
     if (RETRYABLE_CLOSE_REASONS.has(reason)) {
       retryTries += 1;
-      if (retryTries > RETRYABLE_TRIES) {
-        cancelRetry?.();
-        cancelRetry = null;
-        reconnecting = true;
-        void provider.disconnect();
-        return setConnection({ kind: "paused", reason });
-      }
+      if (retryTries > RETRYABLE_TRIES) return pause(reason);
       const retryInMs = retryDelay(retryTries - 1, options.random);
       setConnection({ kind: "retrying", reason, retryInMs });
       const hint = reason === "update_overlap" ? overlapHint : null;
@@ -280,7 +283,11 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
   doc.on("afterTransactionCleanup", () => followClientId(awareness, doc));
   // A reconnect re-sends what the server took past its last acknowledgement,
   // so someone writing those clocks first is refused, not skipped.
-  verifyOnSync(provider as HocuspocusProvider, doc, acknowledged);
+  // A re-send the server never answers, through every re-sync, pauses
+  // as a refusal's last try does (#428).
+  verifyOnSync(provider as HocuspocusProvider, doc, acknowledged, {
+    onStuck: () => pause("update_overlap"),
+  });
   provider.on("stateless", ({ payload }: { payload: string }) => {
     const hint = parseOverlapHint(payload);
     if (hint) overlapHint = hint;

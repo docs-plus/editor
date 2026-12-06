@@ -340,7 +340,7 @@ On load, the script reads the fragment into memory, then calls `history.replaceS
    > Anyone with the link can edit it. A copy is saved in your Library under Live, and it stays even if sharing ends.
    > [Cancel] [Open]
    For a view link: "Anyone with this link can read it. You can't edit."
-3. **Joining:** a tab opens with the document skeleton and the chip **Joining…**. The editor is not editable until the first sync. That avoids the seed race (storage research §4.1).
+3. **Joining:** a tab opens with the document skeleton and the chip **Joining…**. The editor is not editable until the first sync. That avoids the seed race (storage research §4.1). As built (P4.5, #440): the skeleton carries a banner in the chip's words (Joining, Offline, or the paused reason) with **Cancel joining**, and the chip offers Cancel in Joining, Offline and a paused join. Cancel leaves the share on this device; a copy that never received anything goes to Trash and the window shows the library. Main knows a join never synced from its row (`received`: nothing from the server was ever stored), not from the copy's size, and a never-synced join can't be renamed from the library.
 4. **One-time banner** (per document, plan §5.4) with identity:
    > You joined a live document. Anyone with the link can edit it. You appear to others as **Swift Otter**. [Change name] [Got it]
 5. **Presence** appears (§4). The joiner's name was never prompted. The banner is the prompt.

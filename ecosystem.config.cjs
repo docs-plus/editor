@@ -105,6 +105,10 @@ module.exports = {
         HOCUS_REDIS: "1",
         HOCUS_REDIS_HOST: "127.0.0.1",
         HOCUS_REDIS_PORT: "6380",
+        // One Hocus instance: the only writer of each document it loads, so
+        // it fills large ragged tables on load (#423; off by default with
+        // Redis, which can run more than one).
+        HOCUS_TABLE_FILL_ON_LOAD: "1",
         // Only the public site may open collaboration sockets from a browser.
         HOCUS_ALLOWED_ORIGINS: "https://tiny.docs.plus",
         // Room for the long-document showcase (about 1.4 MB); images are

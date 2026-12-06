@@ -17,6 +17,7 @@
  */
 export const SERIAL_FILES = [
   "tests/unit/components/bubble-controller.test.ts",
+  "tests/unit/desktop/shell/exit-watcher.test.ts",
   "tests/unit/desktop/storage/busy-timeout.test.ts",
   "tests/unit/desktop/storage/client-shutdown.test.ts",
   "tests/unit/desktop/storage/copy-stop.test.ts",
@@ -44,6 +45,7 @@ export const SERIAL_FILES = [
   "tests/unit/lib/security/hocus-document-guard.test.ts",
   "tests/unit/lib/security/map-entry-shape.test.ts",
   "tests/unit/lib/security/map-entry-split.test.ts",
+  "tests/unit/lib/table-fill-map.test.ts",
 ] as const;
 
 export const STRESS = "tests/unit/stress/**";

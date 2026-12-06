@@ -30,6 +30,7 @@ import {
   renderPreview,
 } from "@/components/desktop/file-actions";
 import { buildDocumentEditorExtensions } from "@/components/document-editor/document-editor-config";
+import { isLockedTable } from "@/extensions/table-span/table-span-guard";
 import { documentToHtml } from "@/lib/export/html-export";
 import { getHeadlessSchema, jsonToYDoc } from "@/lib/headless/headless-schema";
 import { exportMarkdown } from "@/lib/headless/markdown-export";
@@ -894,18 +895,20 @@ describe("TableSpanGuard", () => {
     });
   }
 
-  it("a stored wide cell above short rows fills out to a bounded table when writable", async () => {
+  it("a stored wide cell above short rows opens bounded, as stored and locked, when writable (#423)", async () => {
     const ydoc = seeded(docWith(SHAPES[1].json()));
     await open(ydoc);
     const state = editor?.state;
     if (!state) throw new Error("no editor");
     const table = firstTable(state.doc);
     expectBounded(table);
-    // `fixTables` filled the short rows: at most the fill budget.
-    expect(spans(table as never).length).toBeLessThanOrEqual(
-      101 + TABLE_FILL_BUDGET,
-    );
-    expect(TableMap.get(table).problems).toBeFalsy();
+    // Its fill (999 cells a row) is past the editor's share: never filled
+    // here, its layout locked until Hocus fills it on a later load.
+    expect(table.childCount).toBe(101);
+    expect(spans(table as never)).toHaveLength(101);
+    expect(isLockedTable(state, table)).toBe(true);
+    expect(TableMap.get(table).problems?.length).toBeGreaterThan(0);
+    expect(cellXml(ydoc)).toHaveLength(101);
   });
 
   it("a clamp after a local change stays in that change's undo step", async () => {
