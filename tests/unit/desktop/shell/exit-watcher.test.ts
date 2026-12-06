@@ -57,6 +57,16 @@ function alive(pid: number): boolean {
   }
 }
 
+/** Whether any process is left in the process group `pgid` leads. */
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function until(check: () => boolean, ms: number): Promise<boolean> {
   const end = performance.now() + ms;
   while (performance.now() < end) {
@@ -255,8 +265,11 @@ describe.skipIf(process.platform === "win32")(
       const { parent, watcher } = await runParent("exit", log);
       expect(await parent.exited).toBe(0);
       expect(parent.signalCode).toBeNull();
-      // The watcher sees its pipe close and ends well before the delay.
+      // The watcher sees its pipe close and ends well before the delay,
+      // its `sleep` too: on macOS a leftover child kept the Crashpad
+      // handler, and the stderr it holds, alive for the delay (#456).
       expect(await until(() => !alive(watcher), DELAY_MS / 2)).toBe(true);
+      expect(await until(() => !groupAlive(watcher), DELAY_MS / 2)).toBe(true);
       await Bun.sleep(DELAY_MS + 200);
       expect(existsSync(log)).toBe(false);
     });
