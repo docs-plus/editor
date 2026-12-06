@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: comments in My documents (#PR)
+
+#### Added
+
+- **Comments in My documents.** A web library document now takes comments,
+  as a Local desktop document does (comments design §6.3, D39): Comment in
+  the selection bubble, the palette or ⌥⌘M, replies, Resolve and Reopen,
+  the panel and Hide Comments. The writer owns the document, so they may
+  resolve or delete any thread. Comments live in the document's own Yjs,
+  so they stay in this browser with it and survive a reload.
+  - The editor is given `{ lineage, kind: "library", role: "owner" }`. The
+    lineage comes from the rows the library index already holds
+    (`IdbDocumentIndex.lineageOf`), so a new document takes comments
+    before its row is saved.
+  - A document in Trash, or one open for editing in another tab, shows
+    its comments read-only. Reading mode still takes comments.
+  - The sandbox and the Playground still offer none.
+- The e2e shards, nightly and the snapshot workflow build with
+  `NEXT_PUBLIC_COMMENTS=on`, as production does. `library-comments.spec.ts`
+  covers adding, replying, resolving and a reload.
+
+#### Deploy
+
+- Nothing to set: production already has `NEXT_PUBLIC_COMMENTS=on`
+  (`deploy/production.env`) and `HOCUS_COMMENTS=on`. Library comments show
+  once My documents is on.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed
