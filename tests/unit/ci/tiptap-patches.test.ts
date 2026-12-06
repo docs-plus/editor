@@ -18,7 +18,11 @@ import { join } from "node:path";
  *   a text, #445) is written as in-place edits (`alignInlineChildren`): a
  *   text is never rewritten into another, merged away or deleted, a new
  *   inline node goes between the texts, and one inside a text splits only
- *   that text, moving its shorter side.
+ *   that text, moving its shorter side; and a caret or selection end whose
+ *   text block kept its text while a collaborator added or deleted an
+ *   inline node in it (a hard break, a smart chip) keeps its offset in
+ *   that text (`placeByTextOffset`, #470): upstream's recovery put it back
+ *   at its old offset in the block, one place early per node before it.
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -55,6 +59,7 @@ const MARKERS: Record<
       'tr.getMeta("appendedTransaction")?.getMeta("addToHistory") !== false',
       "if (alignInlineChildren(y, yDomFragment, pNode, pChildren, yChildren, meta)) return;",
       "const moveBefore = split && a - starts[left] < starts[left] + ySegs[left].length - yEnd;",
+      "const byText = resolved === null ? null : placeByTextOffset(newDoc, oldDoc, oldAbs, resolved);",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
     // or deferred through `pendingTextMerges`), deleting one another window
