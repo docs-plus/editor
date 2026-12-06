@@ -2557,8 +2557,9 @@ function liveTab(
     off(event: string, listener: Listener) {
       listeners.get(event)?.delete(listener);
     },
-    send(_message: unknown, { update }: { update: Uint8Array }) {
-      post({ kind: "update", update });
+    /** An update frame, or the session's own sync step 1 (no update). */
+    send(_message: unknown, { update }: { update?: Uint8Array }) {
+      post(update ? { kind: "update", update } : { kind: "step1" });
     },
     sendStateless(payload: string) {
       post({ kind: "stateless", payload });
@@ -2897,7 +2898,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     }
   }
 
-  it("a Hocus older than #428, which never echoes: re-synced, then as before #428, never paused (#443)", async () => {
+  it("a Hocus older than #434, which never echoes: re-synced, then as before #434, never paused (#443)", async () => {
     const h = await hub();
     const bob = clientOf(BOB, fuzzBase());
     // A Hocus rolled back alone: it ignores checks.
@@ -2923,7 +2924,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
         expect(text(doc)).toBe("some text");
       expect(bob.clientID).toBe(BOB);
       expect(h.hints).toEqual([]);
-      // Acknowledged by the provider's count, as before #428.
+      // Acknowledged by the provider's count, as before #434.
       expect(tab.acknowledged.get(BOB)).toBe(3);
       paragraphText(bob).insert(9, "!");
       expect(await tab.flush()).toBe("ok");
@@ -2937,7 +2938,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     }
   });
 
-  it("a Hocus older than #428 with nothing held: its clocks are still acknowledged, so the next reconnect re-sends nothing (#443)", async () => {
+  it("a Hocus older than #434 with nothing held: its clocks are still acknowledged, so the next reconnect re-sends nothing (#443)", async () => {
     const h = await hub();
     const bob = clientOf(BOB, fuzzBase());
     const tab = liveTab(h, bob, new Map(), { oldServer: true });
@@ -2965,7 +2966,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     }
   });
 
-  it("a Hocus older than #428 under the attack: the refusal still comes first, and nothing is lost (#443)", async () => {
+  it("a Hocus older than #434 under the attack: the refusal still comes first, and nothing is lost (#443)", async () => {
     const h = await hub();
     const bob = clientOf(BOB, fuzzBase());
     const tab = liveTab(h, bob, new Map(), { oldServer: true });
@@ -3020,7 +3021,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     }
   });
 
-  it("each connection waits for its own re-syncs before it is taken for one older than #428 (#443)", async () => {
+  it("each connection waits for its own re-syncs before it is taken for one older than #434 (#443)", async () => {
     const h = await hub();
     const bob = clientOf(BOB, fuzzBase());
     const tab = liveTab(h, bob, new Map(), { oldServer: true });
@@ -3036,6 +3037,39 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
       await tab.connect();
       timers.fire(HOLD_TIMEOUT_MS);
       expect(tab.pending()).toBeGreaterThan(0);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a slow echo's re-sync keeps the count of frames in flight, so the session never looks saved early (#443 review)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    const timers = heldTimers();
+    // `collab-session` takes a count of 0 as saved (its dirty flag).
+    const savedEarly: string[] = [];
+    let typed = false;
+    tab.provider.on("unsyncedChanges", (({ number }: { number: number }) => {
+      if (typed && number === 0 && !text(h.server).startsWith("Hi "))
+        savedEarly.push(text(h.server));
+    }) as never);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      tab.disconnect();
+      await tab.connect();
+      // Typed while the check is on its way: a frame in flight.
+      paragraphText(bob).insert(0, "Hi ");
+      typed = true;
+      // The echo is late: the session syncs again.
+      timers.fire(HOLD_TIMEOUT_MS);
+      expect(tab.provider.unsyncedChanges).toBeGreaterThan(1);
+      expect(await tab.flush()).toBe("ok");
+      expect(savedEarly).toEqual([]);
+      expect(tab.provider.unsyncedChanges).toBe(0);
+      expect(text(h.server)).toBe("Hi some text");
     } finally {
       timers.restore();
       tab.stop();

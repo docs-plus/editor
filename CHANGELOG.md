@@ -30,11 +30,15 @@ since the previous tag.
   - One echo on the connection rules the fallback out, so a current Hocus
     that skips an echo still pauses as before. A current Hocus skips one
     only past `SYNC_CHECKS_PER_MINUTE` (20) per connection, and only the
-    session's own checks count; an honest session sends at most five in
-    2.5 minutes.
+    session's own checks count; an honest session sends about 6 a minute
+    at most in steady state.
   - The unanswered count is now per connection, so a new connection can
     only fall back after its own server has answered its own re-syncs.
   - The fallback ends with the connection.
+- A re-sync no longer resets the provider's count of unacknowledged
+  frames (`forceSync()` sets it to 1), so a session with frames in flight
+  never looks saved early: tab close keeps guarding them, and a deferred
+  release keeps the session.
 
 #### Still open
 
@@ -45,8 +49,9 @@ since the previous tag.
 
 #### Deploy
 
-Nothing to do. Hocus can now be rolled back on its own; see "Rollback" in
-`docs/operations/deploy-runbook.md`.
+Nothing to do. A Hocus older than the bundle (from #414 on) keeps editors
+working; this is a compatibility guarantee, not a rollback procedure: see
+"Rollback" in `docs/operations/deploy-runbook.md`.
 
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 

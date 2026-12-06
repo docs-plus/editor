@@ -426,6 +426,12 @@ describe("a re-send the server never answers (#428)", () => {
     return encoding.toUint8Array(encoder);
   }
 
+  /** The session's own sync step 1s: sends without an update. */
+  const resyncs = (provider: FakeProvider) =>
+    provider.send.mock.calls.filter(
+      ([, args]) => !(args as { update?: Uint8Array }).update,
+    ).length;
+
   /** Each sync: the re-send, then a check nobody answers; `checks` before. */
   async function unanswered(provider: FakeProvider, doc: Y.Doc, checks = 0) {
     for (let round = 0; round <= HOLD_RESYNCS; round++) {
@@ -455,14 +461,15 @@ describe("a re-send the server never answers (#428)", () => {
       data: serverStateless(encodeSyncChecked(nonce as string)),
     });
     await unanswered(provider, session.doc, 1);
-    expect(provider.forceSync).toHaveBeenCalledTimes(HOLD_RESYNCS);
+    expect(resyncs(provider)).toBe(HOLD_RESYNCS);
+    expect(provider.forceSync).not.toHaveBeenCalled();
     expect(provider.detach).toHaveBeenCalledOnce();
     expect(session.rejectedReason).toBe(UPDATE_OVERLAP_REASON);
     // The device copy keeps the edits; the session can be released.
     expect(hasUnsyncedCollabChanges()).toBe(false);
   });
 
-  it("doesn't pause on a server that never echoes, older than #428 (#443)", async () => {
+  it("doesn't pause on a server that never echoes, older than #434 (#443)", async () => {
     vi.useFakeTimers();
     FakeProvider.withOnMessage = true;
     const session = acquireCollabSession(unique());
@@ -470,7 +477,7 @@ describe("a re-send the server never answers (#428)", () => {
     session.doc.getText("t").insert(0, "typed");
     await unanswered(provider, session.doc);
     // One more sync, after which deletes apply as they come.
-    expect(provider.forceSync).toHaveBeenCalledTimes(HOLD_RESYNCS + 1);
+    expect(resyncs(provider)).toBe(HOLD_RESYNCS + 1);
     expect(provider.detach).not.toHaveBeenCalled();
     expect(session.rejectedReason).toBeNull();
   });

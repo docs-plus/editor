@@ -233,7 +233,7 @@ export function acquireCollabSession(name: string): CollabSession {
   // so someone writing those clocks first is refused, not skipped. A
   // re-send the server never answers, through every re-sync, pauses the
   // document as a refusal's last try does (#428), unless the server never
-  // echoes a check (older than #428: as before it, #443).
+  // echoes a check (older than #434: as before it, #443).
   verifyOnSync(provider, doc, entry.acknowledged, {
     onStuck: () => {
       provider.detach();

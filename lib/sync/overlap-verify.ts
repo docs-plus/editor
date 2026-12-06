@@ -441,6 +441,21 @@ class UpdateFrame {
   }
 }
 
+/** A sync step 1, as the provider's `forceSync` sends it. */
+class Step1Frame {
+  readonly encoder = encoding.createEncoder();
+  get({ documentName, document }: { documentName: string; document: Y.Doc }) {
+    encoding.writeVarString(this.encoder, documentName);
+    encoding.writeVarUint(this.encoder, MESSAGE_SYNC);
+    encoding.writeVarUint(this.encoder, SYNC_STEP_1);
+    encoding.writeVarUint8Array(this.encoder, Y.encodeStateVector(document));
+    return this.encoder;
+  }
+  toUint8Array() {
+    return encoding.toUint8Array(this.encoder);
+  }
+}
+
 /** The provider's own handling of a frame, which applies it. */
 type FrameHandler = (event: MessageEvent) => void;
 
@@ -502,12 +517,12 @@ export type VerifyOptions = {
  * open, while frames queued offline go out after that, so it reaches 0
  * with frames still in flight.
  *
- * A Hocus older than #428 never echoes (a Hocus rolled back alone, #443).
+ * A Hocus older than #434 never echoes (a Hocus rolled back alone, #443).
  * Every check waits for its echo, held or not, so such a connection
  * re-syncs too; when the server has answered all {@link HOLD_RESYNCS}
  * re-syncs and no check of the connection was ever echoed, it read the
  * checks and ignored them (a current one echoes each before it answers any
- * later sync), so the session falls back to what it did before #428 for
+ * later sync), so the session falls back to what it did before #434 for
  * the rest of the connection: it holds nothing and acknowledges by the
  * provider's count, and doesn't pause. One echo on the connection rules
  * this out, so a current Hocus that skips one echo still pauses.
@@ -536,7 +551,7 @@ export function verifyOnSync(
   let unanswered = 0;
   /** A check of this connection was echoed: its server answers checks. */
   let echoed = false;
-  /** This connection's server ignores checks: as before #428 (#443). */
+  /** This connection's server ignores checks: as before #434 (#443). */
   let fallback = false;
   /**
    * The server refused a frame since the last echo without closing (a
@@ -571,6 +586,20 @@ export function verifyOnSync(
     provider.sendStateless(encodeSyncCheck(nonce));
     return nonce;
   };
+  /**
+   * Syncs again on this connection. Not `forceSync()`: it resets the
+   * provider's count to 1 with frames still in flight, so the count would
+   * reach 0, and the session look saved, before they are acknowledged. One
+   * more counts the sync step 2 that answers the server's.
+   */
+  const resync = () => {
+    if (!provider.isAttached) return;
+    provider.incrementUnsyncedChanges();
+    provider.send(Step1Frame as never, {
+      documentName: provider.effectiveName,
+      document: doc,
+    });
+  };
   /** Ends the hold: the deletes apply (`apply`) or come again on a sync. */
   const endHold = (apply: boolean) => {
     if (!hold) return;
@@ -591,7 +620,7 @@ export function verifyOnSync(
   const fallBack = () => {
     fallback = true;
     endHold(false);
-    provider.forceSync();
+    resync();
   };
   /** No echo in time: drop what is held, and sync again (bounded). */
   const waitFor = (nonce: string) => {
@@ -609,7 +638,7 @@ export function verifyOnSync(
         }
         // The next sync step 2 brings them again.
         if (hold) hold.deletes = null;
-        provider.forceSync();
+        resync();
       },
       HOLD_TIMEOUT_MS * 2 ** unanswered,
     );
