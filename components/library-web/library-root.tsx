@@ -100,6 +100,7 @@ import {
 import { detectEngine } from "@/lib/platform/web/library/storage-health";
 import {
   browserJournalStorage,
+  createIndexJournal,
   createUnloadJournal,
 } from "@/lib/platform/web/library/unload-journal";
 import {
@@ -431,6 +432,11 @@ function useLibraryConnection() {
         checkMarker(db.evictionSentinel);
         index = await IdbDocumentIndex.open({
           library: db,
+          // Writes the unload cuts off are replayed here next time (#484).
+          journal: createIndexJournal(
+            browserJournalStorage(),
+            db.evictionSentinel ?? "",
+          ),
           renameTitle: (id, title) => {
             session.rename(id, title).catch(() => {
               announce("Couldn’t rename this document. Try again.");

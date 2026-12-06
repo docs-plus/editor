@@ -19,6 +19,15 @@
  *   back from bfcache or becomes visible reloads the rows once its own
  *   writes are done (the rev feed). Rows are put whole only for folders
  *   and tags, which nothing else writes.
+ * - **Unload journal** (#484): an operation shows at once, but its write
+ *   settles later, and a page that unloads first loses it (the browser
+ *   aborts the transaction). So `pagehide` writes the changes not yet
+ *   stored to `unload-journal`, and the next `open` replays them, in
+ *   order, before it reads the rows. Each write also stores the commit
+ *   marker (`INDEX_WRITER_KEY`: a counter, the tab and its write's
+ *   sequence number), so the replay knows what committed. It applies an
+ *   entry only while that tab's writes are the newest index writes, so it
+ *   never brings back what another tab deleted or undoes a newer change.
  */
 import {
   canCreateFolderIn,
@@ -60,7 +69,7 @@ import { normalizeSearchText } from "@/lib/search/normalize";
 import { type HeldLock, type LocksLike, tryLock } from "@/lib/web-locks";
 
 import { MAX_SNIPPET_LENGTH, MAX_TITLE_LENGTH } from "./idb-doc-store";
-import type { LibraryDb } from "./library-db";
+import type { LibraryDb, TransactionControl } from "./library-db";
 import { bumpRev, mintLinkKey } from "./library-docs";
 import {
   type DocRow,
@@ -69,8 +78,10 @@ import {
   type MetaRow,
   NO_KEY,
   STORES,
+  type StoreName,
   staleFlag,
 } from "./library-schema";
+import type { IndexJournal } from "./unload-journal";
 import { docLockName, withMaintenance } from "./web-lease";
 
 /** Every store a purged document has rows in. */
@@ -116,6 +127,24 @@ export const LIBRARY_CHANNEL = "tinydocy-library";
 
 /** `meta` key of the list choices of every place (`listPlaceKey`). */
 export const LIST_VIEWS_KEY = "list_views";
+
+/**
+ * `meta` key of the index commit marker (#484), written by every index
+ * write in its own transaction: which write committed last.
+ */
+export const INDEX_WRITER_KEY = "index_writer";
+
+/** The commit marker: a counter, and the tab and write that set it. */
+export type IndexWriterMark = { rev: number; tab: string; seq: number };
+
+function isWriterMark(value: unknown): value is IndexWriterMark {
+  const mark = value as Partial<IndexWriterMark> | null;
+  return (
+    typeof mark?.rev === "number" &&
+    typeof mark.tab === "string" &&
+    typeof mark.seq === "number"
+  );
+}
 
 const UNTITLED = "Untitled";
 const NAME_CAP = 200;
@@ -177,6 +206,8 @@ export type LibraryRows = {
   tags: TagRow[];
   docTags: DocTagRow[];
   listViews: Record<string, Partial<ListViewPrefs>>;
+  /** The commit marker as read; absent before any marked write. */
+  writer?: IndexWriterMark | null;
 };
 
 /** Loads every row the index needs, in one readonly transaction. */
@@ -191,10 +222,13 @@ export function readLibraryRows(library: LibraryDb): Promise<LibraryRows> {
       const tags = tx.objectStore(STORES.tags).getAll();
       const docTags = tx.objectStore(STORES.docTags).getAll();
       const views = tx.objectStore(STORES.meta).get(LIST_VIEWS_KEY);
+      const writer = tx.objectStore(STORES.meta).get(INDEX_WRITER_KEY);
       // Requests complete in order: every result is in by the last one.
-      views.onsuccess = guard(() => {
+      writer.onsuccess = guard(() => {
         const value = (views.result as MetaRow | undefined)?.value;
+        const mark = (writer.result as MetaRow | undefined)?.value;
         done({
+          writer: isWriterMark(mark) ? mark : null,
           docs: (docs.result as DocRow[]).filter((row) => row.kind === "doc"),
           folders: folders.result as FolderRow[],
           tags: tags.result as TagRow[],
@@ -306,7 +340,22 @@ export type IdbDocumentIndexOptions = {
   onPurged?: (ids: readonly string[]) => void;
   /** A write failed: the index reloads the rows; the host may say so. */
   onError?: (error: unknown) => void;
+  /**
+   * Keeps the writes not yet stored across an unload (#484): written in
+   * `pagehide`, replayed by `open`. None: an unload loses them.
+   */
+  journal?: IndexJournal;
+  /** Default the window's `pagehide` (with a journal); tests pass a fake. */
+  lifecycle?: { onPageHide(listener: () => void): () => void };
   now?: () => number;
+};
+
+/** The window's `pagehide`. */
+const windowLifecycle = {
+  onPageHide(listener: () => void): () => void {
+    window.addEventListener("pagehide", listener);
+    return () => window.removeEventListener("pagehide", listener);
+  },
 };
 
 export class IdbDocumentIndex implements LibraryIndex {
@@ -345,6 +394,13 @@ export class IdbDocumentIndex implements LibraryIndex {
   private pending = 0;
   private pendingReload = false;
   private lastTrashedAt = 0;
+  /** This tab's index writes, numbered for the commit marker. */
+  private seq = 0;
+  /** Writes accepted and not yet stored, in order (the unload journal). */
+  private unacked: { seq: number; change: Change }[] = [];
+  /** The marker counter as last stored or read by this tab. */
+  private writerRev = 0;
+  private stopJournal: (() => void) | null = null;
 
   /**
    * Opens the index over `library`: reads every row, then is ready. Other
@@ -353,8 +409,17 @@ export class IdbDocumentIndex implements LibraryIndex {
   static async open(
     options: Omit<IdbDocumentIndexOptions, "rows">,
   ): Promise<IdbDocumentIndex> {
-    const rows = await readLibraryRows(await options.library);
-    return new IdbDocumentIndex({ ...options, rows });
+    const library = await options.library;
+    const replayed = options.journal
+      ? await replayIndexJournal(library, options.journal)
+      : null;
+    const rows = await readLibraryRows(library);
+    const index = new IdbDocumentIndex({ ...options, rows });
+    if (replayed?.applied) {
+      index.announce();
+      if (replayed.purged.length > 0) options.onPurged?.(replayed.purged);
+    }
+    return index;
   }
 
   constructor(options: IdbDocumentIndexOptions) {
@@ -382,6 +447,30 @@ export class IdbDocumentIndex implements LibraryIndex {
       };
     }
     if (options.rows) this.adopt(options.rows, "load");
+    const journal = options.journal;
+    if (journal) {
+      const lifecycle =
+        options.lifecycle ??
+        (typeof window === "undefined" ? null : windowLifecycle);
+      this.stopJournal =
+        lifecycle?.onPageHide(() => this.journalUnsaved(journal)) ?? null;
+    }
+  }
+
+  /**
+   * `pagehide`: the writes not yet stored, synchronously, since the
+   * transactions in flight die with the page (#484).
+   */
+  private journalUnsaved(journal: IndexJournal): void {
+    if (this.destroyed || this.unacked.length === 0) return;
+    const entry: IndexJournalData = {
+      base: this.writerRev,
+      changes: this.unacked.map(({ seq, change }) => ({
+        seq,
+        change: changeToJson(change),
+      })),
+    };
+    journal.write(this.instance, entry);
   }
 
   // ---- reading -------------------------------------------------------
@@ -1001,6 +1090,8 @@ export class IdbDocumentIndex implements LibraryIndex {
   }
 
   destroy(): void {
+    this.stopJournal?.();
+    this.stopJournal = null;
     this.destroyed = true;
     this.listeners.clear();
     if (this.channel) {
@@ -1087,14 +1178,23 @@ export class IdbDocumentIndex implements LibraryIndex {
     for (const [id, patch] of change.docs ?? []) this.applyDoc(id, patch);
     this.publish("change");
     this.pending++;
+    const queued = { seq: ++this.seq, change };
+    this.unacked.push(queued);
+    const done = () => {
+      this.unacked = this.unacked.filter((entry) => entry !== queued);
+    };
     const stored = this.writes
-      .then(() => this.write(change))
+      .then(() => this.write(change, queued.seq))
       .then(
-        () => {
+        (rev) => {
+          done();
+          this.writerRev = Math.max(this.writerRev, rev);
           this.announce();
           return true;
         },
         (error: unknown) => {
+          // Not stored, and not journaled: the rows are re-read.
+          done();
           this.options.onError?.(error);
           // Show what is stored, not what failed to be.
           this.reload();
@@ -1116,82 +1216,16 @@ export class IdbDocumentIndex implements LibraryIndex {
     }
   }
 
-  private async write(change: Change): Promise<void> {
+  /** Stores `change` with the commit marker; resolves with its counter. */
+  private async write(change: Change, seq: number): Promise<number> {
     const library = await this.library;
-    const stores = new Set<(typeof STORES)[keyof typeof STORES]>([STORES.meta]);
-    if (change.newDocs?.length || change.docs?.size) stores.add(STORES.docs);
-    if (change.folders?.length || change.dropFolders?.length)
-      stores.add(STORES.folders);
-    if (change.dropDocs?.length) {
-      for (const store of PURGED_STORES) stores.add(store);
-    }
-    if (change.tags?.length || change.dropTags?.length) stores.add(STORES.tags);
-    if (change.addDocTags?.length || change.dropDocTags?.length)
-      stores.add(STORES.docTags);
-    return library.run<void>(
-      [...stores],
+    return library.run<number>(
+      storesFor([change]),
       "readwrite",
       change.relaxed ? "relaxed" : "strict",
-      (tx, { guard }) => {
-        const docs = stores.has(STORES.docs)
-          ? tx.objectStore(STORES.docs)
-          : null;
-        for (const row of change.newDocs ?? []) docs?.add(row);
-        for (const [id, patch] of change.docs ?? []) {
-          const request = docs?.get(id);
-          if (!request) continue;
-          // The stored row: its content columns are the store's (G4).
-          request.onsuccess = guard(() => {
-            const stored = request.result as DocRow | undefined;
-            if (!stored) return;
-            const next = { ...stored, ...patch };
-            next.list_key = listKey(next.folder_id, next.trashed_at);
-            docs?.put(next);
-          });
-        }
-        if (stores.has(STORES.folders)) {
-          const folders = tx.objectStore(STORES.folders);
-          for (const row of change.folders ?? []) folders.put(row);
-          for (const id of change.dropFolders ?? []) folders.delete(id);
-        }
-        if (stores.has(STORES.docTags)) {
-          const docTags = tx.objectStore(STORES.docTags);
-          for (const row of change.dropDocTags ?? [])
-            docTags.delete([row.doc_id, row.tag_id]);
-          for (const row of change.addDocTags ?? []) docTags.put(row);
-        }
-        if (stores.has(STORES.tags)) {
-          const tags = tx.objectStore(STORES.tags);
-          for (const id of change.dropTags ?? []) tags.delete(id);
-          for (const row of change.tags ?? []) tags.put(row);
-        }
-        if (change.listViews) {
-          tx.objectStore(STORES.meta).put({
-            key: LIST_VIEWS_KEY,
-            value: change.listViews,
-          });
-        }
-        for (const id of change.dropDocs ?? []) {
-          docs?.delete(id);
-          tx.objectStore(STORES.snapshots).delete(id);
-          tx.objectStore(STORES.docView).delete(id);
-          tx.objectStore(STORES.md).delete(id);
-          const updates = tx.objectStore(STORES.updates).index("by_doc");
-          const rows = updates.getAllKeys(library.docRange(id));
-          rows.onsuccess = guard(() => {
-            const store = tx.objectStore(STORES.updates);
-            for (const key of rows.result) store.delete(key);
-          });
-          // Every row a document owns goes with it (`[doc_id, …]` keys).
-          const owned = library.docKeysRange(id);
-          tx.objectStore(STORES.docTags).delete(owned);
-          tx.objectStore(STORES.links).delete(owned);
-          tx.objectStore(STORES.headings).delete(owned);
-          tx.objectStore(STORES.docBlobs).delete(owned);
-          tx.objectStore(STORES.importSources).delete(id);
-          tx.objectStore(STORES.remotes).delete(id);
-        }
-        bumpRev(tx);
+      (tx, control) => {
+        writeChange(tx, library, change, control.guard);
+        markWriter(tx, this.instance, seq, control);
       },
     );
   }
@@ -1207,6 +1241,7 @@ export class IdbDocumentIndex implements LibraryIndex {
       this.docTags.set(doc_id, own);
     }
     this.listViews = rows.listViews;
+    this.writerRev = Math.max(this.writerRev, rows.writer?.rev ?? 0);
     // Keep the order this tab knows; new documents follow, oldest first.
     const known = new Set(this.order);
     const fresh = rows.docs
@@ -1331,4 +1366,232 @@ export class IdbDocumentIndex implements LibraryIndex {
     const snapshot = this.current;
     for (const listener of [...this.listeners]) listener(type, snapshot);
   }
+}
+
+// ---- writing and the unload journal (#484) --------------------------------
+
+type Guard = TransactionControl<unknown>["guard"];
+
+/** Every store `changes` write, with `meta` (rev and marker). */
+function storesFor(changes: readonly Change[]): StoreName[] {
+  const stores = new Set<StoreName>([STORES.meta]);
+  for (const change of changes) {
+    if (change.newDocs?.length || change.docs?.size) stores.add(STORES.docs);
+    if (change.folders?.length || change.dropFolders?.length)
+      stores.add(STORES.folders);
+    if (change.dropDocs?.length) {
+      for (const store of PURGED_STORES) stores.add(store);
+    }
+    if (change.tags?.length || change.dropTags?.length) stores.add(STORES.tags);
+    if (change.addDocTags?.length || change.dropDocTags?.length)
+      stores.add(STORES.docTags);
+  }
+  return [...stores];
+}
+
+/** Issues `change`'s requests in `tx` (which covers `storesFor` it). */
+function writeChange(
+  tx: IDBTransaction,
+  library: LibraryDb,
+  change: Change,
+  guard: Guard,
+): void {
+  const names = tx.objectStoreNames;
+  const docs = names.contains(STORES.docs) ? tx.objectStore(STORES.docs) : null;
+  for (const row of change.newDocs ?? []) docs?.add(row);
+  for (const [id, patch] of change.docs ?? []) {
+    const request = docs?.get(id);
+    if (!request) continue;
+    // The stored row: its content columns are the store's (G4).
+    request.onsuccess = guard(() => {
+      const stored = request.result as DocRow | undefined;
+      if (!stored) return;
+      const next = { ...stored, ...patch };
+      next.list_key = listKey(next.folder_id, next.trashed_at);
+      docs?.put(next);
+    });
+  }
+  if (change.folders?.length || change.dropFolders?.length) {
+    const folders = tx.objectStore(STORES.folders);
+    for (const row of change.folders ?? []) folders.put(row);
+    for (const id of change.dropFolders ?? []) folders.delete(id);
+  }
+  if (change.addDocTags?.length || change.dropDocTags?.length) {
+    const docTags = tx.objectStore(STORES.docTags);
+    for (const row of change.dropDocTags ?? [])
+      docTags.delete([row.doc_id, row.tag_id]);
+    for (const row of change.addDocTags ?? []) docTags.put(row);
+  }
+  if (change.tags?.length || change.dropTags?.length) {
+    const tags = tx.objectStore(STORES.tags);
+    for (const id of change.dropTags ?? []) tags.delete(id);
+    for (const row of change.tags ?? []) tags.put(row);
+  }
+  if (change.listViews) {
+    tx.objectStore(STORES.meta).put({
+      key: LIST_VIEWS_KEY,
+      value: change.listViews,
+    });
+  }
+  for (const id of change.dropDocs ?? []) {
+    docs?.delete(id);
+    tx.objectStore(STORES.snapshots).delete(id);
+    tx.objectStore(STORES.docView).delete(id);
+    tx.objectStore(STORES.md).delete(id);
+    const updates = tx.objectStore(STORES.updates).index("by_doc");
+    const rows = updates.getAllKeys(library.docRange(id));
+    rows.onsuccess = guard(() => {
+      const store = tx.objectStore(STORES.updates);
+      for (const key of rows.result) store.delete(key);
+    });
+    // Every row a document owns goes with it (`[doc_id, …]` keys).
+    const owned = library.docKeysRange(id);
+    tx.objectStore(STORES.docTags).delete(owned);
+    tx.objectStore(STORES.links).delete(owned);
+    tx.objectStore(STORES.headings).delete(owned);
+    tx.objectStore(STORES.docBlobs).delete(owned);
+    tx.objectStore(STORES.importSources).delete(id);
+    tx.objectStore(STORES.remotes).delete(id);
+  }
+  bumpRev(tx);
+}
+
+/** Moves the commit marker to `tab`'s write `seq`; `done`s the counter. */
+function markWriter(
+  tx: IDBTransaction,
+  tab: string,
+  seq: number,
+  control: { done(value: number): void; guard: Guard },
+): void {
+  const meta = tx.objectStore(STORES.meta);
+  const request = meta.get(INDEX_WRITER_KEY);
+  request.onsuccess = control.guard(() => {
+    const current = (request.result as MetaRow | undefined)?.value;
+    const rev = (isWriterMark(current) ? current.rev : 0) + 1;
+    meta.put({
+      key: INDEX_WRITER_KEY,
+      value: { rev, tab, seq } satisfies IndexWriterMark,
+    });
+    control.done(rev);
+  });
+}
+
+/** One tab's journal entry: its marker counter, then its changes. */
+type IndexJournalData = {
+  /** The marker counter before the first change (as the tab knew it). */
+  base: number;
+  changes: { seq: number; change: ChangeJson }[];
+};
+
+/** A `Change` as JSON (its `docs` map as entries). */
+type ChangeJson = Omit<Change, "docs"> & { docs?: [string, DocPatch][] };
+
+function changeToJson(change: Change): ChangeJson {
+  const { docs, ...rest } = change;
+  return docs ? { ...rest, docs: [...docs] } : rest;
+}
+
+function changeFromJson(json: ChangeJson): Change {
+  const { docs, ...rest } = json;
+  return docs ? { ...rest, docs: new Map(docs) } : rest;
+}
+
+function isJournalData(value: unknown): value is IndexJournalData {
+  const data = value as Partial<IndexJournalData> | null;
+  return (
+    typeof data?.base === "number" &&
+    Array.isArray(data.changes) &&
+    data.changes.every(
+      (entry) =>
+        typeof entry?.seq === "number" &&
+        typeof entry.change === "object" &&
+        entry.change !== null &&
+        (entry.change.docs === undefined || Array.isArray(entry.change.docs)),
+    )
+  );
+}
+
+/**
+ * Which of a dead tab's changes to apply, given the stored marker: all
+ * when nothing committed since its base (the counter is unchanged), those
+ * after its last committed write when that tab still wrote last, none
+ * when another tab wrote since (that newer state wins).
+ */
+function pendingChanges(
+  data: IndexJournalData,
+  tab: string,
+  mark: IndexWriterMark | null,
+): IndexJournalData["changes"] {
+  if ((mark?.rev ?? 0) === data.base) return data.changes;
+  if (mark?.tab === tab)
+    return data.changes.filter((entry) => entry.seq > mark.seq);
+  return [];
+}
+
+/**
+ * Replays every journaled tab's writes that never committed, one entry
+ * per transaction, before the index reads the rows (#484). Each entry is
+ * removed once decided; one that fails to apply is dropped as well.
+ */
+export async function replayIndexJournal(
+  library: LibraryDb,
+  journal: IndexJournal,
+): Promise<{ applied: boolean; purged: string[] }> {
+  let applied = false;
+  const purged: string[] = [];
+  if (library.readOnly) return { applied, purged };
+  for (const entry of journal.readAll()) {
+    if (isJournalData(entry.data)) {
+      const data = entry.data;
+      const changes = data.changes.map(({ seq, change }) => ({
+        seq,
+        change: changeFromJson(change),
+      }));
+      try {
+        const done = await library.run<string[] | null>(
+          storesFor(changes.map(({ change }) => change)),
+          "readwrite",
+          "strict",
+          (tx, { done, guard }) => {
+            const meta = tx.objectStore(STORES.meta);
+            const request = meta.get(INDEX_WRITER_KEY);
+            request.onsuccess = guard(() => {
+              const value = (request.result as MetaRow | undefined)?.value;
+              const mark = isWriterMark(value) ? value : null;
+              const seqs = new Set(
+                pendingChanges(data, entry.tab, mark).map(({ seq }) => seq),
+              );
+              const due = changes.filter(({ seq }) => seqs.has(seq));
+              const last = due.at(-1);
+              if (!last) {
+                done(null);
+                return;
+              }
+              for (const { change } of due)
+                writeChange(tx, library, change, guard);
+              // As the dead tab's last write: a second replay of this
+              // entry (another tab opening at once) applies nothing.
+              meta.put({
+                key: INDEX_WRITER_KEY,
+                value: {
+                  rev: (mark?.rev ?? 0) + 1,
+                  tab: entry.tab,
+                  seq: last.seq,
+                } satisfies IndexWriterMark,
+              });
+              done(due.flatMap(({ change }) => change.dropDocs ?? []));
+            });
+          },
+        );
+        if (done) {
+          applied = true;
+          purged.push(...done);
+        }
+      } catch {
+        // Not applied (storage refused): the newer stored state stands.
+      }
+    }
+    journal.clear(entry.tab, entry.raw);
+  }
+  return { applied, purged };
 }

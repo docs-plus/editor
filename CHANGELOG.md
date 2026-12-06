@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: folder renames, moves, Trash and restore survive an immediate reload (#484)
+
+#### Fixed
+
+- **A library change could undo itself on reload:** renaming a folder,
+  moving a document, or trashing or restoring one in My documents and
+  reloading at once could bring back the previous state. The sidebar
+  shows the change at once, but its save to IndexedDB was still in
+  flight, and the browser aborts that save when the page unloads. On a
+  production build the `library-backup-folder` "after a move, Trash,
+  restore and folder rename" test failed 3 runs in 12.
+  - The index now writes its unsaved changes to `localStorage` in
+    `pagehide`, next to #479's document journal, and replays them when
+    the library next opens, before it reads the rows
+    (`lib/platform/web/library/idb-document-index.ts`).
+  - Each index write stores a commit marker in the same transaction, so
+    the replay applies only what never committed, and nothing at all when
+    another tab has written since: it never brings back what another tab
+    deleted or undoes a newer move.
+
 ### Fixed: a rename in My documents survives an immediate reload (#479)
 
 #### Fixed
