@@ -169,8 +169,12 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   `deploy/production.env`. Clean builds on `main` at 92cbe06: the library
  *   and comments on 122,720 B (the budget), production's flags 122,799 B.
  *   From here CI measures this fence with production's flags.
+ * - Sandbox `?doc=` links (`t3/sandbox-doc-deep-link`): +1 B. No library
+ *   code changed; the editor's shared chunks it loads moved by a byte.
+ *   Clean builds with production's flags on `main` at 1207a20: 122,799 →
+ *   122,800 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_656;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
