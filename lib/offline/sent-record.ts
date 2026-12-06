@@ -8,18 +8,26 @@ import { OFFLINE_DOC_MAX_AGE_DAYS } from "@/lib/offline/local-doc-store";
  * while offline leaves a squat at those clocks to the re-send's check,
  * which a plant with the person's placement and deleted content passes.
  *
- * Why not the device copy: its save is debounced, and the frames a session
- * queued offline go out when the socket reconnects, after the last save.
- * So the record is written synchronously, in `localStorage`, at the two
- * moments a clock in the copy can have gone out without it:
+ * Why not the device copy: its save is debounced, the frames a session
+ * queued offline go out when the socket reconnects, after the last save,
+ * and another tab can save a copy holding this one's live text before this
+ * one saves (it then dies, and a reload must not re-issue that text). So
+ * the record is written synchronously, in `localStorage`, whenever a clock
+ * can go out:
  *
+ * - on every transaction sent while the socket is open, before the
+ *   provider sends it (`afterTransactionCleanup` runs before `update`);
  * - when the socket flushes its offline queue (`connect`);
- * - right after each copy save captures the document, so whatever that
- *   copy holds and was sent live is recorded before the copy lands.
+ * - as each copy save captures the document, with 0 for the session's
+ *   current id when it sent nothing, so a load that never connected still
+ *   bounds that id.
  *
- * One key per document and id, written only by the session that owns the
- * id (its Web Lock, `client-locks.ts`), and only ever raised: two tabs
- * never write one key, and a stale lower value can't come back. A write
+ * One key per document and id, written only by the session whose id it
+ * is: its current id (never another session's), or an earlier load's id
+ * it holds the Web Lock for (`client-locks.ts`). Values are only ever
+ * raised: two tabs never write one key, and a stale lower value can't come
+ * back. Without Web Locks nothing is written, since no load takes an id
+ * in there. A write
  * that fails removes the key, since a missing record only falls back to
  * the re-send's check, while a stale low one would re-issue landed text.
  *

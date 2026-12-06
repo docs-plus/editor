@@ -3596,6 +3596,59 @@ describe("a reload or a discarded tab while offline (#442)", () => {
     }
   });
 
+  it("a load that never connected records its id at 0: a plant at its offline clocks is re-issued", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      // Opened offline from an earlier copy: "ab" typed, saved, discarded.
+      const bob = clientOf(BOB, fuzzBase());
+      const earlier = await pageLoad(h, store, device, bob);
+      const first = Y.decodeUpdate(
+        captured(bob, () => paragraphText(bob).insert(9, "ab")),
+      ).structs[0] as Y.Item;
+      await earlier.binding.flush(true);
+      earlier.discard();
+      expect(readSentClock(FUZZ_DOCUMENT, BOB)).toBe(0);
+      const at = (id: Y.ID | null) =>
+        id ? { client: id.client, clock: id.clock } : undefined;
+      expect(
+        await h.send(
+          encodeUpdate([
+            {
+              client: BOB,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  origin: at(first.origin),
+                  rightOrigin: at(first.rightOrigin),
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        expect(resumed.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some textab");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
   it("the record is raised, never lowered, and goes with the copy or its age", () => {
     try {
       recordSentClocks("doc", [[1, 5]], 1_000);

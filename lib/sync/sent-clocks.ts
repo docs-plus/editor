@@ -43,8 +43,11 @@ export class SentClocks {
   private readonly sent = new Map<number, number>();
   /** What had been sent when the current connection opened, until read. */
   private atOpen: Map<number, number> | null = null;
-  /** Told after every flush: the device copy's synchronous record. */
-  onFlushed: () => void = () => {};
+  /**
+   * Told whenever the count rises (a flush, a send): the device copy's
+   * synchronous record, written before the provider sends the frame.
+   */
+  onSent: () => void = () => {};
 
   constructor(private readonly doc: Y.Doc) {}
 
@@ -57,7 +60,7 @@ export class SentClocks {
   flushed(): void {
     for (const client of this.doc.store.clients.keys()) this.raise(client);
     this.raise(this.doc.clientID);
-    this.onFlushed();
+    this.onSent();
   }
 
   /**
@@ -80,6 +83,7 @@ export class SentClocks {
    */
   wrote(): void {
     this.raise(this.doc.clientID);
+    this.onSent();
   }
 
   /**

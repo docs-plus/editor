@@ -147,8 +147,9 @@ const OWN_LOCK_WAIT_MS = 500;
  *   awareness shows it), so a squat longer than its offline edits goes
  *   uncaught there.
  * - Sent clocks (#442): what the session handed to an open socket under
- *   the ids it owns is recorded synchronously (`sent-record.ts`) when the
- *   socket flushes and as each save captures the document; an id taken in
+ *   the ids it owns is recorded synchronously (`sent-record.ts`) on every
+ *   send, when the socket flushes and as each save captures the document
+ *   (0 for the current id before anything was sent); an id taken in
  *   starts from its record, so offline clocks the earlier page load never
  *   sent are re-issued at the first sync (`sent-clocks.ts`).
  */
@@ -170,21 +171,27 @@ export function deviceClocks(
   /** The owned ids' sent clocks, on record before anything can depend on them. */
   const record = () => {
     const sent = sentClocksOf(clocks);
-    if (!sent) return;
-    const owned = new Set([doc.clientID, ...clocks.keys()]);
-    const entries: [number, number][] = [];
-    for (const client of owned) {
+    // Without Web Locks no page load takes an id in, so nothing reads it.
+    if (!sent || !locks.supported) return;
+    const entries: [number, number][] = [
+      // Nothing sent yet still bounds the id: a load that never connected.
+      [doc.clientID, sent.get(doc.clientID) ?? 0],
+    ];
+    for (const [client, acknowledged] of clocks) {
       const clock = sent.get(client);
-      if (clock === undefined) continue;
-      if (client === doc.clientID || isOwned(clocks.get(client)))
+      if (
+        client !== doc.clientID &&
+        clock !== undefined &&
+        isOwned(acknowledged)
+      )
         entries.push([client, clock]);
     }
     recordSentClocks(document, entries);
   };
   // `verifyOnSync` registers the session's sent clocks before the device
-  // copy binds (`collab-session.ts`), so a flush is always recorded.
+  // copy binds (`collab-session.ts`), so every send is recorded.
   const sent = sentClocksOf(clocks);
-  if (sent) sent.onFlushed = record;
+  if (sent) sent.onSent = record;
   return {
     captured: record,
     async saved() {

@@ -836,11 +836,129 @@ describe("the unsent-clock check against a real Hocus (#457 review)", () => {
 
 describe("a tab discarded while offline, against a real Hocus (#442)", () => {
   /** This browser's Web Locks: a discarded page's locks go with it. */
-  const setLocks = (locks: FakeLocks | undefined) =>
+  const setLocks = (locks: unknown) =>
     Object.defineProperty(navigator, "locks", {
       value: locks,
       configurable: true,
     });
+
+  /**
+   * One tab's view of the device's Web Locks: its locks go when the tab
+   * dies (`kill`), as a discarded or crashed page's do.
+   */
+  function tabLocks(shared: FakeLocks) {
+    let kill = () => {};
+    const killed = new Promise<void>((resolve) => {
+      kill = resolve;
+    });
+    const view = {
+      request(name: string, options: unknown, callback?: unknown) {
+        const cb = (typeof options === "function" ? options : callback) as (
+          lock: unknown,
+        ) => unknown;
+        const opts = typeof options === "function" ? {} : options;
+        return shared.request(name, opts as LockOptions, (lock) =>
+          lock === null ? cb(lock) : Promise.race([cb(lock), killed]),
+        );
+      },
+    };
+    return { view, kill };
+  }
+
+  /** A session of its own on `name`: another tab, or a page load. */
+  async function tab(name: string) {
+    const hocuspocus =
+      await importUnmocked<HocuspocusModule>("@/lib/hocuspocus");
+    mock.module("@/lib/hocuspocus", () => hocuspocus);
+    const sessions = await importFresh<typeof import("@/lib/collab-session")>(
+      "@/lib/collab-session",
+    );
+    const session = sessions.acquireCollabSession(name);
+    const socket = hocuspocus.getSharedHocuspocusSocket();
+    cleanups.push(() => {
+      session.provider.destroy();
+      socket.destroy();
+    });
+    return { session, sessions };
+  }
+
+  it(
+    "text another tab saved in the copy, sent live by a tab that died before its own save, stays deleted after a reload (#472 review)",
+    async () => {
+      const backend = offline.createMemoryBackend();
+      const shared = new FakeLocks();
+      const lockA = tabLocks(shared);
+      const storeA = new offline.LocalDocStore(backend, "ws.test");
+      deviceStore = storeA;
+      setLocks(lockA.view);
+      // The dead tab writes nothing more from its death on.
+      const realSetItem = Storage.prototype.setItem;
+      let deadPrefix: string | null = null;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (deadPrefix && key.startsWith(deadPrefix)) return;
+        return realSetItem.call(this, key, value);
+      };
+      try {
+        // Tab A: Bob's session, synced and saved.
+        const { name, socket, bob, sessions } = await bobSession();
+        await sessions.flushAllLocalCopies(true);
+
+        // Tab B: the same document and device copy.
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const b = await tab(name);
+        await waitFor(
+          () =>
+            b.session.provider.isSynced && text(b.session.doc) === "some text",
+          "tab B synced",
+        );
+
+        // Tab A types live, and dies before its debounced save (750 ms).
+        storeA.save = (async () => undefined) as typeof storeA.save;
+        paragraphText(bob).insert(9, "hello");
+        deadPrefix = `tinydocy-sent/${bob.clientID}/`;
+        await waitFor(
+          () => text(b.session.doc) === "some texthello",
+          "B has A's text",
+        );
+        lockA.kill();
+        socket.destroy();
+        // B saves the copy, which holds A's live text under A's id.
+        await b.sessions.flushAllLocalCopies(true);
+        deadPrefix = null;
+
+        // A peer deletes A's text, for everyone.
+        const peer = await client(name);
+        await waitFor(() => text(peer.document) === "some texthello", "peer");
+        paragraphText(peer.document).delete(9, 5);
+        await waitFor(() => !peer.hasUnsyncedChanges, "peer acked");
+        await waitFor(
+          () => text(b.session.doc) === "some text",
+          "B has the delete",
+        );
+
+        // Tab A reloads and takes its id in from the copy.
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const reload = await tab(name);
+        await waitFor(
+          () =>
+            reload.session.provider.isSynced &&
+            !reload.session.provider.hasUnsyncedChanges,
+          "reload synced",
+        );
+        await Bun.sleep(500);
+        expect(text(reload.session.doc)).toBe("some text");
+        expect(await stored(name)).toBe("some text");
+      } finally {
+        Storage.prototype.setItem = realSetItem;
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
 
   it(
     "the next page load re-issues the earlier load's offline text at its first sync",
@@ -888,18 +1006,7 @@ describe("a tab discarded while offline, against a real Hocus (#442)", () => {
         );
 
         // The next page load: the device copy, and a socket of its own.
-        const hocuspocus =
-          await importUnmocked<HocuspocusModule>("@/lib/hocuspocus");
-        mock.module("@/lib/hocuspocus", () => hocuspocus);
-        const reloaded = await importFresh<
-          typeof import("@/lib/collab-session")
-        >("@/lib/collab-session");
-        const session = reloaded.acquireCollabSession(name);
-        const reloadedSocket = hocuspocus.getSharedHocuspocusSocket();
-        cleanups.push(() => {
-          session.provider.destroy();
-          reloadedSocket.destroy();
-        });
+        const { session } = await tab(name);
         await waitFor(
           () =>
             session.provider.isSynced &&
