@@ -693,6 +693,13 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 - **Stop-sharing key.** `tinydocy-stop.1.<share id>.<owner token>` (`lib/sharing/stop-key.ts`): never a URL, read strictly. Manage sharing › Save a stop-sharing key… (Copy key, Download key file) records `remotes.stop_key = saved`; a Reset after that makes it `stale`, and Manage sharing offers the new key ("The old stop-sharing key no longer works. Save the new one?" [Save a stop-sharing key…] [Not now]). **Stop a link with a key…** sits in the This browser card; a key for a share this library still holds also makes that document Local again.
 - **Not yet:** joining into the library (`/join`) and the e2e exit test (part 3); the first share doesn't yet set the backup reminder to due (§8.2).
 
+**As built (W10, part 3: joining into the library, 2026-12-06):**
+- **Address.** `lib/sharing/library-join.ts`: `/library/join#id=<share id>&e=<secret>` (or `v=`) while the library is at `/library`; `/join` on the library's own host, where `/library/join` redirects (a redirect keeps the fragment), and the sandbox's `/library/join` redirects to it. `proxy.ts` serves both as the library page with the library's CSP. The secret part is the S1b grammar (`parseLinkFragment`); `id` must be one valid share id.
+- **Handoff.** With the flag on, the `/s/` page shows **Add to My documents** next to **Continue in browser**, which stays as "just look, don't add". The secret goes only into the library URL's fragment.
+- **The library page** reads the fragment once on a join path, clears it from the address bar and history (`history.replaceState`) as soon as it reads it, and asks "Add this live document to My documents?" with the role's line. The title isn't known before the first sync, so the question doesn't name it (unlike §8.1's example). [Add] runs the share client's join; the document opens and syncs live. A bad fragment says the link problem copy; a join that fails says why (`joinFailure`).
+- **A joined document** has no owner secret: its chip has no Manage sharing and no stop-sharing key.
+- **Exit test.** `tests/e2e/library-share.spec.ts` (share, join in a second browser, edit both ways, stop sharing; the guest ends with its copy). It runs in the `chromium` project, because the `library` project is a Bun harness without Next.js or Hocus; CI's e2e build sets `NEXT_PUBLIC_LIBRARY_SHARING=1`.
+
 ### 8.1 Flow
 
 - **The same as desktop plan §5.4.** The difference: the consent dialog is a `components/ui` `Dialog` in the page, because there's no main process.

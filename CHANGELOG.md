@@ -9,6 +9,28 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: add a live share to My documents (#478)
+
+#### Added
+
+- **Add to My documents** on the `/s/` page, next to Continue in browser,
+  behind `NEXT_PUBLIC_LIBRARY_SHARING` (off by default). It opens the
+  library's join address, `/library/join` (`/join` on the library's own
+  host), with the share in the URL fragment only. The library clears the
+  fragment from the address bar and history as soon as it reads it, asks
+  before it stores anything, then opens the document syncing live.
+- **W10's exit test** (`tests/e2e/library-share.spec.ts`): share from My
+  documents, join in a second browser, edit both ways, stop sharing. It
+  runs in the chromium project; CI's e2e build turns the flag on.
+- A joined document's sharing chip has no Manage sharing: only the owner
+  can stop or reset the link.
+
+#### Deploy
+
+Nothing to do: the flag is off. When `LIBRARY_HOST` is set, add the
+library's origin to `HOCUS_SHARE_ORIGINS` and `HOCUS_ALLOWED_ORIGINS` (deploy
+runbook, Production feature flags).
+
 ### Added: share live from My documents (#473)
 
 #### Added
