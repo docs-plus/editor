@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: an edit inside a table under a long rowspan lands at once (#465)
+
+#### Fixed
+
+- **An edit inside a table under a long rowspan took about a second.**
+  Every edit in a table gives it a new node, which prosemirror-tables maps
+  again (`TableMap`). Once a table had a rowspan, its `findWidth` rescanned
+  every earlier row for each row, so the time grew with the square of the
+  row count: at 14,000 rows under one cell, 1.1 s per keystroke in Chromium
+  and 1.0 s in Firefox. Firefox paid it again when the table first showed.
+  `patches/prosemirror-tables@1.8.5.patch` keeps a running sum of the
+  columns that spans carry into each row instead: 22–31 ms per keystroke
+  in both engines (#431). The width it finds is unchanged for whole-number
+  spans; a unit test checks it against the stock function on 500 random
+  tables. Reported upstream as ProseMirror/prosemirror-tables#347; drop the
+  patch once a release fixes it.
+- `tests/unit/ci/prosemirror-tables-patch.test.ts` fails if prosemirror-tables
+  moves off 1.8.5 (it comes in through `@tiptap/pm`'s `^1.8.5`), so a lockfile
+  refresh drops or re-makes the patch instead of leaving it behind.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
