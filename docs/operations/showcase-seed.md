@@ -36,27 +36,33 @@ What the sandbox can't show yet, and what the command does instead:
 | Content feature | In the sandbox |
 | --- | --- |
 | Links to other showcase documents | Written as `<site>/?doc=<id>#<heading data-toc-id>`. Opening one switches to that tab and lands on the heading (#497). |
-| Smart chips (`docChip`) | Library-only: the sandbox's Hocus refuses them. Each chip becomes its label as linked text pointing at the same target. The summary counts them. |
-| Comment threads | Sandbox documents may hold only the editor's content (`ALLOWED_ROOTS.sandbox`), and the sandbox doesn't mount comments. Threads are built and anchored on a copy to check the content, and are not written. |
+| Smart chips (`docChip`) | Library-only: the sandbox's Hocus refuses them. Each chip becomes its label as linked text pointing at the same target. The summary counts them. **The demo shows no chips.** |
+| Comment threads | Sandbox documents may hold only the editor's content (`ALLOWED_ROOTS.sandbox`), and the sandbox doesn't mount comments. Threads are built and anchored on a copy to check the content, and are not written. **The demo shows no comments.** |
+| Mermaid source panes | Whether a diagram's source is folded is each browser's own choice (`localStorage`, keyed by the source), not part of the document, so the seed can't fold them. In an editable document every source starts open until a viewer folds it. Fold them by hand before recording a demo. |
 
 ## Media
 
 Every embed and media file the showcase shows is listed, with its
-licence, in `lib/showcase/content/media.ts`. The content test refuses any
-other src. Each embed was checked against the platform's public oEmbed
-endpoint on 2026-12-06.
+licence and where that licence is stated, in
+`lib/showcase/content/media.ts`. The content test refuses any other src.
+Each embed answered the platform's public oEmbed endpoint on 2026-12-06.
 
 | Where | Kind | Media | Licence |
 | --- | --- | --- | --- |
 | Launch plan, Launch film | YouTube | [Sintel](https://www.youtube.com/watch?v=eRsGyueVLvQ), Blender Foundation | CC BY 3.0 |
 | Launch plan, Launch film | Vimeo | [Big Buck Bunny](https://vimeo.com/1084537), Blender Foundation | CC BY 3.0 |
 | Launch plan, Launch film | Spotify | [“Somewhere Sunny”](https://open.spotify.com/track/0LrHzQHk5gYGbMsoVbKDuS), Kevin MacLeod | CC BY 4.0 |
-| Weekly sync, Community | SoundCloud | [“Ocean Waves Crashing”](https://soundcloud.com/luftrum-1/ocean-waves-crashing), Luftrum | CC BY 3.0 |
+| Weekly sync, Community | SoundCloud | [“Home Was You”](https://soundcloud.com/scottbuckley/home-was-you-cc-by), Scott Buckley | CC BY 4.0 (SoundCloud's licence field and [the composer's library](https://www.scottbuckley.com.au/library/home-was-you/)); the artwork carries no logo |
 | Roadmap, How people find a walk | X | [The post X's developer docs embed](https://x.com/Interior/status/463440424141459456), U.S. Department of the Interior | U.S. government work |
-| Product spec, During a walk | Video | `/showcase/dawn-to-dusk.mp4`, generated, wrapped right | CC0 |
+| Product spec, During a walk | Image | `/playground/welcome.png`, the Playground's own illustration, resized and wrapped left | MIT, the repository's licence |
 | Product spec, During a walk | Audio | `/showcase/arrival-chime.mp3`, generated | CC0 |
+| Product spec, What the walk card shows | Video | `/showcase/dawn-to-dusk.mp4`, generated, wrapped right | CC0 |
 
 - **Captions credit each work** (title, author, licence), as CC BY asks.
+- **The X post** is the example in X's own oEmbed documentation, a U.S.
+  government work. Its player doesn't need X's oEmbed endpoint: when that
+  fails, the editor builds the post's quote itself and X's `widgets.js`
+  renders it.
 - **Loom is left out.** Loom has no licence field, and its own public
   videos are product promotion.
 - **Bundled files** live in `public/showcase/` and are written as
@@ -98,7 +104,8 @@ e2e servers are, `--interval-ms 0` is fine.
 | `--interval-ms <n>` | `5000` | Pause between connections. |
 | `--dry-run` | off | Build, check and print the plan. Writes nothing and connects to nothing. |
 | `--reset` | off | Also move the showcase tabs back to right after Playground, in story order. |
-| `--yes-remote` | off | Required for any target or `--http` that isn't localhost. |
+| `--yes-remote` | off | Required to write to any target or `--http` that isn't localhost. A `--dry-run` connects to nothing and doesn't need it. |
+| `--print-ids` | off | Print the `PURGE_KEEP_DOCUMENTS` line for `--namespace` and exit. Needs no other option. |
 
 Exit codes: `0` done, `1` the plan was refused or the server refused a
 step, `2` bad options.
@@ -111,7 +118,9 @@ step, `2` bad options.
    bun run seed:showcase --target wss://ws.tiny.docs.plus --http https://tiny.docs.plus --dry-run
    ```
 
-   Read the plan: ids, sizes, link and chip counts.
+   Read the plan: ids, sizes, link and chip counts, and the
+   `PURGE_KEEP_DOCUMENTS` line (see "Retention"). A dry run connects to
+   nothing, so it needs no `--yes-remote`.
 2. **Origin.** Hocus refuses sockets whose `Origin` isn't in
    `HOCUS_ALLOWED_ORIGINS`. The command sends the `--http` origin, which
    is what a visitor's browser sends. Pass `--origin` only when the site
@@ -147,12 +156,30 @@ tombstoned and can never come back (`TOMBSTONE_RETENTION_DAYS`). The
 command would stop with `document_deleted`. Re-run instead, or seed a
 fresh set under another `--namespace`.
 
-**Retention.** Like every sandbox document, a showcase document that
-nobody edits for `RETENTION_DAYS` (30 by default) is purged and
-tombstoned. A re-run with unchanged content writes nothing, so it doesn't
-count as an edit. To keep a long-lived demo, raise `RETENTION_DAYS` on
-that server, or re-seed under a new `--namespace` once the old one is
-gone.
+## Retention
+
+The daily purge (`editor-purge`) deletes and tombstones every sandbox
+document nobody has edited for `RETENTION_DAYS` (30). Opening a document
+doesn't count, and a re-run with unchanged content writes nothing, so
+without help the showcase would be purged about 30 days after it is
+seeded, and its names blocked for `TOMBSTONE_RETENTION_DAYS` (90).
+
+`PURGE_KEEP_DOCUMENTS` prevents that. It is a comma-separated list of
+exact document names that the purge never deletes or tombstones, whether
+idle or closed past the restore window (a kept document that was closed
+only loses its closure, so a re-run lists it again). Only exact names
+count, never prefixes or patterns, so a visitor can't escape retention by
+choosing a name. Entries that aren't valid document names, or past the
+first 64, are ignored and logged (`retention_purge_keep_ignored`). Each
+run logs the kept documents it skipped (`keptCount`, `keptNames`).
+
+- **Production** keeps the default `showcase` namespace: the eight ids are
+  in `editor-purge`'s env in `ecosystem.config.cjs`, and a unit test checks
+  they match the seed. The deploy applies them (`startOrRestart
+  --update-env`).
+- **Another namespace or server:** print its line with
+  `bun run seed:showcase --print-ids --namespace <name>` (a `--dry-run`
+  prints it too) and set it in that server's `editor-purge` env.
 
 ## When it stops
 
