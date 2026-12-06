@@ -262,6 +262,48 @@ working; this is a compatibility guarantee, not a rollback procedure: see
   (`deploy/production.env`) and `HOCUS_COMMENTS=on`. Library comments show
   once My documents is on.
 
+### Changed: desktop sharing on by default in release builds (#469)
+
+#### Changed
+
+- **Desktop: live sharing is on in release builds.** P4.4b (the sync driver
+  and the upload) and P4.4d (images) have merged, so Share, Join, Copy link
+  and Manage sharing no longer need `TINYDOCY_SHARING=1` in a release build.
+  They go through the one production pair: the server
+  `wss://ws.tiny.docs.plus`, with links that name `tiny.docs.plus`. A
+  release build with any other sync server still has sharing off.
+  - `TINYDOCY_SHARING=0` turns sharing off on one machine.
+  - Test builds and dev runs still share only with `TINYDOCY_SHARING=1`,
+    so they never reach production unasked (`sharingOn`,
+    `desktop/main/share-endpoint.ts`).
+- **Opening a document no longer contacts the server.** `share.info`
+  asked `/api/info` each time a document window opened, so with sharing on
+  every Local document would have reached the server. It now answers from
+  main with no request (plan Goal 1). Only Share asks `/api/info`. If
+  Share finds sharing off on the server, the reason shows beside the button,
+  which stays pressable: each press asks again, so Share recovers once the
+  server's switch is back on, with no restart. The reply no longer carries
+  `maxDocBytes`; nothing read it.
+
+#### Fixed
+
+- **Desktop live documents could not connect to production.** A live
+  document's socket opens from the app's window with
+  `Origin: app://tinydocy`, which production's `HOCUS_ALLOWED_ORIGINS`
+  refused at the upgrade. `ecosystem.config.cjs` now allows it beside
+  `https://tiny.docs.plus`, and `deploy-config.test.ts` checks both.
+
+#### Deploy
+
+- Restart Hocus with `--update-env` (the deploy does this) so
+  `HOCUS_ALLOWED_ORIGINS` includes `app://tinydocy`. The web is unchanged.
+- **Before the first desktop release with sharing on:**
+  - The desktop privacy text needs its shared-documents section
+    (`docs/operations/privacy-desktop-draft.md`, open item 5).
+  - `HOCUS_ASSETS` is `readonly` in production, so a document with images
+    can't be shared from the desktop until the owner turns it `on`.
+  - See "Live sharing" in `docs/operations/desktop-release-runbook.md`.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.

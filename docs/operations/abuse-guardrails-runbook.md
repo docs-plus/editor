@@ -40,8 +40,9 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   any document auth; rejected upgrades get HTTP 429/503
 - `HOCUS_AUTH_TIMEOUT_MS=10000`: sockets that send nothing are closed (4408)
 - `HOCUS_ALLOWED_ORIGINS` (comma list; `ecosystem.config.cjs` sets
-  `https://tiny.docs.plus`): browser origins allowed to open sockets. Clients without
-  an `Origin` header (load tests, scripts) are allowed.
+  `https://tiny.docs.plus,app://tinydocy`): browser origins allowed to open sockets.
+  `app://tinydocy` is the desktop app's window, which opens a live shared document's
+  socket. Clients without an `Origin` header (load tests, scripts) are allowed.
 - `HOCUS_HOST=0.0.0.0`: bind address. Set it to the address the reverse proxy reaches
   (for example the Docker bridge IP) so the firewall is not the only boundary.
 - `RATE_LIMIT_MAX_KEYS=50000`: per-limiter key cap; new keys fail closed when full.
