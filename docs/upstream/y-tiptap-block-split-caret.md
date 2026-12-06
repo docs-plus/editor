@@ -104,10 +104,11 @@ occurrence, so with another paragraph holding the caret block's old text
 (`quickbrown` / `middle` / `quickbrown`), it finds that paragraph once the
 caret's block is split or joined, and the caret jumps there. A moved
 block is always a new node (its Yjs type is new), so a block the recovery
-finds outside the run that is the same node object in both documents (the
-old document's top-level block at the same index, or shifted by the number
-of blocks the change added) is only a duplicate. That match is dropped
-(`unchangedElsewhere`), and the edit mapping decides.
+finds outside the run that is the same node object in both documents (any
+of the old document's other top-level blocks, looked up by identity, since
+one update can add or remove blocks on both sides of it) is only a
+duplicate. That match is dropped (`unchangedElsewhere`), and the edit
+mapping decides.
 
 A remote keystroke in the caret's own block keeps its neighbours. It costs
 four neighbour lookups and nothing more. A split or join reads both runs'

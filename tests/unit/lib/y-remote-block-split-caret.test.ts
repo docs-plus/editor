@@ -284,6 +284,32 @@ describe("another block with your paragraph's text", () => {
     }
   });
 
+  it("keeps your caret in your paragraph when the same update adds a block after the other", () => {
+    // One update (offline edits syncing, a batch) splits your paragraph and
+    // adds a block at the end: the other paragraph shifts by one place, not
+    // by the two the change added, so only its identity finds it.
+    const got = afterRemote(
+      [...quick, paragraph("quickbrown"), paragraph("tail")],
+      BODY + 7,
+      (b) =>
+        b.editor
+          .chain()
+          .command(({ tr }) => {
+            tr.split(BODY + 2);
+            tr.insert(
+              tr.doc.content.size,
+              b.editor.schema.nodes.paragraph.create(
+                null,
+                b.editor.schema.text("after0"),
+              ),
+            );
+            return true;
+          })
+          .run(),
+    );
+    expect(got).toBe("qu§ickbr!own§middle§quickbrown§tail§after0");
+  });
+
   it("keeps your caret in your paragraph through a paste before it", () => {
     expect(
       afterRemote([...quick, paragraph("quickbrown")], BODY + 7, (b) =>

@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435f8759541 100644
+index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..e71798b5e55db7e255746eaca225fcfd95657c2e 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -576,7 +576,7 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
@@ -11,7 +11,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  	if (resolvedAbs === null) return false;
  	const $old = oldDoc.resolve(oldAbs);
  	const $new = newDoc.resolve(resolvedAbs);
-@@ -587,17 +587,516 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -587,17 +587,517 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
  	const bothAtStart = $old.parentOffset === 0 && $new.parentOffset === 0;
  	const suspicious = $old.parentOffset !== $new.parentOffset || $old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs);
  	if (bothAtStart || suspicious) {
@@ -479,16 +479,17 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
 +};
 +/**
 + * Whether `pos` in `newDoc` is in a top-level block that `oldDoc` holds
-+ * too, at the same index or shifted by the blocks the change added, other
-+ * than the one `$old` was in. y-tiptap makes a new node for every block a
-+ * change touches (a moved block too), so this block is unchanged and only
-+ * has the old block's text: another paragraph with the same text.
++ * too (the same node object, at any index), other than the one `$old` was
++ * in. y-tiptap makes a new node for every block a change touches (a moved
++ * block too), so this block is unchanged and only has the old block's
++ * text: another paragraph with the same text. Looked up by identity among
++ * all old blocks, since one update can add or remove blocks on both sides
++ * of it; this runs only after upstream's lookup read every block's text.
 + */
 +const unchangedElsewhere = (newDoc, oldDoc, $old, pos) => {
-+	const index = newDoc.resolve(pos).index(0);
-+	const node = newDoc.child(index);
-+	const shift = newDoc.childCount - oldDoc.childCount;
-+	for (const at of [index, index - shift]) if (at !== $old.index(0) && at >= 0 && at < oldDoc.childCount && oldDoc.child(at) === node) return true;
++	const node = newDoc.child(newDoc.resolve(pos).index(0));
++	if (node === oldDoc.child($old.index(0))) return false;
++	for (let i = 0; i < oldDoc.childCount; i++) if (oldDoc.child(i) === node) return true;
 +	return false;
 +};
 +/**
@@ -532,7 +533,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  	return recovered !== null ? recovered : resolved;
  };
  const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
-@@ -615,8 +1114,10 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -615,8 +1115,10 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
  			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
  			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
  			if (oldDoc != null) {
@@ -545,7 +546,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  			}
  			if (anchor === null) anchor = head;
  			if (head === null) head = anchor;
-@@ -758,22 +1259,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
+@@ -758,22 +1260,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
  	}
  };
  //#endregion
@@ -568,7 +569,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  //#region src/lib/utils/conversion/createNodeFromYElement.ts
  const isAbsentFromSnapshots = (type, snapshot, prevSnapshot) => snapshot !== void 0 && prevSnapshot !== void 0 && type._item !== null && !isVisible(type._item, snapshot) && !isVisible(type._item, prevSnapshot);
  const getSnapshotChildren = (el, snapshot, prevSnapshot, contentSnapshot) => {
-@@ -812,8 +1297,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+@@ -812,8 +1298,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
  			return;
  		}
  		if (!(type instanceof yjs.XmlText)) return;
@@ -577,7 +578,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1119,6 +1602,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1119,6 +1603,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -836,7 +837,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1139,6 +1874,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1139,6 +1875,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  	const pChildren = normalizePNodeContent(pNode);
  	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
@@ -844,7 +845,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  	const yChildCnt = yChildren.length;
  	const minCnt = lib0_math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1250,7 +1986,6 @@ var ProsemirrorBinding = class {
+@@ -1250,7 +1987,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -852,7 +853,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1260,9 +1995,6 @@ var ProsemirrorBinding = class {
+@@ -1260,9 +1996,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -862,7 +863,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1321,7 +2053,6 @@ var ProsemirrorBinding = class {
+@@ -1321,7 +2054,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -870,7 +871,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof yjs.XmlElement)) throw lib0_error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1331,7 +2062,6 @@ var ProsemirrorBinding = class {
+@@ -1331,7 +2063,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -878,7 +879,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1430,8 +2160,7 @@ var ProsemirrorBinding = class {
+@@ -1430,8 +2161,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -888,7 +889,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1549,7 +2278,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1549,7 +2279,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
@@ -898,7 +899,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..299745d29a0646a68d6f62fe2053d435
  				pluginState.isUndoRedoOperation = change !== void 0 && !!change.isChangeOrigin && !!change.isUndoRedoOperation;
  				if (binding.prosemirrorView === null || change === void 0 || change.snapshot == null && change.prevSnapshot == null) return pluginState;
 diff --git a/dist/index.js b/dist/index.js
-index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f270680498dd30 100644
+index 186b363b7d87eb2e935882ca3b72919378df1041..839015d3c1ed81068ab49f09ef8974966962beb3 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -543,7 +543,7 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
@@ -910,7 +911,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  	if (resolvedAbs === null) return false;
  	const $old = oldDoc.resolve(oldAbs);
  	const $new = newDoc.resolve(resolvedAbs);
-@@ -554,17 +554,516 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -554,17 +554,517 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
  	const bothAtStart = $old.parentOffset === 0 && $new.parentOffset === 0;
  	const suspicious = $old.parentOffset !== $new.parentOffset || $old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs);
  	if (bothAtStart || suspicious) {
@@ -1378,16 +1379,17 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
 +};
 +/**
 + * Whether `pos` in `newDoc` is in a top-level block that `oldDoc` holds
-+ * too, at the same index or shifted by the blocks the change added, other
-+ * than the one `$old` was in. y-tiptap makes a new node for every block a
-+ * change touches (a moved block too), so this block is unchanged and only
-+ * has the old block's text: another paragraph with the same text.
++ * too (the same node object, at any index), other than the one `$old` was
++ * in. y-tiptap makes a new node for every block a change touches (a moved
++ * block too), so this block is unchanged and only has the old block's
++ * text: another paragraph with the same text. Looked up by identity among
++ * all old blocks, since one update can add or remove blocks on both sides
++ * of it; this runs only after upstream's lookup read every block's text.
 + */
 +const unchangedElsewhere = (newDoc, oldDoc, $old, pos) => {
-+	const index = newDoc.resolve(pos).index(0);
-+	const node = newDoc.child(index);
-+	const shift = newDoc.childCount - oldDoc.childCount;
-+	for (const at of [index, index - shift]) if (at !== $old.index(0) && at >= 0 && at < oldDoc.childCount && oldDoc.child(at) === node) return true;
++	const node = newDoc.child(newDoc.resolve(pos).index(0));
++	if (node === oldDoc.child($old.index(0))) return false;
++	for (let i = 0; i < oldDoc.childCount; i++) if (oldDoc.child(i) === node) return true;
 +	return false;
 +};
 +/**
@@ -1431,7 +1433,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  	return recovered !== null ? recovered : resolved;
  };
  const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
-@@ -582,8 +1081,10 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -582,8 +1082,10 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
  			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
  			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
  			if (oldDoc != null) {
@@ -1444,7 +1446,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  			}
  			if (anchor === null) anchor = head;
  			if (head === null) head = anchor;
-@@ -725,22 +1226,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
+@@ -725,22 +1227,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
  	}
  };
  //#endregion
@@ -1467,7 +1469,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  //#region src/lib/utils/conversion/createNodeFromYElement.ts
  const isAbsentFromSnapshots = (type, snapshot, prevSnapshot) => snapshot !== void 0 && prevSnapshot !== void 0 && type._item !== null && !isVisible(type._item, snapshot) && !isVisible(type._item, prevSnapshot);
  const getSnapshotChildren = (el, snapshot, prevSnapshot, contentSnapshot) => {
-@@ -779,8 +1264,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+@@ -779,8 +1265,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
  			return;
  		}
  		if (!(type instanceof Y.XmlText)) return;
@@ -1476,7 +1478,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1086,6 +1569,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1086,6 +1570,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -1735,7 +1737,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1106,6 +1841,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1106,6 +1842,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  	const pChildren = normalizePNodeContent(pNode);
  	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
@@ -1743,7 +1745,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  	const yChildCnt = yChildren.length;
  	const minCnt = math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1217,7 +1953,6 @@ var ProsemirrorBinding = class {
+@@ -1217,7 +1954,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -1751,7 +1753,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1227,9 +1962,6 @@ var ProsemirrorBinding = class {
+@@ -1227,9 +1963,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -1761,7 +1763,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1288,7 +2020,6 @@ var ProsemirrorBinding = class {
+@@ -1288,7 +2021,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -1769,7 +1771,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof Y.XmlElement)) throw error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1298,7 +2029,6 @@ var ProsemirrorBinding = class {
+@@ -1298,7 +2030,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -1777,7 +1779,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1397,8 +2127,7 @@ var ProsemirrorBinding = class {
+@@ -1397,8 +2128,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -1787,7 +1789,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..08b2de7619bc30453fc965a620f27068
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1516,7 +2245,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1516,7 +2246,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
