@@ -6,6 +6,9 @@ import { describe, expect, it } from "bun:test";
 
 import { libraryOriginProblem } from "@/lib/library/origin-guards";
 
+/** The build's sync server, which sharing needs. */
+const HOCUS = { NEXT_PUBLIC_HOCUS_URL: "wss://ws.tiny.docs.plus" };
+
 describe("libraryOriginProblem", () => {
   it("passes a build with both flags off", () => {
     expect(libraryOriginProblem({})).toBeNull();
@@ -22,6 +25,7 @@ describe("libraryOriginProblem", () => {
       libraryOriginProblem({
         NEXT_PUBLIC_LIBRARY: "1",
         NEXT_PUBLIC_LIBRARY_SHARING: "1",
+        ...HOCUS,
         LIBRARY_HOST: "my.tiny.docs.plus",
       }),
     ).toBeNull();
@@ -32,6 +36,7 @@ describe("libraryOriginProblem", () => {
       NEXT_PUBLIC_LIBRARY: "1",
       LIBRARY_ALLOW_SHARED_ORIGIN: "1",
       NEXT_PUBLIC_LIBRARY_SHARING: "1",
+      ...HOCUS,
     });
     expect(problem).toContain("LIBRARY_SHARING_ALLOW_SHARED_ORIGIN=1");
     expect(
@@ -39,7 +44,33 @@ describe("libraryOriginProblem", () => {
         NEXT_PUBLIC_LIBRARY: "1",
         LIBRARY_ALLOW_SHARED_ORIGIN: "1",
         NEXT_PUBLIC_LIBRARY_SHARING: "1",
+        ...HOCUS,
         LIBRARY_SHARING_ALLOW_SHARED_ORIGIN: "1",
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses sharing without the build's sync server, even on its own host", () => {
+    for (const url of [
+      undefined,
+      "",
+      "  ",
+      "https://ws.tiny.docs.plus",
+      "nope",
+    ])
+      expect(
+        libraryOriginProblem({
+          NEXT_PUBLIC_LIBRARY: "1",
+          NEXT_PUBLIC_LIBRARY_SHARING: "1",
+          LIBRARY_HOST: "my.tiny.docs.plus",
+          NEXT_PUBLIC_HOCUS_URL: url,
+        }),
+      ).toContain("NEXT_PUBLIC_HOCUS_URL");
+    // The library alone doesn't need it.
+    expect(
+      libraryOriginProblem({
+        NEXT_PUBLIC_LIBRARY: "1",
+        LIBRARY_HOST: "my.tiny.docs.plus",
       }),
     ).toBeNull();
   });
@@ -55,6 +86,7 @@ describe("libraryOriginProblem", () => {
     expect(
       libraryOriginProblem({
         NEXT_PUBLIC_LIBRARY_SHARING: "1",
+        ...HOCUS,
         LIBRARY_SHARING_ALLOW_SHARED_ORIGIN: "true",
       }),
     ).not.toBeNull();

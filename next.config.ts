@@ -212,6 +212,7 @@ function assertLibraryOrigin(): void {
     LIBRARY_ALLOW_SHARED_ORIGIN: env.LIBRARY_ALLOW_SHARED_ORIGIN,
     LIBRARY_SHARING_ALLOW_SHARED_ORIGIN:
       env.LIBRARY_SHARING_ALLOW_SHARED_ORIGIN,
+    NEXT_PUBLIC_HOCUS_URL: env.NEXT_PUBLIC_HOCUS_URL,
   });
   if (problem) throw new Error(problem);
 }
