@@ -11,7 +11,6 @@
 import { type CDPSession, expect, type Page, test } from "@playwright/test";
 
 import { openToolbarTestDoc, setTheme } from "./helpers/a11y";
-import { lookMarker } from "./helpers/look";
 
 const PHONE = { width: 390, height: 844 };
 const KEYBOARD = 300;
