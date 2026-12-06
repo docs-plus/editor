@@ -283,11 +283,12 @@ Search logs for these JSON event names:
     block); over live offline edits it is still a squat. Deleted content
     over a live map entry (an attribute) is no squat either when the same
     frame deletes that entry and holds an entry at the same key, written
-    from the same state under a higher client id, which Yjs keeps as the
-    value (#444): two windows setting a title's id at once, merged into
-    one broadcast. The entry ends overwritten on every side, as any
-    collaborator's overwrite leaves it; text and list items are still
-    checked in full.
+    from the same state under a higher client id (#444): two windows
+    setting a title's id at once, merged into one broadcast. The frame's
+    delete of the entry is what keeps every side converged, whatever the
+    other entry becomes; the higher id only narrows the exemption, so the
+    delete-set check must stay. Text and list items are still checked in
+    full.
   - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
     struct carries no placement or content, so a plant needs only the
     person's id and next clock. Hocus ends up holding their clocks

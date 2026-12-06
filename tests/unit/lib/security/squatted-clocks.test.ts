@@ -2451,6 +2451,46 @@ describe("a concurrent attribute write that wins over the session's (#444)", () 
     });
   });
 
+  it("still a squat when the other item is the first text in the value Bob overwrote (#459 review)", () => {
+    // A root map key holds an empty `Y.Text` P, and Bob overwrites the key:
+    // his entry's origin is P. Text inserted first into P has P as its
+    // parent and no origin: another anchor, which once shared P's index key.
+    const base = new Y.Doc();
+    base.clientID = NOBODY;
+    base.getMap("m").set("k", new Y.Text());
+    const bob = clientOf(BOB, Y.encodeStateAsUpdate(base));
+    bob.getMap("m").set("k", "bob");
+    const p = bobEntry(bob).origin as Y.ID;
+    expect(p.client).toBe(NOBODY);
+    const plant = encodeUpdate(
+      [
+        {
+          client: BOB,
+          clock: 0,
+          structs: [
+            { kind: "item", origin: p, content: { k: "deleted", len: 1 } },
+          ],
+        },
+        {
+          client: WINNER,
+          clock: 0,
+          structs: [
+            {
+              kind: "item",
+              parent: { client: p.client, clock: p.clock },
+              content: { k: "string", s: "y" },
+            },
+          ],
+        },
+      ],
+      [{ client: BOB, ranges: [[0, 1]] }],
+    );
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+
   it("still a squat for text: only a map entry is overwritten", () => {
     const bob = clientOf(BOB, fuzzBase());
     paragraphText(bob).insert(0, "x");

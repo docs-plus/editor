@@ -274,12 +274,17 @@ function frameOf({ structs, ds }: DecodedUpdate): Frame {
   return { ds, collected, items };
 }
 
-/** One string per anchor that {@link sameAnchor} takes as the same. */
+/**
+ * One string per anchor that {@link sameAnchor} takes as the same. The two
+ * forms are tagged: an entry written from a previous value P (origin P) and
+ * the first item in a type whose item is P (parent P) are other anchors.
+ */
 function anchorKey({ origin, right, parent, sub }: Anchor): string {
   const id = (at: Y.ID | null) => (at ? [at.client, at.clock] : null);
   if (origin !== null || right !== null)
-    return JSON.stringify([id(origin), id(right)]);
+    return JSON.stringify(["o", id(origin), id(right)]);
   return JSON.stringify([
+    "p",
     typeof parent === "string" ? parent : id(parent),
     sub,
   ]);
@@ -288,9 +293,11 @@ function anchorKey({ origin, right, parent, sub }: Anchor): string {
 /**
  * Whether `frame` overwrites `own`, a live map entry (an attribute): it
  * deletes it, and holds an entry at the same key written from the same
- * state under a higher client id, which Yjs keeps as the key's value. So
- * `own` is no longer the value however the frame applies, and its content
- * is gone for everyone, as an ordinary overwrite would leave it.
+ * state under a higher client id. The delete is what makes this safe: the
+ * frame deletes `own` everywhere, so it converges whatever the other entry
+ * becomes (it may itself be collected or deleted in the same frame); the
+ * higher id only narrows the exemption to what a concurrent write that won
+ * looks like. Never drop the delete-set check.
  *
  * The honest case (#444): two windows set a title's id on their first
  * edit at once. The server took the other's entry first, so it collected
