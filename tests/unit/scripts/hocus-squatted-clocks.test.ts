@@ -1074,6 +1074,83 @@ describe("a tab discarded while offline, against a real Hocus (#442)", () => {
   );
 
   it(
+    "a plant at A's offline clocks is re-issued when a second tab restored A's copy and connected first (#472 review 3)",
+    async () => {
+      const backend = offline.createMemoryBackend();
+      const shared = new FakeLocks();
+      const lockA = tabLocks(shared);
+      deviceStore = new offline.LocalDocStore(backend, "ws.test");
+      setLocks(lockA.view);
+      try {
+        const a = await bobSession();
+        const before = a.bob.clientID;
+        const next = Y.getState(a.bob.store, before);
+        await a.sessions.flushAllLocalCopies(true);
+        a.socket.disconnect();
+        await waitFor(
+          () => a.socket.status === WebSocketStatus.Disconnected,
+          "A offline",
+        );
+        paragraphText(a.bob).insert(9, "b");
+        paragraphText(a.bob).insert(10, "c");
+        await a.sessions.flushAllLocalCopies(true);
+        // The plant, while A is offline.
+        const attacker = await client(a.name);
+        sendRaw(
+          attacker,
+          encodeUpdate([
+            {
+              client: before,
+              clock: next,
+              structs: [
+                {
+                  kind: "item",
+                  origin: { client: before, clock: next - 1 },
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        );
+        await waitFor(
+          () => Y.getState(attacker.document.store, before) === next + 2,
+          "plant applied",
+        );
+        // Tab B: opens the document from the copy (A holds its id) and
+        // connects first. Its step 2 carries nothing of A's id: the server
+        // already holds those clocks (the plant).
+        deviceStore = new offline.LocalDocStore(backend, "ws.test");
+        setLocks(tabLocks(shared).view);
+        const b = await tab(a.name);
+        await waitFor(
+          () =>
+            b.session.provider.isSynced &&
+            !b.session.provider.hasUnsyncedChanges,
+          "B synced",
+        );
+        await Bun.sleep(200);
+        // A reconnects.
+        void a.socket.connect();
+        await waitFor(
+          () =>
+            a.session.provider.isSynced &&
+            !a.session.provider.hasUnsyncedChanges,
+          "A rejoined",
+        );
+        await Bun.sleep(1500);
+        expect(a.bob.clientID).not.toBe(before);
+        expect(text(a.bob)).toBe("some textbc");
+        expect(await stored(a.name)).toBe("some textbc");
+      } finally {
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
     "the next page load re-issues the earlier load's offline text at its first sync",
     async () => {
       deviceStore = new offline.LocalDocStore(

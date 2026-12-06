@@ -3639,6 +3639,111 @@ describe("a reload or a discarded tab while offline (#442)", () => {
     }
   });
 
+  /**
+   * Bob's tab is offline with "bc" saved in the copy (it holds his id's
+   * lock); a second tab opens the document from the copy, which relays his
+   * offline text in its sync step 2. `plant`: deleted content at his
+   * offline clocks "before" the second tab connects, or "racing" its sync
+   * step 2 (after the server's sync step 1 reached it). `peerDeletes`: a
+   * peer deletes "bc" once it landed. Then Bob's tab reconnects.
+   */
+  async function relayed(
+    plant: "before" | "racing" | null,
+    peerDeletes = false,
+  ) {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    const owner = await earlierLoad(h, store, device);
+    if (plant === "before") expect(await h.send(plantAt1())).toBe("ok");
+    const second = new Y.Doc();
+    second.clientID = LATE;
+    const relay = await pageLoad(h, store, device, second);
+    await relay.tab.connect();
+    if (plant === "racing") expect(await h.send(plantAt1())).toBe("ok");
+    expect(await relay.tab.flush()).toBe("ok");
+    expect(text(h.server)).toBe(plant ? "some texta" : "some textabc");
+    if (peerDeletes) {
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(10, 2))),
+      ).toBe("ok");
+    }
+    await owner.tab.connect();
+    expect(await owner.tab.flush()).toBe("ok");
+    const docs = [h.server, h.viewer, owner.tab.doc, second];
+    return {
+      h,
+      owner,
+      docs,
+      done() {
+        relay.discard();
+        owner.discard();
+        forgetSentClocks();
+        h.done();
+      },
+    };
+  }
+
+  it("a second tab that relays the owner's offline text over a plant made before it connected never records it: the owner re-issues", async () => {
+    const run = await relayed("before");
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some textabc");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("a plant racing the relay's sync step 2 reaches the relaying tab before the echo: it records nothing, and the owner re-issues", async () => {
+    const run = await relayed("racing");
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some textabc");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("an honest relay is recorded once echoed: the owner's reconnect re-issues nothing, and a peer's delete of it stays", async () => {
+    const run = await relayed(null, true);
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some texta");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("a session whose writer lock isn't granted writes no record, so a fold can't race it", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    // Every lock as usual but the writers': theirs never come.
+    const pending: LocksLike = {
+      request: ((name: string, ...rest: unknown[]) =>
+        name.startsWith("tinydocy-sent/")
+          ? new Promise<never>(() => {})
+          : (device.request as (...args: unknown[]) => Promise<never>)(
+              name,
+              ...rest,
+            )) as LocksLike["request"],
+    };
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    const bob = clientOf(BOB, fuzzBase());
+    const load = await pageLoad(h, store, pending, bob);
+    try {
+      expect(await load.tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      expect(await load.tab.flush()).toBe("ok");
+      await load.binding.flush(true);
+      expect(sentClockWriters(FUZZ_DOCUMENT).size).toBe(0);
+    } finally {
+      load.discard();
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
   it("a load that never connected records its id at 0: a plant at its offline clocks is re-issued", async () => {
     const h = await hub();
     const device = new FakeLocks();
@@ -3739,23 +3844,23 @@ describe("a reload or a discarded tab while offline (#442)", () => {
     try {
       writeSentClock("doc", 1, 10, 5, 1_000);
       writeSentClock("doc", 1, 11, 3, 2_000);
-      expect(readSentClock("doc", 1, { now: 2_000 })).toBe(5);
+      expect(readSentClock("doc", 1, 2_000)).toBe(5);
       writeSentClock("other/name", 2, 10, 7, 2_000);
-      expect(readSentClock("other/name", 2, { now: 2_000 })).toBe(7);
+      expect(readSentClock("other/name", 2, 2_000)).toBe(7);
       expect([...sentClockWriters("doc")].sort()).toEqual([10, 11]);
       // The id expires only once its newest key is older than the copies:
       // the older writer's higher value never drops out alone.
-      expect(readSentClock("doc", 1, { now: 1_000 + 14 * day })).toBe(5);
-      expect(readSentClock("doc", 1, { now: 2_000 + 14 * day })).toBeNull();
+      expect(readSentClock("doc", 1, 1_000 + 14 * day)).toBe(5);
+      expect(readSentClock("doc", 1, 2_000 + 14 * day)).toBeNull();
       forgetSentClocks(() => true, 1_000 + 14 * day);
-      expect(readSentClock("doc", 1, { now: 2_000 })).toBe(5);
+      expect(readSentClock("doc", 1, 2_000)).toBe(5);
       // A writer that is gone folds into a live one, highest value kept.
       expect([...absorbSentClocks("doc", 10, 11, 3_000)]).toEqual([[1, 5]]);
       expect([...sentClockWriters("doc")]).toEqual([11]);
-      expect(readSentClock("doc", 1, { now: 3_000 })).toBe(5);
+      expect(readSentClock("doc", 1, 3_000)).toBe(5);
       forgetSentClocks((name) => name !== "doc", 3_000);
-      expect(readSentClock("doc", 1, { now: 3_000 })).toBeNull();
-      expect(readSentClock("other/name", 2, { now: 3_000 })).toBe(7);
+      expect(readSentClock("doc", 1, 3_000)).toBeNull();
+      expect(readSentClock("other/name", 2, 3_000)).toBe(7);
       // A malformed record reads as none, and goes.
       localStorage.setItem("tinydocy-sent/3/12/doc", "x");
       expect(readSentClock("doc", 3)).toBeNull();
@@ -3767,16 +3872,31 @@ describe("a reload or a discarded tab while offline (#442)", () => {
   });
 
   it("a write that fails takes the id's whole record, never leaving a lower writer's", () => {
+    const at = 1_000;
     let restore = () => {};
     try {
-      writeSentClock("doc", 1, 10, 3);
-      writeSentClock("doc", 1, 11, 5);
-      restore = interceptStorageWrites(() => {
-        throw new DOMException("full", "QuotaExceededError");
+      writeSentClock("doc", 1, 10, 3, at);
+      writeSentClock("doc", 1, 11, 5, at);
+      // Full until the failed id's keys go: then its tombstone fits.
+      restore = interceptStorageWrites((real, key, value) => {
+        if (key !== "tinydocy-sent/1/0/doc")
+          throw new DOMException("full", "QuotaExceededError");
+        real.setItem(key, value);
       });
-      writeSentClock("doc", 1, 11, 9);
+      writeSentClock("doc", 1, 11, 9, at);
       restore();
-      expect(readSentClock("doc", 1)).toBeNull();
+      expect(readSentClock("doc", 1, at)).toBeNull();
+      // The lower writer can't bring its value back: the id stays dropped
+      // for as long as a copy could name it.
+      writeSentClock("doc", 1, 10, 4, at);
+      expect(localStorage.getItem("tinydocy-sent/1/10/doc")).toBeNull();
+      // Nor does a write that raced the tombstone count.
+      localStorage.setItem("tinydocy-sent/1/12/doc", `4:${at}`);
+      expect(readSentClock("doc", 1, at)).toBeNull();
+      localStorage.removeItem("tinydocy-sent/1/12/doc");
+      const late = at + 14 * 24 * 60 * 60 * 1000;
+      writeSentClock("doc", 1, 10, 4, late);
+      expect(readSentClock("doc", 1, late)).toBe(4);
     } finally {
       restore();
       forgetSentClocks();

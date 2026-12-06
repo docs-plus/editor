@@ -36,7 +36,8 @@ import type { OverlapHint } from "@/lib/sync/overlap-hint";
  * start from what any session on the device recorded sending
  * (`sent-record.ts`, via {@link SentClocks.seed}); without a record they
  * have no bound. Every bound also counts what other tabs recorded sending
- * ({@link SentClocks.others}). Not
+ * ({@link SentClocks.recorded}), the owner as it sends and a tab relaying
+ * the copy's text once the server echoed it ({@link SentClocks.relaying}). Not
  * caught: a plant over frames that were in flight when the socket dropped
  * (they were sent), which still relies on the re-send and its check.
  */
@@ -52,11 +53,17 @@ export class SentClocks {
    */
   onSent: (clients?: readonly number[]) => void = () => {};
   /**
-   * What other sessions on this device recorded sending for `client`
-   * (`sent-record.ts`): another tab that restored the device copy can send
-   * this session's offline text first.
+   * Each id's record on this device (`sent-record.ts`), read in one pass:
+   * every session's (`all`), and every other session's (`others`).
    */
-  others: (client: number) => number | null = () => null;
+  recorded: () => Records = () => ({ all: new Map(), others: new Map() });
+  /** Whether this session owns `client` (`ownsClientId`): it records it as it sends. */
+  owns: (client: number) => boolean = () => true;
+  /**
+   * Told when the server echoed a sync step 2 that relayed ids this
+   * session doesn't own ({@link relaying}): their record rises to these.
+   */
+  onRelayed: (clocks: ReadonlyMap<number, number>) => void = () => {};
 
   constructor(private readonly doc: Y.Doc) {}
 
@@ -109,17 +116,44 @@ export class SentClocks {
    * The bound for the server's sync step 1 being read: what was sent when
    * the connection opened, for its first; everything sent since, for a
    * sync again on the same connection. Raised to what other sessions on
-   * this device recorded sending ({@link others}): text of this session's
-   * that another tab relayed reached the server honestly.
+   * this device recorded sending ({@link recorded}): text of this
+   * session's that another tab relayed reached the server honestly.
    */
-  take(): ReadonlyMap<number, number> {
+  take({ others }: Records = this.recorded()): ReadonlyMap<number, number> {
     const bound = new Map(this.atOpen ?? this.sent);
     this.atOpen = null;
     for (const [client, clock] of bound) {
-      const other = this.others(client);
-      if (other !== null && other > clock) bound.set(client, other);
+      const other = others.get(client);
+      if (other !== undefined && other > clock) bound.set(client, other);
     }
     return bound;
+  }
+
+  /**
+   * The ids this session doesn't own whose text its sync step 2 carries
+   * to the server (`server`, the server's sync step 1), each with the
+   * clock it reaches: another tab's offline text restored from the device
+   * copy. Only where the server holds nothing past the id's record, so the
+   * range the record covers stays unbroken: past it someone else wrote
+   * (a plant at the owner's offline clocks), and recording the relay would
+   * hide that from the owner's check. Counted only once the server echoes
+   * the check after it, and only if no frame naming the id came in before
+   * that (a plant landing while the step 2 was on its way).
+   */
+  relaying(
+    server: ReadonlyMap<number, number>,
+    { all }: Records = this.recorded(),
+  ): Map<number, number> {
+    const relayed = new Map<number, number>();
+    for (const client of this.doc.store.clients.keys()) {
+      if (client === this.doc.clientID || this.owns(client)) continue;
+      const recorded = all.get(client);
+      const state = Y.getState(this.doc.store, client);
+      const held = server.get(client) ?? 0;
+      if (recorded !== undefined && held <= recorded && state > recorded)
+        relayed.set(client, state);
+    }
+    return relayed;
   }
 
   private raise(client: number): void {
@@ -128,6 +162,14 @@ export class SentClocks {
     if (sent === undefined || state > sent) this.sent.set(client, state);
   }
 }
+
+/** Each id's record on this device, read in one pass (`readSentClocks`). */
+export type Records = {
+  /** Every session's. */
+  all: ReadonlyMap<number, number>;
+  /** Every session's but this one's own keys. */
+  others: ReadonlyMap<number, number>;
+};
 
 /** Each session's {@link SentClocks}, by its acknowledged clocks. */
 const bySession = new WeakMap<AcknowledgedClocks, SentClocks>();

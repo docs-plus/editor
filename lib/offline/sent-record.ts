@@ -12,19 +12,24 @@ import { OFFLINE_DOC_MAX_AGE_DAYS } from "@/lib/offline/local-doc-store";
  * queued offline go out when the socket reconnects, after the last save,
  * and another tab can save (or send) a copy holding this one's text before
  * this one saves. So the record is written synchronously, in
- * `localStorage`, whenever a clock can go out, by every session that sends
- * it, the id's owner or not (`deviceClocks` in `acknowledged-clocks.ts`).
+ * `localStorage`, whenever a clock goes out (`deviceClocks` in
+ * `acknowledged-clocks.ts`): by the id's owner as it sends, and by another
+ * tab that relays the id's text from the copy once the server echoed it.
  *
  * One key per id, session ("writer") and document,
  * `tinydocy-sent/<client>/<writer>/<document>` = `<clock>:<written at>`
  * (the numbers first, as names hold "/"): each key has one writer, which
  * only ever raises it, so two tabs never race on a key and a stale lower
  * value can't come back. An id's record is the highest of its writers'.
+ *
  * Removing part of an id's record could leave a lower one standing, which
- * would re-issue landed text, so it goes whole: a write that fails removes
- * every writer's key for that id, and an id expires only once its newest
- * key is older than the copies ({@link OFFLINE_DOC_MAX_AGE_DAYS}).
- * Removing a document's copy, or all of them, removes its records too.
+ * would re-issue landed text, so it goes whole. A write that fails removes
+ * every writer's key for that id and leaves a tombstone (writer 0): the id
+ * reads as unrecorded, and no writer writes it again, until the tombstone
+ * is as old as the copies ({@link OFFLINE_DOC_MAX_AGE_DAYS}), since any
+ * copy that could name the id is gone by then. An id expires only once its
+ * newest key is that old. Removing a document's copy, or all of them,
+ * removes its records too.
  *
  * A writer holds a Web Lock while its session lives (`client-locks.ts`);
  * a page load that takes ids in folds the keys of writers that are gone
@@ -34,6 +39,8 @@ import { OFFLINE_DOC_MAX_AGE_DAYS } from "@/lib/offline/local-doc-store";
 
 const PREFIX = "tinydocy-sent/";
 const MAX_AGE_MS = OFFLINE_DOC_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+/** The writer of a tombstone; sessions' writers are never 0. */
+const DROPPED = 0;
 
 const keyOf = (document: string, client: number, writer: number) =>
   `${PREFIX}${client}/${writer}/${document}`;
@@ -101,44 +108,89 @@ function documentEntries(
   );
 }
 
-/**
- * The highest clock any session (but `except`, a writer) recorded sending
- * for `client` in `document`, or null without a live record.
- */
-export function readSentClock(
+/** Whether `client` in `document` carries a tombstone younger than the copies. */
+function dropped(
+  store: Storage,
   document: string,
   client: number,
-  { now = Date.now(), except }: { now?: number; except?: number } = {},
-): number | null {
-  try {
-    const store = storage();
-    if (!store) return null;
-    const group = documentEntries(store, document, client);
-    if (group.length === 0) return null;
-    if (now - Math.max(...group.map((entry) => entry.at)) >= MAX_AGE_MS)
-      return null;
-    const others = group.filter((entry) => entry.writer !== except);
-    return others.length > 0
-      ? Math.max(...others.map((entry) => entry.clock))
-      : null;
-  } catch {
-    return null;
-  }
+  now: number,
+): boolean {
+  const tombstone = parse(
+    keyOf(document, client, DROPPED),
+    store.getItem(keyOf(document, client, DROPPED)),
+  );
+  return tombstone !== null && now - tombstone.at < MAX_AGE_MS;
 }
 
-/** Removes `client`'s whole record in `document`: never part of it. */
-function dropRecord(store: Storage, document: string, client: number): void {
+/**
+ * Each id's record in `document`, read in one pass: the highest clock any
+ * session recorded (`all`), and any session but `except` (`others`). Ids
+ * expired or dropped are left out.
+ */
+export function readSentClocks(
+  document: string,
+  { now = Date.now(), except }: { now?: number; except?: number } = {},
+): { all: Map<number, number>; others: Map<number, number> } {
+  const all = new Map<number, number>();
+  const others = new Map<number, number>();
+  try {
+    const store = storage();
+    if (!store) return { all, others };
+    const groups = new Map<number, Entry[]>();
+    for (const entry of documentEntries(store, document)) {
+      const group = groups.get(entry.client) ?? [];
+      group.push(entry);
+      groups.set(entry.client, group);
+    }
+    for (const [client, group] of groups) {
+      const newest = Math.max(...group.map((entry) => entry.at));
+      if (now - newest >= MAX_AGE_MS) continue;
+      const tombstone = group.find((entry) => entry.writer === DROPPED);
+      if (tombstone && now - tombstone.at < MAX_AGE_MS) continue;
+      for (const entry of group) {
+        if (entry.writer === DROPPED) continue;
+        all.set(client, Math.max(all.get(client) ?? -1, entry.clock));
+        if (entry.writer !== except)
+          others.set(client, Math.max(others.get(client) ?? -1, entry.clock));
+      }
+    }
+  } catch {
+    // Storage gone: nothing recorded.
+  }
+  return { all, others };
+}
+
+/** The highest clock any session recorded sending for `client` in `document`. */
+export const readSentClock = (
+  document: string,
+  client: number,
+  now = Date.now(),
+): number | null => readSentClocks(document, { now }).all.get(client) ?? null;
+
+/** Removes `client`'s whole record in `document` and leaves a tombstone. */
+function dropRecord(
+  store: Storage,
+  document: string,
+  client: number,
+  now: number,
+): void {
   try {
     for (const entry of documentEntries(store, document, client))
       store.removeItem(entry.key);
   } catch {
     // Storage gone: nothing reads it either.
   }
+  try {
+    // The removal freed room for it.
+    store.setItem(keyOf(document, client, DROPPED), `0:${now}`);
+  } catch {
+    // Without room for even this, other writers may record the id again.
+  }
 }
 
 /**
  * Sets `writer`'s record of `client` in `document` to `clock`. The caller
- * only ever raises it; a write that fails removes the id's whole record.
+ * only ever raises it; a write that fails drops the id's whole record.
  */
 export function writeSentClock(
   document: string,
@@ -151,23 +203,28 @@ export function writeSentClock(
   if (!store) return;
   const key = keyOf(document, client, writer);
   try {
+    if (dropped(store, document, client, now)) return;
     store.setItem(key, `${clock}:${now}`);
   } catch {
-    dropRecord(store, document, client);
     try {
       store.removeItem(key); // Ours, even when its old value was malformed.
     } catch {
       // Storage gone: nothing reads it either.
     }
+    dropRecord(store, document, client, now);
   }
 }
 
-/** The writers with a record in `document`. */
+/** The live sessions' writers with a record in `document`. */
 export function sentClockWriters(document: string): Set<number> {
   const store = storage();
   if (!store) return new Set();
   try {
-    return new Set(documentEntries(store, document).map((e) => e.writer));
+    return new Set(
+      documentEntries(store, document)
+        .map((entry) => entry.writer)
+        .filter((writer) => writer !== DROPPED),
+    );
   } catch {
     return new Set();
   }
@@ -185,7 +242,7 @@ export function absorbSentClocks(
 ): Map<number, number> {
   const absorbed = new Map<number, number>();
   const store = storage();
-  if (!store || from === into) return absorbed;
+  if (!store || from === into || from === DROPPED) return absorbed;
   try {
     const mine = new Map(
       documentEntries(store, document)
@@ -194,9 +251,13 @@ export function absorbSentClocks(
     );
     for (const entry of documentEntries(store, document)) {
       if (entry.writer !== from) continue;
+      if (dropped(store, document, entry.client, now)) {
+        store.removeItem(entry.key);
+        continue;
+      }
       const clock = Math.max(entry.clock, mine.get(entry.client) ?? -1);
       writeSentClock(document, entry.client, into, clock, now);
-      if (store.getItem(keyOf(document, entry.client, into)) === null) continue; // The write failed and took the id's record with it.
+      if (store.getItem(keyOf(document, entry.client, into)) === null) continue; // The write failed and dropped the id's record.
       store.removeItem(entry.key);
       absorbed.set(entry.client, clock);
     }

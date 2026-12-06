@@ -89,16 +89,21 @@ export class ClientLocks {
   /**
    * Holds `writer`'s lock for as long as the session lives
    * (`sent-record.ts`): while it's held, the writer's records are live.
+   * True once held; false when it can't be.
    */
-  holdWriter(writer: number): void {
-    if (!this.locks || this.released) return;
-    holdLock(this.locks, this.writerLock(writer), {}).then(
-      (lock) => {
-        if (lock && this.released) lock.release();
-        else if (lock) this.held.push(lock);
-      },
-      () => {},
-    );
+  async holdWriter(writer: number): Promise<boolean> {
+    if (!this.locks || this.released) return false;
+    try {
+      const lock = await holdLock(this.locks, this.writerLock(writer), {});
+      if (!lock || this.released) {
+        lock?.release();
+        return false;
+      }
+      this.held.push(lock);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**

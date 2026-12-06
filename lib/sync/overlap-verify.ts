@@ -484,6 +484,48 @@ type Hold = {
   timer?: ReturnType<typeof setTimeout>;
 };
 
+/**
+ * Drops from `relay` every id `update` writes under, past what the server
+ * held when the relay began, with items other than this session's: someone
+ * else's frame over the relay's clocks reached the server before the relay
+ * did. The server broadcasts the relay back to its sender too, which
+ * matches item for item.
+ */
+function dropRelayed(doc: Y.Doc, relay: Relay, update: Uint8Array): void {
+  let decoded: DecodedUpdate;
+  try {
+    decoded = Y.decodeUpdate(update);
+  } catch {
+    relay.clocks.clear();
+    return;
+  }
+  let built: Frame | null = null;
+  const frame = () => {
+    built ??= frameOf(decoded);
+    return built;
+  };
+  for (const struct of decoded.structs) {
+    if (!(struct instanceof Y.Item || struct instanceof Y.GC)) continue;
+    const { client, clock } = struct.id;
+    if (!relay.clocks.has(client)) continue;
+    if (clock + struct.length <= (relay.held.get(client) ?? 0)) continue;
+    if (firstForeign(doc, struct, false, frame) !== null)
+      relay.clocks.delete(client);
+  }
+}
+
+/**
+ * Ids this session doesn't own that its sync step 2 relays, until the
+ * check after it is echoed (`SentClocks.relaying`).
+ */
+type Relay = {
+  nonce: string | null;
+  /** The clock each id's relay reaches. */
+  clocks: Map<number, number>;
+  /** The server's sync step 1 the relay answers. */
+  held: ReadonlyMap<number, number>;
+};
+
 /** A sync check sent and not echoed yet (`sync-check.ts`). */
 type Check = {
   nonce: string;
@@ -563,6 +605,7 @@ export function verifyOnSync(
   let unacked: number | null = null;
   /** Holds that timed out in a row, without an echo. */
   let unanswered = 0;
+  let relay: Relay | null = null;
   /**
    * The server refused a frame since the last echo without closing (a
    * read-only connection): the next echo doesn't prove its frames applied.
@@ -640,7 +683,10 @@ export function verifyOnSync(
     counted();
     // A new sync: whatever was held comes again in its sync step 2.
     endHold(false);
-    const bound = sent?.take();
+    relay = null;
+    // One read of the device's records for the whole sync.
+    const records = sent?.recorded();
+    const bound = sent?.take(records);
     let server: Map<number, number>;
     try {
       server = Y.decodeStateVector(payload);
@@ -652,6 +698,11 @@ export function verifyOnSync(
     // and what the server sends over them hits only the given-up id.
     const unsent = bound ? unsentHeld(doc, server, clocks, bound) : [];
     for (const hint of unsent) reissue(hint);
+    const relayed = sent?.relaying(server, records);
+    relay = relayed?.size
+      ? { nonce: null, clocks: relayed, held: server }
+      : null;
+    const relaying = relay;
     const runs = unverifiedRuns(doc, server, clocks);
     const held: Hold | null =
       canHold && runs ? { runs, deletes: null, nonce: null } : null;
@@ -660,10 +711,15 @@ export function verifyOnSync(
     queueMicrotask(() => {
       if (runs && !send(encodeRuns(doc, runs))) {
         if (held && hold === held) endHold(false);
+        if (relay === relaying) relay = null;
         return;
       }
       if (!canHold) return;
       const nonce = sendCheck();
+      if (relaying && relay === relaying) {
+        if (nonce === null) relay = null;
+        else relaying.nonce = nonce;
+      }
       if (!held || hold !== held) return;
       if (nonce === null) return endHold(false);
       held.nonce = nonce;
@@ -680,6 +736,11 @@ export function verifyOnSync(
     const check = checks[index];
     checks = checks.slice(index + 1);
     unanswered = 0;
+    if (relay?.nonce === nonce) {
+      // The relayed text reached the server, and nothing else came first.
+      if (!refused) sent?.onRelayed(relay.clocks);
+      relay = null;
+    }
     if (refused) {
       // Handled, not all applied: acknowledge nothing until a clean echo.
       refused = false;
@@ -731,6 +792,7 @@ export function verifyOnSync(
     if (frame.step !== SYNC_STEP_2 && frame.step !== SYNC_UPDATE) return null;
     // Checked as the server sent it, before Yjs applies any of it.
     checkSquat(frame.payload);
+    if (relay) dropRelayed(doc, relay, frame.payload);
     if (!hold) return null;
     const split = splitDeletes(frame.payload, hold.runs);
     if (!split) return null;
@@ -769,6 +831,7 @@ export function verifyOnSync(
   // from before it must not be answered on the new connection.
   const onClose = () => {
     endHold(false);
+    relay = null;
     checks = [];
     unacked = null;
     refused = false;
