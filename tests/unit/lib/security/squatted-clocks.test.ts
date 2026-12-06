@@ -58,6 +58,7 @@ import {
   unverifiedUpdate,
   verifyOnSync,
 } from "@/lib/sync/overlap-verify";
+import { unsentHeld } from "@/lib/sync/sent-clocks";
 import {
   encodeSyncCheck,
   encodeSyncChecked,
@@ -2729,9 +2730,47 @@ function deletedTextPlant(
 /** Everything but the attacker's emptied paragraph, which stays. */
 const blocks = (doc: Y.Doc) => doc.getXmlFragment("default").toString();
 
+/**
+ * Bob types "Hi " and loses it: `offline`, typed after the socket closed;
+ * otherwise sent on the open socket and lost with it (in flight), which
+ * only the re-send's check can tell from a squat (#442).
+ */
+function typeAndDrop(tab: ReturnType<typeof liveTab>, offline: boolean) {
+  if (offline) tab.disconnect();
+  paragraphText(tab.doc).insert(0, "Hi ");
+  if (!offline) tab.disconnect();
+}
+
 describe("deletes over a reconnect's own unverified clocks (#428)", () => {
   for (const length of [3, 20])
-    it(`deleted text planted at Bob's offline clocks: held, re-issued, nothing lost (${length} clocks)`, async () => {
+    it(`deleted text planted at Bob's offline clocks, in a paragraph of the attacker's own: re-issued at the sync, nothing lost (${length} clocks)`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob);
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        typeAndDrop(tab, true);
+        const { written, deleted } = deletedTextPlant(h.server, BOB, length);
+        expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+
+        // He never sent those clocks (#442): no refusal needed.
+        await tab.connect();
+        expect(bob.clientID).not.toBe(BOB);
+        expect(await tab.flush()).toBe("ok");
+        expect(h.hints).toEqual([]);
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(blocks(bob)).toBe(blocks(h.server));
+        expect(blocks(h.viewer)).toBe(blocks(h.server));
+        expect(compareFreshClient(h.server)).toBe("same");
+      } finally {
+        tab.stop();
+        h.done();
+      }
+    });
+
+  for (const length of [3, 20])
+    it(`deleted text planted over Bob's frames lost in flight: held, re-issued, nothing lost (${length} clocks)`, async () => {
       const h = await hub();
       const bob = clientOf(BOB, fuzzBase());
       const tab = liveTab(h, bob);
@@ -2740,13 +2779,12 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
         paragraphText(bob).insert(9, "a");
         expect(await tab.flush()).toBe("ok");
         expect(tab.acknowledged.get(BOB)).toBe(1);
-        tab.disconnect();
-        paragraphText(bob).insert(0, "Hi ");
+        typeAndDrop(tab, false);
         const { written, deleted } = deletedTextPlant(h.server, BOB, length);
         expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
 
         await tab.connect();
-        // Sync step 2 carried only the delete over his offline clocks.
+        // Sync step 2 carried only the delete over his lost clocks.
         expect(text(bob)).toBe("Hi some texta");
         expect(await tab.flush()).toBe("update_overlap");
         expect(h.hints).toEqual([{ client: BOB, clock: 1 }]);
@@ -2813,8 +2851,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     const tab = liveTab(h, bob);
     try {
       expect(await tab.reconnect()).toBe("ok");
-      tab.disconnect();
-      paragraphText(bob).insert(0, "Hi ");
+      typeAndDrop(tab, false);
       const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
       expect(await h.send(written)).toBe("ok");
       // The server's sync frames go out before the delete lands; its
@@ -2937,8 +2974,7 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     const timers = heldTimers();
     try {
       expect(await tab.reconnect()).toBe("ok");
-      tab.disconnect();
-      paragraphText(bob).insert(0, "Hi ");
+      typeAndDrop(tab, false);
       const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
       expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
       await tab.connect();
@@ -3191,6 +3227,204 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     // A delete set that doesn't reach the held clocks: as it is.
     expect(splitDeletes(update, new Map([[BOB, [6, 9]]]))).toBeNull();
     expect(splitDeletes(update, new Map([[NOBODY, [0, 9]]]))).toBeNull();
+  });
+});
+
+describe("clocks the session never sent (#442)", () => {
+  /** Deleted content at Bob's clock 1 with the anchor he'd type at next. */
+  const predictedPlant = (length: number) =>
+    encodeUpdate([
+      {
+        client: BOB,
+        clock: 1,
+        structs: [
+          {
+            kind: "item",
+            ...predictedAnchor(1),
+            content: { k: "deleted", len: length },
+          },
+        ],
+      },
+    ]);
+
+  for (const queue of [true, false])
+    it(`deleted content with Bob's predicted placement at his offline clocks: re-issued at the sync, nothing lost (${queue ? "queued" : "sync step 2"})`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob, new Map(), { queue });
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        paragraphText(bob).insert(9, "a");
+        expect(await tab.flush()).toBe("ok");
+        expect(tab.acknowledged.get(BOB)).toBe(1);
+        tab.disconnect();
+        // Offline, Bob types on at his caret, where anyone watching his
+        // presence would expect him to.
+        paragraphText(bob).insert(10, "b");
+        paragraphText(bob).insert(11, "c");
+        // The server can't tell the plant from his own repeat.
+        expect(await h.send(predictedPlant(2))).toBe("ok");
+        expect(Y.getState(h.server.store, BOB)).toBe(3);
+
+        // Nothing past clock 1 ever went out: the session re-issues before
+        // its sync step 2, with no refusal and no held delete to apply.
+        await tab.connect();
+        expect(bob.clientID).not.toBe(BOB);
+        expect(await tab.flush()).toBe("ok");
+        expect(h.hints).toEqual([]);
+        expect(h.logged("ws_update_overlap")).toEqual([]);
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("some textabc");
+        expect(blocks(bob)).toBe(blocks(h.server));
+        expect(compareFreshClient(h.server)).toBe("same");
+        expect(tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+
+        paragraphText(bob).insert(12, "d");
+        expect(await tab.flush()).toBe("ok");
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("some textabcd");
+      } finally {
+        tab.stop();
+        h.done();
+      }
+    });
+
+  it("a squat past a frame lost in flight moves that frame too", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      // Sent on the open socket, never handled: lost with it.
+      tab.disconnect();
+      expect(tab.acknowledged.get(BOB) ?? 0).toBe(0);
+      paragraphText(bob).insert(10, "b");
+      // The squat starts where the server's copy of Bob ends, under his
+      // sent frame (with its placement) and over his offline one.
+      const own = bob.store.clients.get(BOB)?.[0] as Y.Item;
+      expect(
+        await h.send(
+          encodeUpdate([
+            {
+              client: BOB,
+              clock: 0,
+              structs: [
+                {
+                  kind: "item",
+                  origin: own.origin as Y.ID,
+                  ...(own.rightOrigin ? { rightOrigin: own.rightOrigin } : {}),
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        ),
+      ).toBe("ok");
+      expect(Y.getState(h.server.store, BOB)).toBe(2);
+
+      await tab.connect();
+      expect(bob.clientID).not.toBe(BOB);
+      expect(await tab.flush()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some textab");
+      expect(compareFreshClient(h.server)).toBe("same");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("frames sent on an earlier connection, and on this one before a re-sync, are never counted as unsent", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { queue: true });
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      // Landed, acknowledgement lost.
+      expect(await tab.flush(1)).toBe("ok");
+      tab.disconnect();
+      paragraphText(bob).insert(10, "b");
+      await tab.connect();
+      expect(bob.clientID).toBe(BOB);
+      // Typed after the open, before the sync is checked.
+      paragraphText(bob).insert(11, "c");
+      expect(await tab.flush()).toBe("ok");
+      // A sync again on the same connection: everything was sent on it.
+      tab.provider.forceSync();
+      expect(await tab.flush()).toBe("ok");
+      expect(bob.clientID).toBe(BOB);
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some textabc");
+      // And a reconnect after it.
+      tab.disconnect();
+      await tab.connect();
+      expect(await tab.flush()).toBe("ok");
+      expect(bob.clientID).toBe(BOB);
+      expect(h.hints).toEqual([]);
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a squat Yjs integrated while Bob was idle came from the server: not counted as unsent later", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      paragraphText(bob).insert(9, "a");
+      expect(await tab.flush()).toBe("ok");
+      expect(tab.acknowledged.get(BOB)).toBe(1);
+      // Past his own clocks, while he's idle: Yjs moves him to a fresh id.
+      const attacker = squatter(BOB, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(
+          captured(attacker, () => paragraphText(attacker).insert(10, "ZZ")),
+        ),
+      ).toBe("ok");
+      expect(bob.clientID).not.toBe(BOB);
+      expect(Y.getState(bob.store, BOB)).toBe(3);
+      tab.disconnect();
+      paragraphText(bob).insert(0, "Hi ");
+      await tab.connect();
+      expect(await tab.flush()).toBe("ok");
+      // His old id is left as it is; the squatter's text stays theirs.
+      expect(tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+      expect(h.hints).toEqual([]);
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("Hi some textaZZ");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("an id from the device copy, or a page load's first connection, has no bound", () => {
+    const bob = clientOf(BOB, fuzzBase());
+    paragraphText(bob).insert(9, "ab");
+    const server = new Map([[BOB, 2]]);
+    expect(unsentHeld(bob, server, new Map(), new Map())).toEqual([]);
+    expect(
+      unsentHeld(bob, server, new Map([[BOB, 0]]), new Map([[BOB, 0]])),
+    ).toEqual([{ client: BOB, clock: 0 }]);
+    // Given up, or someone else's.
+    expect(
+      unsentHeld(bob, server, new Map([[BOB, GIVEN_UP]]), new Map([[BOB, 0]])),
+    ).toEqual([]);
+    bob.clientID = NOBODY;
+    expect(unsentHeld(bob, server, new Map(), new Map([[BOB, 0]]))).toEqual([]);
+    // A squat past everything the session holds takes nothing of its own.
+    expect(
+      unsentHeld(
+        bob,
+        new Map([[BOB, 9]]),
+        new Map([[BOB, 0]]),
+        new Map([[BOB, 2]]),
+      ),
+    ).toEqual([]);
   });
 });
 

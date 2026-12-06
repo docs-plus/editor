@@ -3,7 +3,9 @@ import * as Y from "yjs";
 
 /**
  * Deletes over a session's own unverified clocks, held until its reconnect
- * re-send is checked (#428).
+ * re-send is checked (#428). Clocks it never sent are re-issued before
+ * this (`sent-clocks.ts`, #442), so the hold is what still covers frames
+ * that were in flight when the socket dropped.
  *
  * Client ids aren't authenticated: while a person is away, someone can
  * write text under their id at their next clocks (somewhere of their own,

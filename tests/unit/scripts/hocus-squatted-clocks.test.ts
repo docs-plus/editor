@@ -645,6 +645,69 @@ describe("deleted text planted at Bob's next clocks (#428)", () => {
   );
 });
 
+describe("deleted content at Bob's offline clocks with his predicted placement (#442)", () => {
+  it(
+    "his offline text survives: re-issued at the sync, with no refusal",
+    async () => {
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      const next = Y.getState(bob.store, before);
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      // Offline, Bob types on at the end of his text, where his last caret
+      // in awareness says he will.
+      paragraphText(bob).insert(9, "b");
+      paragraphText(bob).insert(10, "c");
+      // Deleted content at his next clocks with that placement: the server
+      // can't tell it from his own repeat.
+      const attacker = await client(name);
+      sendRaw(
+        attacker,
+        encodeUpdate([
+          {
+            client: before,
+            clock: next,
+            structs: [
+              {
+                kind: "item",
+                origin: { client: before, clock: next - 1 },
+                content: { k: "deleted", len: 2 },
+              },
+            ],
+          },
+        ]),
+      );
+      await waitFor(
+        () => Y.getState(attacker.document.store, before) === next + 2,
+        "plant applied",
+      );
+      void socket.connect();
+      await waitFor(
+        () =>
+          bob.clientID !== before &&
+          session.provider.isSynced &&
+          !session.provider.hasUnsyncedChanges,
+        "Bob recovered",
+      );
+      expect(text(bob)).toBe("some textbc");
+      expect(await stored(name)).toBe("some textbc");
+      await waitFor(() => text(attacker.document) === "some textbc", "peer");
+      expect(session.rejectedReason).toBeNull();
+      expect((hocus as SpawnedHocus).logs()).not.toContain(
+        '"ws_update_overlap"',
+      );
+
+      paragraphText(bob).insert(11, "d");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("some textbcd");
+    },
+    TIMEOUT_MS,
+  );
+});
+
 /**
  * From the first frame of Bob's carrying an update on, everything his
  * socket sends waits `ms`, in order: a slow mobile uplink, or a server

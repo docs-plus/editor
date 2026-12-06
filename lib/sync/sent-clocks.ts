@@ -1,0 +1,124 @@
+import * as Y from "yjs";
+
+import { GIVEN_UP } from "@/lib/offline/local-doc-store";
+import type { AcknowledgedClocks } from "@/lib/sync/acknowledged-clocks";
+import type { OverlapHint } from "@/lib/sync/overlap-hint";
+
+/**
+ * Clocks a session handed to an open socket, per client id (#442).
+ *
+ * Client ids aren't authenticated, so while a person is away someone can
+ * write at their next clocks with their exact placement and delete it in
+ * the same update. The server can't compare deleted content, so the
+ * person's reconnect re-send passes as a repeat, and the deletes held over
+ * it (`held-deletes.ts`) apply: their offline text is gone. The re-send
+ * and its check can't tell that from an honest frame that landed before
+ * the socket dropped.
+ *
+ * What can: a clock nobody could have seen. A session's frames reach peers
+ * only through an open socket, so the server can't honestly hold its
+ * clocks past the highest one it ever handed to one. HocuspocusProvider
+ * queues the frames made offline and flushes them when the socket gets
+ * its first message, after the session's sync step 1 went out, and Hocus
+ * handles a connection's frames in order, so the server's sync step 1
+ * doesn't hold them yet. The bound for that sync step 1 is therefore what
+ * was sent when the connection opened ({@link opened}).
+ *
+ * Under-counting a clock is what would cost an honest person something
+ * (their own landed text re-issued, a peer's delete of it undone), so
+ * everything counts as sent as soon as it might be: the document's own id
+ * after every transaction while the socket is open ({@link wrote}), and
+ * the whole document once a connection gets its first frame
+ * ({@link flushed}), since the queue went out then. Over-counting only
+ * leaves a squat to the re-send's check, as before #442.
+ *
+ * Not caught: a plant over frames that were in flight when the socket
+ * dropped (they were sent), and ids taken in from the device copy (the
+ * earlier page load's sends aren't stored): both still rely on the
+ * re-send and its check.
+ */
+export class SentClocks {
+  /** The highest clock of each client handed to an open socket. */
+  private readonly sent = new Map<number, number>();
+  /** What had been sent when the current connection opened, until read. */
+  private atOpen: Map<number, number> | null = null;
+
+  constructor(private readonly doc: Y.Doc) {}
+
+  /** A connection opened: keeps what was sent before it, for its first sync. */
+  opened(): void {
+    this.atOpen = new Map(this.sent);
+  }
+
+  /** The connection got its first frame: the provider flushed its queue. */
+  flushed(): void {
+    for (const client of this.doc.store.clients.keys()) this.raise(client);
+    this.raise(this.doc.clientID);
+  }
+
+  /**
+   * A transaction while the socket is open: the provider sent it as it
+   * was, and the document's id (also one Yjs or a re-issue just moved it
+   * to, which has sent nothing yet) has nothing unsent.
+   */
+  wrote(): void {
+    this.raise(this.doc.clientID);
+  }
+
+  /**
+   * A transaction of the server's: what it wrote under `clients` (the ids
+   * this session owns) came from the server, so it holds it. A squat Yjs
+   * integrated past the session's own clocks is someone else's text, never
+   * the session's to re-issue.
+   */
+  received(clients: Iterable<number>): void {
+    for (const client of clients) if (this.sent.has(client)) this.raise(client);
+  }
+
+  /**
+   * The bound for the server's sync step 1 being read: what was sent when
+   * the connection opened, for its first; everything sent since, for a
+   * sync again on the same connection.
+   */
+  take(): ReadonlyMap<number, number> {
+    const bound = this.atOpen ?? this.sent;
+    this.atOpen = null;
+    return bound;
+  }
+
+  private raise(client: number): void {
+    const state = Y.getState(this.doc.store, client);
+    const sent = this.sent.get(client);
+    if (sent === undefined || state > sent) this.sent.set(client, state);
+  }
+}
+
+/**
+ * The ids this session wrote under whose clocks the server holds past
+ * anything it sent (`sent`, from {@link SentClocks.take}), each as the
+ * hint to re-issue it from: its last acknowledged clock. No peer could have
+ * seen those clocks, so someone else wrote there, and every unacknowledged
+ * clock of that id is suspect: a squat starts where the server's copy of
+ * it ended, which can be before frames lost in flight. Only clocks the
+ * session holds count: a squat past them takes nothing of its own.
+ */
+export function unsentHeld(
+  doc: Y.Doc,
+  server: ReadonlyMap<number, number>,
+  clocks: AcknowledgedClocks,
+  sent: ReadonlyMap<number, number>,
+): OverlapHint[] {
+  const hints: OverlapHint[] = [];
+  for (const [client, bound] of sent) {
+    const acknowledged =
+      clocks.get(client) ?? (client === doc.clientID ? 0 : undefined);
+    if (acknowledged === undefined || acknowledged >= GIVEN_UP) continue;
+    const held = Math.min(
+      server.get(client) ?? 0,
+      Y.getState(doc.store, client),
+    );
+    if (held > Math.max(acknowledged, bound))
+      hints.push({ client, clock: acknowledged });
+  }
+  return hints;
+}
