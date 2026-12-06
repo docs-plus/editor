@@ -20,12 +20,16 @@ since the previous tag.
   page unloads. On a production build the `library-route` rename test
   failed in about 1 run in 10.
   - The tab now writes what it hasn't saved yet to `localStorage` in
-    `pagehide`, which finishes before the page goes. The next tab to edit
-    the document applies it and saves what IndexedDB lacks, then removes it
+    `pagehide`, which finishes before the page goes. When My documents
+    next starts, it opens each such document (whether or not anyone
+    reopens it), saves what IndexedDB lacks, then removes the entry
     (`lib/platform/web/library/unload-journal.ts`). This covers the last
     second of typing before a reload, too.
-  - Bounded: one entry per document, at most 256 KiB, dropped after 14
-    days unopened; **Delete my library** removes them all.
+  - Bounded: one entry per document, at most 256 KiB and 1,000 queued
+    edits (checked before merging, so `pagehide` stays quick), scoped to
+    the library's id, dropped after 14 days unread or when the document
+    is purged or isn't in the library; **Delete my library** removes them
+    all.
 
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 

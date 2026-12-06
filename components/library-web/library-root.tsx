@@ -347,6 +347,15 @@ function copyFailureMessage(failure: string): string {
   }
 }
 
+/** Whether `index` has the document, listed or in the Trash. */
+function isListed(index: IdbDocumentIndex, id: string): boolean {
+  const snapshot = index.snapshot();
+  return (
+    snapshot.items.some((item) => item.id === id) ||
+    (snapshot.trashed?.some((item) => item.id === id) ?? false)
+  );
+}
+
 /** Opens storage, the index and the session; closes all on unmount. */
 function useLibraryConnection() {
   const [library, setLibrary] = useState<Library | null>(null);
@@ -404,14 +413,18 @@ function useLibraryConnection() {
         // state, at open and compaction (image store spec §3.4).
         const rawBlobs = new IdbBlobStore({ library: db });
         const blobs = withPendingRefs(rawBlobs);
+        // An append the unload cuts off is kept and stored next time (#479).
+        const journal = createUnloadJournal(
+          browserJournalStorage(),
+          db.evictionSentinel ?? "",
+        );
         const session = createWebDocSession({
           store,
           describe: describeDoc,
           setTitle: setTitleText,
           onStoredState: recountStoredStates(blobs),
           onHealth,
-          // An append the unload cuts off is kept and stored next time (#479).
-          journal: createUnloadJournal(browserJournalStorage()),
+          journal,
         });
         checkMarker(db.evictionSentinel);
         index = await IdbDocumentIndex.open({
@@ -422,13 +435,22 @@ function useLibraryConnection() {
               opened.reload();
             });
           },
-          // A purged document names no image any more.
+          // A purged document names no image any more, and keeps no
+          // journal entry (an import may bring its id back).
           onPurged: (ids) => {
-            for (const id of ids) void blobs.recount(id, []).catch(() => {});
+            for (const id of ids) {
+              void blobs.recount(id, []).catch(() => {});
+              journal.remove(id);
+            }
           },
         });
         const cancelGc = scheduleImageGc(rawBlobs);
         const opened: IdbDocumentIndex = index;
+        // What the last page couldn't save: stored now, whether or not the
+        // document is opened again.
+        void session
+          .recoverJournaled((id) => isListed(opened, id))
+          .catch(() => {});
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
         const unhook = db.addCloseHook(async () => {

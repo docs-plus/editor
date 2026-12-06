@@ -312,6 +312,24 @@ describe("Batcher failures", () => {
   });
 });
 
+describe("Batcher unsaved (the unload journal, #479)", () => {
+  it("merges every part not yet acked, queued or in flight", async () => {
+    const batcher = await makeBatcher();
+    store.hold();
+    batcher.push("local", type("a"));
+    void batcher.flush().catch(() => {});
+    await settle();
+    batcher.push("local", type("b"));
+    batcher.push("local", type("c"));
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, batcher.unsaved(1024) as Uint8Array);
+    expect(doc.getText("t").toString()).toBe("abc");
+    store.release();
+    await batcher.flush();
+    expect(batcher.unsaved(1024)).toBeNull();
+  });
+});
+
 describe("Batcher compaction", () => {
   it("asks for compaction past 500 rows since the snapshot", async () => {
     for (let i = 0; i < COMPACT_MAX_ROWS - 1; i++) {

@@ -1,7 +1,7 @@
 /**
  * The unload journal (web library §2.3, #479): what the writer tab had not
- * saved when the page went away, kept in `localStorage` until the next
- * writer of that document appends it.
+ * saved when the page went away, kept in `localStorage` until a writer of
+ * that document appends it.
  *
  * Every content write is an IndexedDB transaction that settles later, and a
  * page that unloads first loses it: the browser aborts the transaction, and
@@ -9,23 +9,31 @@
  * and title heading) while its append is still in flight, so a reload right
  * after it brought the old title back. `localStorage` is synchronous, so
  * `pagehide` can write the batcher's unacked updates there before the page
- * goes; `web-doc-session` applies them when it next becomes the writer and
- * appends whatever storage lacks. Yjs updates apply idempotently, so a
- * transaction that did commit after all costs nothing.
+ * goes. When the library starts, `web-doc-session` opens every journaled
+ * document the index lists (open or not, as a rename of a closed document
+ * does); as the writer it applies the entry and appends whatever storage
+ * lacks. Yjs updates apply idempotently, so a transaction that did commit
+ * after all costs nothing.
  *
- * - One key per document, overwritten by each `pagehide`. Only the writer
- *   journals, and at most `UNLOAD_JOURNAL_MAX_BYTES` per document: a bigger
- *   unsaved batch relies on the `beforeunload` guard, as before.
+ * - Keys are scoped by the library's id (`library_id`): one key per
+ *   document, overwritten by each `pagehide`. An entry another library
+ *   wrote (a tab still open on a library deleted meanwhile) is dropped
+ *   unread. Only the writer journals, and at most
+ *   `UNLOAD_JOURNAL_MAX_BYTES` per document: a bigger unsaved batch relies
+ *   on the `beforeunload` guard, as before.
  * - An entry is removed once its content is stored (compared by value, so a
- *   newer entry is never removed), and after `UNLOAD_JOURNAL_MAX_AGE_MS`
- *   unopened (a purged document never takes its entry back).
+ *   newer entry is never removed), when its document is purged or isn't in
+ *   the library, and after `UNLOAD_JOURNAL_MAX_AGE_MS` unread.
  * - **Delete my library** removes every entry (`clearUnloadJournal`).
  *
  * `localStorage` can be missing or throw (private mode, blocked site data,
  * quota), so every access is guarded; a failure journals nothing.
  */
 
-/** Every key starts with this; the document id follows. */
+/**
+ * Every key starts with this; the library's id, `/` and the document's id
+ * follow.
+ */
 export const UNLOAD_JOURNAL_PREFIX = "tinydocy-library-unsaved:";
 /** Largest update kept per document (bytes before base64). */
 export const UNLOAD_JOURNAL_MAX_BYTES = 256 * 1024;
@@ -48,9 +56,11 @@ export interface UnloadJournal {
   read(docId: string): JournalEntry | null;
   /** Removes `docId`'s entry if it is still `raw`. */
   clear(docId: string, raw: string): void;
+  /** Removes `docId`'s entry, whatever it holds (a purged document). */
+  remove(docId: string): void;
+  /** The documents with an entry. */
+  ids(): string[];
 }
-
-type Stored = { at: number; update: string };
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -68,80 +78,148 @@ function fromBase64(text: string): Uint8Array {
   return bytes;
 }
 
-function parse(raw: string): Stored | null {
+/**
+ * An entry as stored: when it was written, and its payload under the
+ * journal's own field (`update` for documents).
+ */
+type Stored = { at: number; payload: unknown };
+
+function parse(raw: string, field: string): Stored | null {
   try {
-    const value = JSON.parse(raw) as Partial<Stored> | null;
-    return typeof value?.at === "number" && typeof value.update === "string"
-      ? (value as Stored)
+    const value = JSON.parse(raw) as Record<string, unknown> | null;
+    return typeof value?.at === "number" && value[field] !== undefined
+      ? { at: value.at, payload: value[field] }
       : null;
   } catch {
     return null;
   }
 }
 
-/** Every journal key in `storage`. */
-function journalKeys(storage: JournalStorage): string[] {
+/** Every key in `storage` that starts with `prefix`. */
+function keysWith(storage: JournalStorage, prefix: string): string[] {
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i++) {
     const key = storage.key(i);
-    if (key?.startsWith(UNLOAD_JOURNAL_PREFIX)) keys.push(key);
+    if (key?.startsWith(prefix)) keys.push(key);
   }
   return keys;
 }
 
+type Keyed = {
+  write(id: string, payload: unknown): void;
+  read(id: string): { raw: string; stored: Stored } | null;
+  ids(): string[];
+  clear(id: string, raw: string): void;
+  remove(id: string): void;
+};
+
 /**
- * The journal over `storage` (none: a journal that keeps nothing). Drops
- * expired and unreadable entries once, here.
+ * One journal's entries in `storage`: a key per id under `prefix` and the
+ * library's `scope`, each `{ at, [field]: payload }`. Drops expired and
+ * unreadable entries, and other libraries' entries, once, here.
  */
-export function createUnloadJournal(
+function keyedJournal(
+  prefix: string,
+  field: string,
   storage: JournalStorage | undefined,
-  now: () => number = Date.now,
-): UnloadJournal {
-  const keyOf = (docId: string) => UNLOAD_JOURNAL_PREFIX + docId;
+  scope: string,
+  now: () => number,
+): Keyed {
+  const own = `${prefix}${scope}/`;
+  const keyOf = (id: string) => own + id;
   const fresh = (stored: Stored | null): stored is Stored =>
     stored !== null && now() - stored.at <= UNLOAD_JOURNAL_MAX_AGE_MS;
   try {
     if (storage) {
-      for (const key of journalKeys(storage)) {
+      for (const key of keysWith(storage, prefix)) {
         const raw = storage.getItem(key);
-        if (raw === null || !fresh(parse(raw))) storage.removeItem(key);
+        if (!key.startsWith(own) || raw === null || !fresh(parse(raw, field)))
+          storage.removeItem(key);
       }
     }
   } catch {
     // Blocked site data: nothing to sweep.
   }
   return {
-    write(docId, update) {
-      if (!storage || update.byteLength > UNLOAD_JOURNAL_MAX_BYTES) return;
+    write(id, payload) {
       try {
-        const stored: Stored = { at: now(), update: toBase64(update) };
-        storage.setItem(keyOf(docId), JSON.stringify(stored));
+        const raw = JSON.stringify({ at: now(), [field]: payload });
+        storage?.setItem(keyOf(id), raw);
       } catch {
         // Quota or blocked: the `beforeunload` guard warned already.
       }
     },
-    read(docId) {
+    read(id) {
       try {
-        const raw = storage?.getItem(keyOf(docId)) ?? null;
+        const raw = storage?.getItem(keyOf(id)) ?? null;
         if (raw === null) return null;
-        const stored = parse(raw);
-        if (!fresh(stored)) {
-          storage?.removeItem(keyOf(docId));
-          return null;
-        }
-        return { raw, update: fromBase64(stored.update) };
+        const stored = parse(raw, field);
+        if (fresh(stored)) return { raw, stored };
+        storage?.removeItem(keyOf(id));
+        return null;
       } catch {
         return null;
       }
     },
-    clear(docId, raw) {
+    ids() {
       try {
-        if (storage?.getItem(keyOf(docId)) === raw)
-          storage.removeItem(keyOf(docId));
+        return storage
+          ? keysWith(storage, own).map((key) => key.slice(own.length))
+          : [];
+      } catch {
+        return [];
+      }
+    },
+    clear(id, raw) {
+      try {
+        if (storage?.getItem(keyOf(id)) === raw) storage.removeItem(keyOf(id));
       } catch {
         // Blocked: it expires.
       }
     },
+    remove(id) {
+      try {
+        storage?.removeItem(keyOf(id));
+      } catch {
+        // Blocked: it expires.
+      }
+    },
+  };
+}
+
+/**
+ * The document journal over `storage` (none: one that keeps nothing), for
+ * the library whose `library_id` is `scope`.
+ */
+export function createUnloadJournal(
+  storage: JournalStorage | undefined,
+  scope: string,
+  now: () => number = Date.now,
+): UnloadJournal {
+  const keyed = keyedJournal(
+    UNLOAD_JOURNAL_PREFIX,
+    "update",
+    storage,
+    scope,
+    now,
+  );
+  return {
+    write(docId, update) {
+      if (update.byteLength <= UNLOAD_JOURNAL_MAX_BYTES)
+        keyed.write(docId, toBase64(update));
+    },
+    read(docId) {
+      const entry = keyed.read(docId);
+      if (!entry || typeof entry.stored.payload !== "string") return null;
+      try {
+        return { raw: entry.raw, update: fromBase64(entry.stored.payload) };
+      } catch {
+        return null;
+      }
+    },
+    clear: (docId, raw) => keyed.clear(docId, raw),
+    remove: (docId) => keyed.remove(docId),
+    ids: () => keyed.ids(),
   };
 }
 
@@ -158,7 +236,8 @@ export function browserJournalStorage(): JournalStorage | undefined {
 export function clearUnloadJournal(storage: JournalStorage | undefined): void {
   try {
     if (!storage) return;
-    for (const key of journalKeys(storage)) storage.removeItem(key);
+    for (const key of keysWith(storage, UNLOAD_JOURNAL_PREFIX))
+      storage.removeItem(key);
   } catch {
     // Blocked site data: there is nothing to remove.
   }

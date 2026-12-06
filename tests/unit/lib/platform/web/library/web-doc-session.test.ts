@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import * as Y from "yjs";
 
+import type { Clock } from "@/lib/platform/batcher";
 import type { DocHandle } from "@/lib/platform/doc-session";
 import type { DocStore } from "@/lib/platform/doc-store";
 import type { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
@@ -78,6 +79,7 @@ function openTab(
     visible?: boolean;
     journal?: UnloadJournal;
     setTitle?: (doc: Y.Doc, title: string) => void;
+    clock?: Clock;
   } = {},
 ): Tab {
   const lifecycle = new FakeLifecycle();
@@ -105,6 +107,7 @@ function openTab(
     testHooks: hooks,
     journal: options.journal,
     setTitle: options.setTitle,
+    clock: options.clock,
   });
   sessions.push(session);
   return {
@@ -469,7 +472,10 @@ describe("web doc session: unload journal (#479)", () => {
     const browser = await browserWithCleanup();
     const storage = memoryStorage();
     const page = () =>
-      openTab(browser, { journal: createUnloadJournal(storage), setTitle });
+      openTab(browser, {
+        journal: createUnloadJournal(storage, "lib"),
+        setTitle,
+      });
     const a = page();
     const editor = a.open();
     await until(() => editor.getState().ready);
@@ -499,7 +505,9 @@ describe("web doc session: unload journal (#479)", () => {
   it("journals nothing when every edit is saved", async () => {
     const browser = await browserWithCleanup();
     const storage = memoryStorage();
-    const a = openTab(browser, { journal: createUnloadJournal(storage) });
+    const a = openTab(browser, {
+      journal: createUnloadJournal(storage, "lib"),
+    });
     const handle = a.open();
     await until(() => handle.getState().ready);
     type(handle, "saved");
@@ -511,7 +519,9 @@ describe("web doc session: unload journal (#479)", () => {
   it("drops an entry storage already has, and appends nothing", async () => {
     const browser = await browserWithCleanup();
     const storage = memoryStorage();
-    const a = openTab(browser, { journal: createUnloadJournal(storage) });
+    const a = openTab(browser, {
+      journal: createUnloadJournal(storage, "lib"),
+    });
     const first = a.open();
     await until(() => first.getState().ready);
     type(first, "x");
@@ -521,13 +531,105 @@ describe("web doc session: unload journal (#479)", () => {
     expect(storage.values.size).toBe(1);
     const rows = (await a.store.load("doc")).updates.length;
 
-    const b = openTab(browser, { journal: createUnloadJournal(storage) });
+    const b = openTab(browser, {
+      journal: createUnloadJournal(storage, "lib"),
+    });
     const second = b.open();
     await until(() => second.getState().ready && role(b) === "writer");
     expect(text(second)).toBe("x");
     expect(storage.values.size).toBe(0);
     await second.flush();
     expect((await b.store.load("doc")).updates.length).toBe(rows);
+  });
+});
+
+describe("web doc session: unload journal recovery (#479 review)", () => {
+  const title = (doc: Y.Doc) => doc.getText("title").toString();
+  const setTitle = (doc: Y.Doc, value: string) => {
+    const text = doc.getText("title");
+    text.delete(0, text.length);
+    text.insert(0, value);
+  };
+
+  async function storedTitle(browser: Browser): Promise<string> {
+    const reader = browser.library.connect() as IdbDocStore;
+    const loaded = await reader.load("doc");
+    await reader.close("doc");
+    const doc = new Y.Doc();
+    if (loaded.snapshot) Y.applyUpdate(doc, loaded.snapshot);
+    for (const update of loaded.updates) Y.applyUpdate(doc, update);
+    return title(doc);
+  }
+
+  it("stores a rename at start though nobody opens the document again", async () => {
+    const browser = await browserWithCleanup();
+    const storage = memoryStorage();
+    const page = () =>
+      openTab(browser, {
+        journal: createUnloadJournal(storage, "lib"),
+        setTitle,
+      });
+    const a = page();
+    const editor = a.open();
+    await until(() => editor.getState().ready);
+    setTitle(editor.doc, "Draft");
+    await editor.flush();
+    a.blockWrites();
+    void a.session.rename("doc", "Final");
+    await until(() => title(editor.doc) === "Final", "renamed");
+    a.lifecycle.pageHide();
+
+    await until(() => !browser.locks.isHeld(docLockName("doc")), "released");
+
+    // The reloaded page opens another document; this one only at start.
+    const b = page();
+    await b.session.recoverJournaled(() => true);
+    expect(await storedTitle(browser)).toBe("Final");
+    await until(() => storage.values.size === 0, "journal cleared");
+  });
+
+  it("drops the entries of documents the library doesn't have", async () => {
+    const browser = await browserWithCleanup();
+    const storage = memoryStorage();
+    const journal = createUnloadJournal(storage, "lib");
+    journal.write("purged", Y.encodeStateAsUpdate(new Y.Doc()));
+    const tab = openTab(browser, { journal });
+    await tab.session.recoverJournaled((id) => id === "doc");
+    expect(journal.ids()).toEqual([]);
+    expect(tab.session.lease("purged")).toBeNull();
+  });
+
+  it("journals a released document that is still closing", async () => {
+    const browser = await browserWithCleanup();
+    const storage = memoryStorage();
+    // Real time, a hundred times faster: release closes after 10 ms.
+    const fast: Clock = {
+      now: () => Date.now(),
+      setTimeout: (fn, ms) => setTimeout(fn, ms / 100),
+      clearTimeout: (handle) =>
+        clearTimeout(handle as ReturnType<typeof setTimeout>),
+    };
+    const a = openTab(browser, {
+      journal: createUnloadJournal(storage, "lib"),
+      clock: fast,
+    });
+    const handle = a.open();
+    await until(() => handle.getState().ready);
+    a.blockWrites();
+    type(handle, "closing");
+    handle.release();
+    // Closing: out of the open documents, its last save in flight.
+    await until(() => a.session.lease("doc") === null, "closing");
+    a.lifecycle.pageHide();
+    expect(storage.values.size).toBe(1);
+
+    // The dead page's lock goes with it: the next page writes alone.
+    const b = openTab(browser, {
+      journal: createUnloadJournal(storage, "lib"),
+      locks: false,
+    });
+    await b.session.recoverJournaled(() => true);
+    expect(await stored(browser)).toBe("closing");
   });
 });
 
