@@ -394,19 +394,21 @@ Search logs for these JSON event names:
     person's that landed without an acknowledgement moves too: it is kept,
     but can move relative to a peer's text written next to it. After a
     re-issue the session syncs again, since the server's first answer
-    predates it.
+    predates it. A page load that takes an id in from the device copy
+    starts it from the earlier load's synchronous record
+    (`lib/offline/sent-record.ts`, `localStorage` keys
+    `tinydocy-sent/<client>/<document>`), written when the socket flushes
+    and as each copy save captures the document, so a reload or a
+    discarded tab is covered too. Without a record (copies saved before
+    it, storage blocked or full) that id falls back to the re-send's check.
   - Not caught yet:
     - a plant with the person's exact placement and deleted content over
       frames that were in flight when the socket dropped (they were sent),
-      or at the offline clocks of an id a page load took in from the
-      device copy (a reload or a discarded tab offline: nothing records
-      what the earlier load sent; the copy's debounced save can't, since
-      frames flushed at a reconnect go out after it). The re-send passes
-      as a repeat and the held deletes apply, as in the honest
-      lost-acknowledgement case. Only an
-      authenticated client id (#428's per-device secret proposal, an owner
-      decision), or for the reload a synchronous sent-clock record, tells
-      them apart;
+      or at the offline clocks of a device-copy id with no sent-clock
+      record. The re-send passes as a repeat and the held deletes apply,
+      as in the honest lost-acknowledgement case. Only an authenticated
+      client id (#428's per-device secret proposal, an owner decision)
+      tells them apart;
     - a long squat or collected plant under an id from an earlier page
       load when the copy was saved before #422, the id fell out of the 32
       kept, or the browser has no Web Locks (there, two tabs restoring one

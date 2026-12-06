@@ -9,6 +9,47 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: a reload or a discarded tab remembers what it sent (#442)
+
+#### Security
+
+- **A reload or a discarded tab while offline still lost the offline text
+  to the #442 plant.** The new page load takes the earlier load's id in
+  from the device copy (#422) but knew nothing of what that load sent, so
+  deleted content planted with the person's placement at those offline
+  clocks passed the re-send's check and the held deletes applied. It
+  reproduced against a real Hocus with a reloaded real session ("some
+  text" on both sides).
+  - Each session now keeps a synchronous record in `localStorage`, per
+    document and client id, of the highest clock it handed to an open
+    socket (`lib/offline/sent-record.ts`). It is written when the socket
+    flushes its offline queue (`connect`) and as each device-copy save
+    captures the document, so whatever the copy holds and was sent is on
+    record before the copy lands. The copy's own save is debounced, so it
+    can't hold this: frames flushed at a reconnect go out after it.
+  - An id taken in from the device copy starts from its record, so its
+    offline clocks the earlier load never sent are re-issued at the first
+    sync, as within one page load. Without a record (copies saved before
+    this change, storage blocked or full) it falls back to the re-send's
+    check, as before.
+  - Only the session holding an id's Web Lock writes its record, and only
+    ever raises it; a failed write removes the key, since a missing record
+    is safe and a stale low one would re-issue landed text. Records expire
+    with the copies (14 days) and go with them: a closed or swept
+    document's, "Delete offline copies", `NEXT_PUBLIC_OFFLINE_CACHE=0`, and
+    ids the copy no longer names.
+
+#### Known gaps
+
+- Frames in flight when the socket dropped are still only covered by the
+  re-send's check (#428); browsers without Web Locks take no ids in, as
+  before.
+
+#### Deploy
+
+- Nothing to do. Client only; adds `tinydocy-sent/<client>/<document>`
+  keys to `localStorage`.
+
 ### Security: never apply deletes over offline clocks no peer could have seen (#442)
 
 #### Security
@@ -57,12 +98,9 @@ since the previous tag.
 - Frames in flight when the socket dropped were sent, so a plant with the
   person's exact placement over only those still passes as a repeat. Only
   an authenticated client id closes that (#428).
-- A reload or a discarded tab while offline is still exploitable: the new
-  page load takes the earlier load's id in from the device copy with no
-  record of what that load sent, so it still relies on the re-send's check.
-  The device copy's debounced save can't hold that record (frames flushed
-  at a reconnect go out after the last save); it needs a synchronous record
-  written when the socket flushes and merged by max (follow-up).
+- A reload or a discarded tab while offline was still exploitable: the
+  new page load took the earlier load's id in from the device copy with no
+  record of what that load sent. Closed by the entry above.
 - An honest relay is re-issued needlessly. Another tab can restore the
   device copy and upload this tab's offline text while this tab is still
   offline. This tab then re-issues that text on its reconnect, and a peer's
