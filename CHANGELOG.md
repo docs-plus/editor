@@ -27,7 +27,8 @@ since the previous tag.
   rewrites `/favicon.ico` and `/icon.svg` to grey icons drawn at build time
   (`app/tab-icons/[id]`), the Apple touch icon and the sandbox manifest's
   icons draw the grey plate, and the sandbox manifest and Home Screen title
-  are "TinyDocy Sandbox" (the manifest `id` stays `/`). My documents keeps
+  are "TinyDocy Sandbox", with the `short_name` "Sandbox" (Android cuts
+  longer labels; the manifest `id` stays `/`). My documents keeps
   amber: its page links `/tab-icons/amber.*` and an amber Apple touch icon,
   and its manifest uses new `library-*` icon ids. The grey favicon lightens
   in dark mode (not in the spec; for the design review). The desktop export

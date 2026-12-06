@@ -5,6 +5,7 @@ import {
   APP_DESCRIPTION,
   BACKGROUND_COLOR,
   SANDBOX_APP_NAME,
+  SANDBOX_SHORT_NAME,
   THEME_COLOR,
 } from "@/lib/site-config";
 
@@ -13,7 +14,7 @@ export default function manifest(): MetadataRoute.Manifest {
     // Install identity: never change, or existing installs are orphaned.
     id: "/",
     name: SANDBOX_APP_NAME,
-    short_name: SANDBOX_APP_NAME,
+    short_name: SANDBOX_SHORT_NAME,
     description: APP_DESCRIPTION,
     lang: "en",
     dir: "ltr",

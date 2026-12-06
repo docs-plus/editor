@@ -115,6 +115,11 @@ export const SANDBOX_SET_APART =
 export const SANDBOX_APP_NAME = SANDBOX_SET_APART
   ? "TinyDocy Sandbox"
   : SITE_NAME;
+/**
+ * The manifest's `short_name`, under a Home Screen label's 12 characters
+ * (Android cuts "TinyDocy Sandbox" short).
+ */
+export const SANDBOX_SHORT_NAME = SANDBOX_SET_APART ? "Sandbox" : SITE_NAME;
 export const SITE_TITLE =
   "Open-Source Collaborative Editor on Tiptap + Yjs | TinyDocy";
 export const SITE_DESCRIPTION =

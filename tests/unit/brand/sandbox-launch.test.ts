@@ -53,7 +53,7 @@ describe("the sandbox's icons and name follow NEXT_PUBLIC_LIBRARY", () => {
     for (const id of ["any-192", "any-512", "maskable-512"] as const)
       expect(icons.PWA_ICONS[id].palette).toBe("sandbox");
     expect(manifest.name).toBe("TinyDocy Sandbox");
-    expect(manifest.short_name).toBe("TinyDocy Sandbox");
+    expect(manifest.short_name).toBe("Sandbox");
     expect(manifest.id).toBe("/");
     expect(manifest.icons?.map((icon) => icon.src)).toEqual([
       "/pwa-icons/any-192",
@@ -69,6 +69,7 @@ describe("the sandbox's icons and name follow NEXT_PUBLIC_LIBRARY", () => {
     expect(icons.SANDBOX_PALETTE).toBe("amber");
     expect(config.SANDBOX_APP_NAME).toBe("TinyDocy");
     expect(manifest.name).toBe("TinyDocy");
+    expect(manifest.short_name).toBe("TinyDocy");
   });
 
   test("My documents stays amber either way", async () => {
