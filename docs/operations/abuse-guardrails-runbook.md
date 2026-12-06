@@ -347,8 +347,9 @@ Search logs for these JSON event names:
     lost). A close or a new sync ends the hold. Without an answer they are
     dropped and the session syncs again (after 10, 20, 40 and 80 s); then
     the document pauses with the `update_overlap` notice until a reload,
-    still never applying them. Nothing is logged for the hold itself; the
-    refusal is an ordinary `placement` line.
+    still never applying them, unless the connection never had a check
+    echoed (a Hocus older than #434; see "Sync checks"). Nothing is logged
+    for the hold itself; the refusal is an ordinary `placement` line.
   - Sync checks (#428, `lib/sync/sync-check.ts`): after each sync's frames
     (its sync step 2 and any re-send), a session sends a stateless
     `tinydocy:sync_check:<nonce>` (16 to 64 URL-safe characters; the
@@ -360,19 +361,33 @@ Search logs for these JSON event names:
     their acknowledged clocks on echoes, not on the provider's count.
     - Limits: at most `SYNC_CHECKS_PER_MINUTE` (20) answered per
       connection per minute; an honest session sends one per (re)connect
-      and at most three more while a re-send goes unanswered. A frame too
-      long to hold one is passed to Hocus unread. Never relayed: this
+      and at most three more while a check goes unanswered, about 6 a
+      minute at most in steady state. A frame too long to hold one is
+      passed to Hocus unread. Never relayed: this
       server defines no `onStateless`, so Hocuspocus forwards a client's
       stateless frames nowhere.
     - Abuse: `ws_sync_check_refused` with `why` (`rate`: past the limit;
       `malformed`: the prefix with a bad nonce), once per document per
       window with `held` counting the rest. An unanswered check costs the
-      sender only its own sync (it re-syncs, then pauses). A steady stream
+      sender only its own sync (it re-syncs, then pauses, or falls back as
+      below). A steady stream
       from one IP is a scripted client; Throttle and the socket gates
       bound it like any other traffic.
-    - A Hocus older than this change never echoes, so new bundles pause
-      their reconnect re-sends there: roll Hocus back only with the
-      bundle.
+    - Every check waits for its echo, held or not: unanswered, the
+      session syncs again, as above.
+    - A Hocus older than #434 never echoes (rolled back alone, #443).
+      The server answers sync step 1 only after it has read every
+      earlier frame, and a current Hocus echoes each check as it reads it,
+      so a connection whose server answered all four re-syncs with no
+      check echoed has a server that ignores checks. For the rest of that
+      connection the session works as before #434: it acknowledges by the
+      provider's count, holds nothing (the next sync step 2's deletes
+      apply as they come) and doesn't pause. One echo on the connection
+      rules this out, so a current Hocus that skips an echo (only past the
+      rate limit, which an honest session never reaches) can't trigger
+      it, and each new connection starts in echo mode again. While Hocus
+      is rolled back, #428's planted delete at offline clocks is open
+      again; roll Hocus forward as soon as possible.
   - Not caught yet:
     - a plant with the person's exact placement and deleted content at
       their offline clocks: the server can't compare deleted content, so

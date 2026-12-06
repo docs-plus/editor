@@ -9,6 +9,50 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
+
+#### Fixed
+
+- **A Hocus rolled back without the bundle paused editors.** Since #434,
+  a session moves its acknowledged clocks only on sync-check echoes, and
+  a Hocus older than #434 never echoes. On such a Hocus every reconnect
+  after an edit held deletes, paused the document about 2.5 minutes later
+  (`update_overlap`), and re-sent more each time.
+- Every sync check now waits for its echo, also when nothing is held, and
+  re-syncs when it goes unanswered (`lib/sync/overlap-verify.ts`). When
+  the server has answered all `HOLD_RESYNCS` (3) re-syncs and no check on
+  the connection was ever echoed, the server read the checks and ignored
+  them: Hocuspocus answers a sync step 1 only after the frames before it,
+  and a current Hocus echoes each check as it reads it. For the rest of
+  that connection the session works as before #434: it acknowledges by
+  the provider's count, holds nothing, and doesn't pause.
+- **This can't be used to turn the protection off.**
+  - One echo on the connection rules the fallback out, so a current Hocus
+    that skips an echo still pauses as before. A current Hocus skips one
+    only past `SYNC_CHECKS_PER_MINUTE` (20) per connection, and only the
+    session's own checks count; an honest session sends about 6 a minute
+    at most in steady state.
+  - The unanswered count is now per connection, so a new connection can
+    only fall back after its own server has answered its own re-syncs.
+  - The fallback ends with the connection.
+- A re-sync no longer resets the provider's count of unacknowledged
+  frames (`forceSync()` sets it to 1), so a session with frames in flight
+  never looks saved early: tab close keeps guarding them, and a deferred
+  release keeps the session.
+
+#### Still open
+
+- While Hocus is rolled back, #428's planted delete at a reconnecting
+  person's offline clocks is open again: on such a Hocus nothing tells an
+  accepted re-send apart. Deletes over the text a reconnect re-sends show
+  up to 2.5 minutes late there.
+
+#### Deploy
+
+Nothing to do. A Hocus older than the bundle (from #414 on) keeps editors
+working; this is a compatibility guarantee, not a rollback procedure: see
+"Rollback" in `docs/operations/deploy-runbook.md`.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
