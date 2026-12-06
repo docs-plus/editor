@@ -37,7 +37,7 @@ code reached `main` through a batch (checked with `git cherry`):
 - wave 3 (#321 or #340): #240, #244, #248, #255, #276, #324, #325 and #333;
 - earlier: #162, #177 and #188.
 
-The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 28,443 B,
+The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 28,482 B,
 counted on the build production ships. Since #475 CI measures the fences on
 two builds: the default one and one with `deploy/production.env` applied
 (`Bundle fences (production flags)`); the default build's fence is the
@@ -216,7 +216,7 @@ as the owner's own.
   no longer block features or need approval. A PR that grows the editor
   chunk measures the growth, records a ledger line and raises the fence by
   the same amount (`AGENTS.md`, "Editor-chunk budget"). The ledger was
-  2,231 B on 2026-11-22, 5,117 B after wave 2, and is 28,443 B now, after
+  2,231 B on 2026-11-22, 5,117 B after wave 2, and is 28,482 B now, after
   #475 recorded the 1,716 B production's flags had added unmeasured and
   batch 5 its 1,639 B: #493's 664 B caret fix, #501's 274 B task-list
   checkboxes, #468's 40 B of interface-text isolation, #497's 30 B
