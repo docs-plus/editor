@@ -51,7 +51,16 @@ export type RemoteRecord = {
   owner_secret: Uint8Array | null;
   created_at: number;
   modified_at: number;
+  /**
+   * (Q2) The person saved this share's stop-sharing key (`saved`), or saved
+   * the key of a share a reset has since replaced (`stale`): Manage
+   * sharing then offers the new key. Absent: never saved.
+   */
+  stop_key?: StopKeyState;
 };
+
+/** Whether a share's stop-sharing key was saved (web library §8.3). */
+export type StopKeyState = "saved" | "stale";
 
 /** The reasons `paused` and `ended` rows carry, as desktop stores them. */
 const REASONS: Readonly<Record<RemoteStatus, readonly string[] | null>> = {
@@ -337,6 +346,34 @@ export class IdbSecretStore implements SecretStore {
             const row = doc.result as DocRow | undefined;
             if (row) done({ docId: row.id, trashed: row.trashed_at !== null });
           });
+        });
+      },
+    );
+  }
+
+  /** The share's stop-sharing key state (Q2), or null. */
+  async stopKeyState(docId: string): Promise<StopKeyState | null> {
+    return (await this.read(docId))?.stop_key ?? null;
+  }
+
+  /** Records the key state on `shareId`'s row only (a reset since wins). */
+  setStopKeyState(
+    docId: string,
+    shareId: string,
+    state: StopKeyState | null,
+  ): Promise<void> {
+    return this.db.run<void>(
+      [STORES.remotes],
+      "readwrite",
+      "strict",
+      (tx, { guard }) => {
+        const remotes = tx.objectStore(STORES.remotes);
+        const request = remotes.get(docId);
+        request.onsuccess = guard(() => {
+          const record = request.result as RemoteRecord | undefined;
+          if (!record || record.share_id !== shareId) return;
+          const { stop_key: _old, ...rest } = record;
+          remotes.put(state ? { ...rest, stop_key: state } : rest);
         });
       },
     );

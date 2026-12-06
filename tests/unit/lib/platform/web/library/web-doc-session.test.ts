@@ -68,7 +68,11 @@ afterEach(async () => {
 
 function openTab(
   browser: Browser,
-  options: { locks?: boolean; visible?: boolean } = {},
+  options: {
+    locks?: boolean;
+    visible?: boolean;
+    awaitsFirstSync?: (docId: string) => Promise<boolean>;
+  } = {},
 ): Tab {
   const lifecycle = new FakeLifecycle();
   lifecycle.visible = options.visible ?? true;
@@ -93,6 +97,7 @@ function openTab(
     handoffTimeoutMs: 40,
     scheduleIdle: (fn) => setTimeout(fn, 0),
     testHooks: hooks,
+    awaitsFirstSync: options.awaitsFirstSync,
   });
   sessions.push(session);
   return {
@@ -507,5 +512,65 @@ describe("web doc session: stored states (image refs, W11)", () => {
     await until(() => ran.includes("A:img"), "compaction step ran");
     // Promoted once A is gone, B now writes and sees the stored state.
     await until(() => ran.includes("B:img"), "promoted writer's step ran");
+  });
+});
+
+describe("live documents (W10)", () => {
+  it("a join's writer is ready but not authoritative until its first sync", async () => {
+    const browser = await createFakeBrowserLibrary();
+    libraries.push(browser.library);
+    const tab = openTab(browser, { awaitsFirstSync: async () => true });
+    const handle = tab.open();
+    await until(() => handle.getState().ready, "ready");
+    expect(handle.getState().authoritative).toBe(false);
+    tab.session.markSynced?.("doc");
+    expect(handle.getState().authoritative).toBe(true);
+  });
+
+  it("a first sync that came before the lock is remembered", async () => {
+    const browser = await createFakeBrowserLibrary();
+    libraries.push(browser.library);
+    let answer: ((value: boolean) => void) | null = null;
+    const tab = openTab(browser, {
+      awaitsFirstSync: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const handle = tab.open();
+    // The share's first update lands while the writer still asks.
+    await until(() => answer !== null, "asked");
+    tab.session.markSynced?.("doc");
+    if (!answer) throw new Error("not asked");
+    (answer as (value: boolean) => void)(true);
+    await until(() => handle.getState().ready, "ready");
+    expect(handle.getState().authoritative).toBe(true);
+  });
+
+  it("view-only from the share makes the writer read-only, and back", async () => {
+    const browser = await createFakeBrowserLibrary();
+    libraries.push(browser.library);
+    const tab = openTab(browser);
+    const handle = tab.open();
+    await until(() => handle.getState().ready, "ready");
+    tab.session.setReadOnly?.("doc", "view_only");
+    expect(handle.getState().readOnlyReason).toBe("view_only");
+    tab.session.setReadOnly?.("doc", null);
+    expect(handle.getState().readOnlyReason).toBeNull();
+  });
+
+  it("a mirror keeps its own reason; view-only never clears it", async () => {
+    const browser = await createFakeBrowserLibrary();
+    libraries.push(browser.library);
+    const writer = openTab(browser).open();
+    await until(() => writer.getState().ready, "writer ready");
+    const tab = openTab(browser);
+    const mirror = tab.open();
+    await until(() => mirror.getState().ready, "mirror ready");
+    const reason = mirror.getState().readOnlyReason;
+    expect(reason).not.toBeNull();
+    tab.session.setReadOnly?.("doc", "view_only");
+    tab.session.setReadOnly?.("doc", null);
+    expect(mirror.getState().readOnlyReason).toBe(reason);
   });
 });

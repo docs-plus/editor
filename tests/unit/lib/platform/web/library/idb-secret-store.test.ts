@@ -19,37 +19,25 @@ import {
   createLibraryDoc,
 } from "@/lib/platform/web/library/library-docs";
 import { STORES } from "@/lib/platform/web/library/library-schema";
-import { createFailedTokenLimiter } from "@/lib/sharing/failed-tokens";
 import { parseLinkFragment } from "@/lib/sharing/link";
 import {
   createShareClient,
   PLAIN_SEALER,
   type PutRemote,
 } from "@/lib/sharing/share-client";
-import { createShareHttp, type ServerInfo } from "@/lib/sharing/share-http";
 import { linkSecret, viewFrom } from "@/lib/sharing/share-keys";
 import { getShare, recordShareStored } from "@/lib/sharing/share-store";
 import { createFakeBrowser } from "@/tests/helpers/fake-idb";
+import {
+  browserFetch,
+  LIBRARY_ORIGIN,
+  SHARE_SERVER,
+} from "@/tests/helpers/library-share-server";
 import { createShareDb } from "@/tests/helpers/share-db";
 
-const SERVER = "wss://ws.share.test";
-const LIBRARY_ORIGIN = "https://tiny.docs.plus";
-const IP = "203.0.113.9";
-const DAY_MS = 24 * 60 * 60 * 1000;
+const SERVER = SHARE_SERVER;
 const SHARE_ID = "7f3a1c2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f";
 const OTHER_ID = "0a1b2c3d-4e5f-4a6b-9c8d-7e6f5a4b3c2d";
-const INFO: ServerInfo = {
-  apiVersion: 1,
-  serverVersion: "test",
-  serverSchema: 3,
-  minClientSchema: 3,
-  minDesktopSchema: 3,
-  allowedSchemas: [3],
-  maxDocBytes: 2_097_152,
-  maxFrameBytes: 2_097_152,
-  yjsFormat: 1,
-  features: { shares: "on" },
-};
 
 let library: LibraryDb;
 let secrets: IdbSecretStore;
@@ -222,53 +210,9 @@ describe("IdbSecretStore", () => {
   });
 });
 
-/** The share HTTP API, in-process, allowing the library's origin only. */
-function shareHttp() {
-  return createShareHttp({
-    db,
-    mode: "on",
-    allowedOrigins: [LIBRARY_ORIGIN],
-    limits: {
-      maxTotalShares: 100,
-      expiryMs: 30 * DAY_MS,
-      mutationsPerMinute: 1000,
-      readsPerMinute: 1000,
-      creationsPerHourPerIp: 100,
-      creationsPerHour: 1000,
-      minSchema: 3,
-      maxSchema: 3,
-      reportsPerHourPerIp: 100,
-      reportsPerHour: 1000,
-      reportsPerShare: 100,
-    },
-    info: INFO,
-    closeDocument: () => undefined,
-    ipHashKey: "k",
-    auth: {
-      db,
-      mode: "on",
-      expiryMs: 30 * DAY_MS,
-      failedTokens: createFailedTokenLimiter({ perShare: 30, perPrefix: 30 }),
-    },
-  });
-}
-
-/** A browser's request: it always carries the page's `Origin`. */
-function browserFetch(origin: string, sent: string[] = []) {
-  const http = shareHttp();
-  return async (url: string, init: RequestInit) => {
-    const headers = new Headers(init.headers);
-    headers.set("origin", origin);
-    sent.push(
-      `${url} ${headers.get("authorization") ?? ""} ${init.body ?? ""}`,
-    );
-    return http.handle(new Request(url, { ...init, headers }), IP);
-  };
-}
-
 function client(origin = LIBRARY_ORIGIN, sent: string[] = []) {
   return createShareClient({
-    fetch: browserFetch(origin, sent),
+    fetch: browserFetch(db, origin, sent),
     library: idbShareLibrary(secrets, library, {
       createDoc: newDoc,
       discardDoc: async (id) => {
@@ -386,7 +330,7 @@ describe("the share client over IndexedDB (W10)", () => {
     const other = await createFakeBrowser().open();
     const otherSecrets = new IdbSecretStore(other);
     const joiner = createShareClient({
-      fetch: browserFetch(LIBRARY_ORIGIN),
+      fetch: browserFetch(db),
       library: idbShareLibrary(otherSecrets, other, {
         createDoc: async () => (await createLibraryDoc(other)).id,
         discardDoc: async () => undefined,
