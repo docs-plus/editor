@@ -36,8 +36,20 @@ export {
   PREFS_VERSION,
   UI_STORAGE_KEY,
 } from "@/lib/prefs/keys";
-export const LOOK_MARKERS = ["classic", "new"] as const;
+/**
+ * `tinydocy-look` (§5.6): what the page falls back to without a page slot.
+ * `new` falls back to Default; `classic-kept` to `classic`, and only a
+ * browser that keeps the previous look on purpose carries it (today the
+ * e2e and baseline suites seed it; nothing in the app writes it). The
+ * `classic` marker that older builds wrote for every returning browser is
+ * not in the list: the boot script reads it as missing and writes `new`,
+ * which moves those browsers to the new look once (owner decision,
+ * 2026-12-06).
+ */
+export const LOOK_MARKERS = ["new", "classic-kept"] as const;
 export type LookMarker = (typeof LOOK_MARKERS)[number];
+/** The marker of a browser that keeps the previous look on purpose. */
+export const KEPT_CLASSIC_MARKER = "classic-kept" satisfies LookMarker;
 
 /** Payloads larger than this are ignored unread (as `remembered-choice`). */
 export const MAX_UI_PAYLOAD_CHARS = 64 * 1024;
@@ -125,9 +137,10 @@ export const PAGE_STYLE_IDS = Object.keys(PAGE_STYLES) as PageStyleId[];
 export type PageSlot = { style: PageStyleId } & Partial<PageKnobs>;
 
 /**
- * What a document looks like. `classic` is today's exact look, kept for
- * sandbox browsers that used TinyDocy before (§5.6). It is never stored and
- * never a fifth style: the first change leaves it for Default.
+ * What a document looks like. `classic` is the sandbox's previous look,
+ * shown only under the `classic-kept` marker (§5.6). It is never stored as
+ * a page slot and never a fifth style: the first change leaves it for
+ * Default.
  */
 export type PageState = PageSlot | { style: "classic" };
 
@@ -281,9 +294,11 @@ export function parseUiSlots(raw: string | null): Record<string, unknown> {
   return values;
 }
 
-/** §5.6: a browser that used TinyDocy before keeps today's look. */
+/** §5.6: only a browser that kept the previous look falls back to it. */
 export function fallbackPage(marker: LookMarker): PageState {
-  return marker === "classic" ? { style: "classic" } : { style: "default" };
+  return marker === KEPT_CLASSIC_MARKER
+    ? { style: "classic" }
+    : { style: "default" };
 }
 
 /** The knobs in effect, or null in `classic`. */
@@ -444,10 +459,15 @@ export interface BootResult {
  * Everything the boot script decides, as data (§5.3, §5.6). The inline
  * string in `boot-script.ts` must produce exactly this; the parity test
  * runs both over the same table.
- * - The theme and the look marker are decided from one snapshot, so a new
- *   visitor's own theme write never makes them look like a returning one.
- * - Blocked storage follows the OS theme and keeps today's look.
- * - The kill switch shows `classic` every load and ignores the slots.
+ * - The theme is decided from one snapshot, so a new visitor's own theme
+ *   write never makes them look like a returning one.
+ * - The page falls back to Default unless the marker is `classic-kept`.
+ *   Any other marker (missing, or the `classic` older builds wrote) is
+ *   rewritten to `new`, so an older build serving this browser after a
+ *   rollback shows the new look too.
+ * - Blocked storage follows the OS theme and shows Default.
+ * - The kill switch shows Default every load and ignores the slots and
+ *   the marker.
  */
 export function resolveBoot({
   storage,
@@ -457,26 +477,22 @@ export function resolveBoot({
 }: BootInput): BootResult {
   const writes: BootResult["writes"] = {};
   let theme: ThemePreference = "system";
-  let marker: LookMarker = "classic";
+  let marker: LookMarker = "new";
   let slots: Record<string, unknown> = {};
   if (storage) {
-    const used = (except: string) =>
-      storage.keys.some(
-        (key) => key !== except && key.startsWith(LEGACY_KEY_PREFIX),
-      );
     if (isThemePreference(storage.theme)) theme = storage.theme;
     else {
-      theme = used(THEME_STORAGE_KEY) ? "light" : "system";
+      const used = storage.keys.some(
+        (key) => key !== THEME_STORAGE_KEY && key.startsWith(LEGACY_KEY_PREFIX),
+      );
+      theme = used ? "light" : "system";
       writes[THEME_STORAGE_KEY] = theme;
     }
     if (isLookMarker(storage.look)) marker = storage.look;
-    else {
-      marker = used(LOOK_STORAGE_KEY) ? "classic" : "new";
-      if (remember) writes[LOOK_STORAGE_KEY] = marker;
-    }
+    else if (remember) writes[LOOK_STORAGE_KEY] = marker;
     if (remember) slots = parseUiSlots(storage.ui);
   }
-  const prefs = parsePrefs(slots, remember ? marker : "classic");
+  const prefs = parsePrefs(slots, remember ? marker : "new");
   // The kill switch forces the continue position off, as before (C10).
   if (!remember) prefs.rememberPlace = false;
   return {

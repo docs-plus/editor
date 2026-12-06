@@ -109,7 +109,7 @@ describe("menu intents", () => {
   });
 
   it("⌘0 changes nothing in the previous look", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const { chrome, store } = await load();
     chrome.runMenuIntent("text.reset", shell().intents);
     expect(store.getPrefs().page).toEqual({ style: "classic" });
@@ -258,7 +258,7 @@ describe("menu state", () => {
   });
 
   it("the previous look checks no width and shows 15 px", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const { chrome } = await load();
     const state = chrome.menuStateOf({ hasDoc: false, sidebar: true });
     expect(state.pageWidth).toBeUndefined();

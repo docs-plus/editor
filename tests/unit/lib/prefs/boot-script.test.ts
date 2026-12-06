@@ -96,10 +96,15 @@ const STORAGE_STATES: Record<string, Record<string, string>> = {
     "tinydocy-theme": "dark",
     "tinydocy-look": "new",
   },
-  "marked classic, other keys": {
+  "marked classic by an older build, other keys": {
     "tinydocy-look": "classic",
     "tinydocy-tabs": "[]",
     "unrelated-key": "1",
+  },
+  "kept classic": {
+    "tinydocy-theme": "light",
+    "tinydocy-look": "classic-kept",
+    "tinydocy-tabs": "[]",
   },
   "invalid theme and marker": {
     "tinydocy-theme": "purple",
@@ -238,7 +243,7 @@ describe("boot script parity with resolveBoot()", () => {
     }
   }
 
-  it("blocked storage: OS theme, today's look, no throw", () => {
+  it("blocked storage: OS theme, the new look, no throw", () => {
     // spyOn misses a Storage method once it has been called (Bun), so the
     // whole global is swapped for one that throws, as a blocked one does.
     const blocked = () => {
@@ -264,7 +269,7 @@ describe("boot script parity with resolveBoot()", () => {
     expect(readAttributes()).toEqual(
       expected.attributes as Record<string, string>,
     );
-    expect(expected.prefs.page).toEqual({ style: "classic" });
+    expect(expected.prefs.page).toEqual({ style: "default" });
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
@@ -279,6 +284,44 @@ describe("boot script parity with resolveBoot()", () => {
     expect(document.documentElement.dataset.pageStyle).toBe("default");
     expect(localStorage.getItem("tinydocy-look")).toBe("new");
     expect(localStorage.getItem("tinydocy-theme")).toBe("system");
+  });
+
+  it("moves a browser an older build marked classic to the new look, once", () => {
+    restoreMedia = stubMatchMedia(false);
+    localStorage.setItem("tinydocy-theme", "light");
+    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-tabs", "[]");
+    new Function(BOOT_SCRIPT)();
+    expect(document.documentElement.dataset.pageStyle).toBe("default");
+    expect(localStorage.getItem("tinydocy-look")).toBe("new");
+    expect(localStorage.getItem("tinydocy-theme")).toBe("light");
+    resetDocument();
+    new Function(BOOT_SCRIPT)();
+    expect(document.documentElement.dataset.pageStyle).toBe("default");
+    expect(localStorage.getItem("tinydocy-look")).toBe("new");
+  });
+
+  it("keeps a chosen page style over the old classic marker", () => {
+    restoreMedia = stubMatchMedia(false);
+    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem(
+      "tinydocy-ui",
+      ui({ page: last({ style: "compact", size: 18 }) }),
+    );
+    new Function(BOOT_SCRIPT)();
+    const root = document.documentElement;
+    expect(root.dataset.pageStyle).toBe("compact");
+    expect(root.dataset.textSize).toBe("18");
+    expect(localStorage.getItem("tinydocy-look")).toBe("new");
+  });
+
+  it("keeps the previous look under the classic-kept marker", () => {
+    restoreMedia = stubMatchMedia(false);
+    localStorage.setItem("tinydocy-look", "classic-kept");
+    localStorage.setItem("tinydocy-tabs", "[]");
+    new Function(BOOT_SCRIPT)();
+    expect(document.documentElement.dataset.pageStyle).toBe("classic");
+    expect(localStorage.getItem("tinydocy-look")).toBe("classic-kept");
   });
 
   it("does nothing when a preload already applied the attributes", () => {
