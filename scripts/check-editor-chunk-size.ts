@@ -594,8 +594,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   lines, rounding). Clean builds of the batch: production's flags
  *   +42,657 B (420,545 B gz), default +34,763 B (412,651 B gz), against
  *   `main`'s +41,018 and +33,802 B. 25,734 + 1,008 + 631 = 27,373.
+ * - Mermaid source pane (#512, #508): +39 B in both builds (the code-block
+ *   box skips the Mermaid source `pre`, CSS). Clean builds against `main`
+ *   at 646240c: production's flags 420,545 → 420,584 B gz, default
+ *   412,651 → 412,690 B gz. 27,373 + 39 = 27,412.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 27_373;
+export const EDITOR_CHUNK_LEDGER_BYTES = 27_412;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

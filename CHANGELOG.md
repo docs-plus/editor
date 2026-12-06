@@ -91,6 +91,37 @@ since the previous tag.
   itself is an operator command and nothing runs it; see the runbook
   before seeding a server.
 
+### Fixed: the Mermaid block's source pane no longer draws a code block inside it (#512)
+
+#### Fixed
+
+- **A folded Mermaid source left an empty band under its head, and an
+  open one was a second bordered box** (#508): the code-block `pre` rule
+  (margin, padding, border, radius, background) reached the Mermaid
+  block's source `pre`, whose package rules are all `:where()`. The rule
+  now skips it (`:not(:where(.mermaid-diagram__source > pre))`, same
+  specificity as before), so folded, the head sits on the diagram (the
+  gap was about 82 px) and open, the source fills the pane flush under
+  the block's one border. Code blocks elsewhere are unchanged. The
+  source's text stays at code size. `mermaid-source-pane.spec.ts` covers
+  both looks in light and dark, plus Copy and Syntax. An upstream note
+  for `@docs.plus/extension-mermaid` is in
+  `docs/upstream/extension-mermaid-source-host-pre.md`.
+
+#### Changed
+
+- **Bundle ledger:** +39 B gz on the editor chunk group in both builds
+  (CSS). Clean builds against `main` at 646240c: production's flags
+  420,545 → 420,584 B, default 412,651 → 412,690 B; library unchanged
+  (123,273 B). `EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 27,412;
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 7,894 and
+  `LIBRARY_CHUNK_LEDGER_BYTES` 102,129. No visual baseline changes: the
+  baseline fixture has no Mermaid block.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 
 #### Changed
