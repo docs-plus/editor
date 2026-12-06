@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: typing while a slow palette open loads goes to its search (#492)
+
+#### Fixed
+
+- **A slow first Alt+/ no longer splits keystrokes** (#476): while the
+  palette's chunks load, what the writer types (Option and AltGr
+  characters too, and a plain Backspace) is kept for its search, never
+  put in the document, and the best match is highlighted once it opens.
+  Keys are kept until the palette's first frame has put them in the
+  search, so none typed while it lands is lost; a plain Enter, ↑, ↓,
+  Page Up or Page Down typed before then is dropped and keeps the open,
+  so nothing runs or moves unseen. Esc drops the open and what it kept.
+  Any other local input drops the open, puts what was kept back in the
+  document, inserted at the caret or after a selected range (which stays
+  selected), so a cancel never loses or replaces a character, and does
+  what it normally does: ← or →, a shortcut, a modified Enter or
+  Backspace, a dead key or IME input, a click, a paste or dictation, an
+  undo or redo (the text goes back after the undo, at the restored caret
+  if the undo rewrote its block), a mark toggled at the caret, focus
+  moving into another text field, or a tab switch (into the document
+  left). A failed load puts it back too. The palette never lands later
+  and takes focus mid-word. A collaborator's edit keeps the open. A wait
+  past 400 ms says "Opening actions…" once, and its pill goes when the
+  wait ends.
+- **Editor chunk ledger:** +1,070 B gz with production's flags, +1,102 B in
+  the default build (`EDITOR_CHUNK_LEDGER_BYTES` 28,443,
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,862); the library chunk is
+  unchanged. The hold is eager: it has to catch keys before the chunk
+  arrives and give them back if it never does.
+
 ### Fixed: a desktop window whose first library load failed loads it later (#516)
 
 #### Fixed

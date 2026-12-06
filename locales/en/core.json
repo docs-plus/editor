@@ -84,6 +84,7 @@
   "core.load.embedForm": "the embed form",
   "core.load.menu": "Couldn’t open the menu. Check your connection and try again.",
   "core.load.palette": "Couldn’t open actions. Check your connection and try again.",
+  "core.load.paletteOpening": "Opening actions…",
   "core.load.surface": "Couldn’t load {name}.",
   "core.load.tablePicker": "the table picker",
   "core.media.alt": "{title}: {alt}",

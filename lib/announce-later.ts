@@ -11,3 +11,18 @@ export function announceLater(message: string, options?: NoticeOptions): void {
     () => undefined,
   );
 }
+
+/**
+ * Hides the pill if it still shows `message` (an announcement whose
+ * moment has passed), without loading the announcer for nothing: only
+ * code that announced `message` calls it.
+ */
+export function dismissLater(message: string): void {
+  import("@/lib/announce").then(
+    ({ dismissNotice, getNotice }) => {
+      const notice = getNotice();
+      if (notice?.text === message) dismissNotice(notice.id);
+    },
+    () => undefined,
+  );
+}

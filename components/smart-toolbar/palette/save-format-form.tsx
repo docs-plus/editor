@@ -9,7 +9,7 @@
  * that import regroups the editor chunk's modules and costs it ~500 B gz.
  */
 import type { Editor } from "@tiptap/core";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -34,6 +34,11 @@ import { FormatPreview } from "../formats/format-preview";
 
 export interface SaveFormatFormProps {
   editor: Editor;
+  /**
+   * What was typed while the palette loaded (#476), taken once on mount
+   * (it ends the host's hold): the name starts with it.
+   */
+  takeTypedAhead?: () => string;
   /** Closes the palette and returns focus to the editor. */
   onClose: () => void;
   /** Runs `formats.save` with the clean name; true when it saved. */
@@ -44,12 +49,18 @@ export interface SaveFormatFormProps {
 
 export function SaveFormatForm({
   editor,
+  takeTypedAhead,
   onClose,
   onSave,
   onRemoveFormat,
 }: SaveFormatFormProps) {
   const id = useId();
   const [name, setName] = useState("");
+  // Before the first paint, and before any key reaches the focused field.
+  useLayoutEffect(() => {
+    const typed = takeTypedAhead?.();
+    if (typed) setName((current) => typed + current);
+  }, [takeTypedAhead]);
   const [error, setError] = useState<string | null>(null);
   // Keys the alert, so the same error is read again on each submit.
   const [attempt, setAttempt] = useState(0);
