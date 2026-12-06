@@ -1074,6 +1074,8 @@ export function verifyOnSync(
   provider.on("open", onOpen);
   provider.on("connect", onConnect);
   provider.on("close", onDisconnect);
+  // A forced close (no message for too long) emits `disconnect` only.
+  provider.on("disconnect", onDisconnect);
   provider.on("destroy", onDisconnect);
   return () => {
     active = false;
@@ -1094,6 +1096,7 @@ export function verifyOnSync(
     provider.off("open", onOpen);
     provider.off("connect", onConnect);
     provider.off("close", onDisconnect);
+    provider.off("disconnect", onDisconnect);
     provider.off("destroy", onDisconnect);
   };
 }

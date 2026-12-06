@@ -2874,12 +2874,13 @@ function liveTab(
   const stop = verifyOnSync(provider as never, doc, acknowledged, {
     onStuck: () => emit("stuck", null),
   });
-  const close = (reason: string) => {
+  /** A forced close (no message for too long) emits only `disconnect`. */
+  const close = (reason: string, event: "close" | "disconnect" = "close") => {
     connection = null;
     if (socket) socket.readyState = 3;
     outbox = [];
     provider.isSynced = false;
-    emit("close", { event: { reason } });
+    emit(event, { event: { reason } });
   };
   /**
    * Hocus answers a sync step 1 with its own sync step 1 and its sync step
@@ -2968,6 +2969,7 @@ function liveTab(
     /** The server answers the session's sync step 1 (after a `reattach`). */
     answerStep1,
     disconnect: () => close(""),
+    forceClose: () => close("forced", "disconnect"),
     /** As `collab-session` recovers from a hinted refusal, then rejoins. */
     async recover(): Promise<Sent> {
       const hint = h.hints.at(-1) as OverlapHint;
@@ -3482,6 +3484,27 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
         h.done();
       }
     });
+
+  it("a forced close emits only disconnect: the next socket still counts, and a Hocus older than #434 is told at once (#494 re-check)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { oldServer: true, wire: true });
+    const timers = heldTimers();
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      const sent = watchSends(tab);
+      tab.forceClose();
+      await tab.connect();
+      expect(tab.checks()).toHaveLength(1);
+      expect(sent.empty).toBe(1);
+      expect(await tab.flush()).toBe("ok");
+      expect(sent.syncs).toBe(1);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
 
   it("a detach and attach on an open socket mid-check: the old connection's acknowledgements still count (#464)", async () => {
     const h = await hub();
