@@ -15,23 +15,11 @@ import {
   parseLibraryCspFile,
 } from "./lib/security/library-csp-file";
 import { routeLibrary } from "./lib/security/library-route";
-import { hocusHttpOrigin } from "./lib/sharing/hocus-http-origin";
+import { librarySharingOrigins } from "./lib/sharing/hocus-http-origin";
 import { SITE_URL } from "./lib/site-config";
 
 let policy: string | null = null;
 let warned = false;
-
-/**
- * Sharing from My documents (W10) talks to Hocus: its socket and the share
- * endpoints beside it. Only while `NEXT_PUBLIC_LIBRARY_SHARING=1`.
- */
-function sharingOrigins(): string[] {
-  if (process.env.NEXT_PUBLIC_LIBRARY_SHARING !== "1") return [];
-  const socket =
-    process.env.NEXT_PUBLIC_HOCUS_URL?.trim() || "ws://127.0.0.1:1234";
-  const http = hocusHttpOrigin(socket);
-  return http ? [socket, http] : [];
-}
 
 /**
  * The library's CSP, with the hashes the build computed. Cached once the
@@ -52,7 +40,11 @@ function libraryPolicy(): string {
   const built = buildLibraryContentSecurityPolicy({
     nodeEnv: process.env.NODE_ENV,
     scriptHashes,
-    connectOrigins: sharingOrigins(),
+    // Inlined by Next.js at build time, like every NEXT_PUBLIC_ value.
+    connectOrigins: librarySharingOrigins({
+      NEXT_PUBLIC_LIBRARY_SHARING: process.env.NEXT_PUBLIC_LIBRARY_SHARING,
+      NEXT_PUBLIC_HOCUS_URL: process.env.NEXT_PUBLIC_HOCUS_URL,
+    }),
   });
   if (scriptHashes) policy = built;
   else if (process.env.NODE_ENV === "production" && !warned) {

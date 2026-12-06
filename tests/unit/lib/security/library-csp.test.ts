@@ -11,6 +11,7 @@ import {
   parseLibraryCspFile,
 } from "@/lib/security/library-csp-file";
 import { routeLibrary } from "@/lib/security/library-route";
+import { librarySharingOrigins } from "@/lib/sharing/hocus-http-origin";
 import { libraryScriptHashes, scriptHash } from "@/scripts/library-csp";
 
 const directive = (csp: string, name: string) =>
@@ -57,6 +58,30 @@ describe("buildLibraryContentSecurityPolicy", () => {
       "https://ws.tiny.docs.plus",
     ]);
     expect(directive(csp, "script-src")).toEqual(["'self'", `'${HASH}'`]);
+  });
+
+  it("adds the Hocus origins to the proxy's CSP only when the flag is exactly 1", () => {
+    const hocus = "wss://ws.tiny.docs.plus";
+    for (const off of [undefined, "", "0", "true", " 1"])
+      expect(
+        librarySharingOrigins({
+          NEXT_PUBLIC_LIBRARY_SHARING: off,
+          NEXT_PUBLIC_HOCUS_URL: hocus,
+        }),
+      ).toEqual([]);
+    expect(
+      librarySharingOrigins({
+        NEXT_PUBLIC_LIBRARY_SHARING: "1",
+        NEXT_PUBLIC_HOCUS_URL: hocus,
+      }),
+    ).toEqual([hocus, "https://ws.tiny.docs.plus"]);
+    // A socket URL that isn't ws(s) opens nothing.
+    expect(
+      librarySharingOrigins({
+        NEXT_PUBLIC_LIBRARY_SHARING: "1",
+        NEXT_PUBLIC_HOCUS_URL: "https://evil.example",
+      }),
+    ).toEqual([]);
   });
 
   it("lets the dev server evaluate and hot-reload", () => {
