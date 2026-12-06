@@ -11,8 +11,7 @@ import { parseArgs } from "node:util";
  */
 import { HocuspocusProvider } from "@hocuspocus/provider";
 
-// Integration: import from "@/lib/showcase/content" and delete the stub.
-import { buildShowcase } from "@/lib/showcase/writer/content-stub";
+import { buildShowcase } from "@/lib/showcase/content";
 import { DEFAULT_NAMESPACE } from "@/lib/showcase/writer/ids";
 import {
   planShowcase,

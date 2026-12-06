@@ -1,7 +1,6 @@
 /**
- * A small showcase for the writer's tests (and, until the real content
- * lands, the seed command's stub): three documents with cross-document
- * links, a heading link, a smart chip, a table, a Mermaid block, a task
+ * A small showcase for the writer's tests: three documents with
+ * cross-document links, a heading link, a smart chip, a table, a Mermaid block, a task
  * list, an image and comment threads with replies.
  */
 import type { JSONContent } from "@tiptap/core";
