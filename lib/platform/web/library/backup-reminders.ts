@@ -22,6 +22,10 @@
  * again" is offered only when storage is persistent or a folder is
  * connected (never in a Safari tab), and only then does it stick.
  *
+ * The first live share (W10, §8.2) makes the reminder due at once: its
+ * secrets are never in a backup, and the content should be. Only a snooze
+ * chosen after that share postpones it.
+ *
  * The state is in `meta`, which no change feed covers: the UI re-reads it
  * on focus and after its own writes, so another tab's snooze shows on the
  * next focus.
@@ -57,7 +61,12 @@ export const REMINDER_META_KEYS = {
   nudgedAt: "first_run_nudge_at",
   /** Total editing time, for the nudge. */
   editingMs: "editing_ms",
+  /** When this library first shared a document live (W10). */
+  firstSharedAt: "first_shared_at",
 } as const;
+
+/** Fired on `window` when a tab changed the reminder's state itself. */
+export { REMINDER_CHANGED_EVENT } from "./reminder-events";
 
 export type ReminderMeta = {
   libraryCreatedAt: number;
@@ -66,6 +75,7 @@ export type ReminderMeta = {
   off: boolean;
   nudgedAt: number | null;
   editingMs: number;
+  firstSharedAt: number | null;
 };
 
 export type ReminderInput = {
@@ -150,6 +160,22 @@ export function reminderState(input: ReminderInput): ReminderState {
   if (!changed) {
     return { show: false, intervalMs, dueAt: null, offerDontRemind };
   }
+  // The first share since the last export is due at once (§8.2); a snooze
+  // counts only if it was chosen after that share.
+  const sharedAt =
+    meta.firstSharedAt !== null &&
+    meta.firstSharedAt <= now &&
+    (lastExport === null || meta.firstSharedAt > lastExport)
+      ? meta.firstSharedAt
+      : null;
+  if (sharedAt !== null) {
+    const snoozedAfter =
+      snoozedUntil !== null && snoozedUntil - REMINDER_SNOOZE_MS >= sharedAt
+        ? snoozedUntil
+        : 0;
+    const dueAt = Math.max(sharedAt, snoozedAfter);
+    return { show: now >= dueAt, intervalMs, dueAt, offerDontRemind };
+  }
   const dueAt = Math.max(since + intervalMs, snoozedUntil ?? 0);
   return { show: now >= dueAt, intervalMs, dueAt, offerDontRemind };
 }
@@ -196,6 +222,7 @@ export function readReminderMeta(library: LibraryDb): Promise<ReminderMeta> {
           off: values.get(REMINDER_META_KEYS.off) === true,
           nudgedAt: num(values.get(REMINDER_META_KEYS.nudgedAt)),
           editingMs: num(values.get(REMINDER_META_KEYS.editingMs)) ?? 0,
+          firstSharedAt: num(values.get(REMINDER_META_KEYS.firstSharedAt)),
         });
       });
     },
@@ -265,6 +292,33 @@ export async function claimNudge(
         if (num((current.result as MetaRow | undefined)?.value) !== null)
           return;
         meta.put({ key: REMINDER_META_KEYS.nudgedAt, value: now });
+        done(true);
+      });
+    },
+  );
+}
+
+/**
+ * The library's first live share (W10): records `now` once, in one
+ * transaction, so a later share never moves it. True when it wrote.
+ */
+export async function recordFirstShare(
+  library: LibraryDb,
+  now: number,
+): Promise<boolean> {
+  library.assertWritable();
+  return library.run<boolean>(
+    [STORES.meta],
+    "readwrite",
+    "relaxed",
+    (tx, { done, guard }) => {
+      done(false);
+      const meta = tx.objectStore(STORES.meta);
+      const current = meta.get(REMINDER_META_KEYS.firstSharedAt);
+      current.onsuccess = guard(() => {
+        if (num((current.result as MetaRow | undefined)?.value) !== null)
+          return;
+        meta.put({ key: REMINDER_META_KEYS.firstSharedAt, value: now });
         done(true);
       });
     },

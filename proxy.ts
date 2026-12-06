@@ -15,6 +15,7 @@ import {
   parseLibraryCspFile,
 } from "./lib/security/library-csp-file";
 import { routeLibrary } from "./lib/security/library-route";
+import { librarySharingOrigins } from "./lib/sharing/hocus-http-origin";
 import { SITE_URL } from "./lib/site-config";
 
 let policy: string | null = null;
@@ -39,6 +40,11 @@ function libraryPolicy(): string {
   const built = buildLibraryContentSecurityPolicy({
     nodeEnv: process.env.NODE_ENV,
     scriptHashes,
+    // Inlined by Next.js at build time, like every NEXT_PUBLIC_ value.
+    connectOrigins: librarySharingOrigins({
+      NEXT_PUBLIC_LIBRARY_SHARING: process.env.NEXT_PUBLIC_LIBRARY_SHARING,
+      NEXT_PUBLIC_HOCUS_URL: process.env.NEXT_PUBLIC_HOCUS_URL,
+    }),
   });
   if (scriptHashes) policy = built;
   else if (process.env.NODE_ENV === "production" && !warned) {

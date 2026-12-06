@@ -126,6 +126,13 @@ that belong together (shares, comments) go in the same pull request.
   than deleting the line, so the file still says what production runs.
 - Turning `HOCUS_SHARES` off keeps the `shares` table and the asset files on
   disk; turning it on again brings the same shares back.
+- Sharing from My documents (`NEXT_PUBLIC_LIBRARY_SHARING=1`, W10) calls
+  the share API from the library's origin. While the library is at
+  `/library` on the sandbox, that origin is already in `HOCUS_SHARE_ORIGINS`.
+  When `LIBRARY_HOST` is set, add `https://<LIBRARY_HOST>` to both
+  `HOCUS_SHARE_ORIGINS` and `HOCUS_ALLOWED_ORIGINS` in the same pull
+  request, or shares and joins from the library fail their CORS and socket
+  checks.
 - The host's `.env.production` should not set the feature flags. If it does,
   the tracked file still wins, so removing them there is only tidying.
 

@@ -86,6 +86,7 @@ import {
   type LibraryEvent,
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
+import type { LibrarySharing } from "@/lib/platform/web/library/library-sharing";
 import {
   inAppBrowserCopy,
   showAndroidInstall,
@@ -109,6 +110,9 @@ import {
 } from "@/lib/platform/web/library/web-doc-session";
 import { withMaintenance } from "@/lib/platform/web/library/web-lease";
 import { cycleRegion, trackRegionFocus } from "@/lib/region-focus";
+import { takeJoinFragment } from "@/lib/sharing/join-address";
+import { type JoinTarget, readJoinFragment } from "@/lib/sharing/library-join";
+import { LINK_PROBLEM_COPY } from "@/lib/sharing/link";
 import { isMac } from "@/lib/shortcuts";
 import { browserLocks } from "@/lib/web-locks";
 
@@ -178,6 +182,39 @@ const SendCopySheet = dynamic(
   () => import("./send-copy-sheet").then((module) => module.SendCopySheet),
   { ssr: false },
 );
+
+/**
+ * Sharing from My documents (W10): one lazy chunk, and nothing at all in a
+ * build without `NEXT_PUBLIC_LIBRARY_SHARING=1` (the check is inlined).
+ */
+const LibraryShare =
+  process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+    ? dynamic(
+        () =>
+          import("./share/library-share").then((module) => module.LibraryShare),
+        { ssr: false },
+      )
+    : () => null;
+
+const LibraryJoin =
+  process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+    ? dynamic(
+        () =>
+          import("./share/library-share").then((module) => module.LibraryJoin),
+        { ssr: false },
+      )
+    : () => null;
+
+const LibraryStopWithKey =
+  process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+    ? dynamic(
+        () =>
+          import("./share/library-share").then(
+            (module) => module.LibraryStopWithKey,
+          ),
+        { ssr: false },
+      )
+    : () => null;
 
 /** W7's import dialog loads when it opens. */
 const ImportDialog = dynamic(
@@ -306,6 +343,10 @@ type Library = {
   images: ImageStoreHost | null | "failed";
   /** The tab's content store (appends note their title in the index). */
   store: DocStore;
+  /** Sharing (W10): null while it loads, or in a build without it. */
+  sharing: LibrarySharing | null;
+  /** Its chunk settled (loaded or failed), or the build has no sharing. */
+  sharingReady: boolean;
 };
 
 type ImagesModule =
@@ -357,6 +398,40 @@ function isListed(index: IdbDocumentIndex, id: string): boolean {
     snapshot.items.some((item) => item.id === id) ||
     (snapshot.trashed?.some((item) => item.id === id) ?? false)
   );
+}
+
+/** (W10) A join link when this page couldn't load sharing. */
+const JOIN_UNAVAILABLE =
+  "Couldn’t add this live document: sharing didn’t load. Reload the page, then open the link again.";
+
+/**
+ * (W10) The share a join address (`/library/join#id=…&e=…`) carried: read
+ * once, then the fragment leaves the address bar and history at once,
+ * before anything else can read it. Nothing is stored until Add. A build
+ * without sharing still strips it, and reads nothing.
+ */
+function useJoinLink(): [JoinTarget | null, () => void] {
+  const [link, setLink] = useState<JoinTarget | null>(null);
+  const captured = useRef(false);
+  useEffect(() => {
+    if (captured.current) return;
+    // The flag is checked inline at each use, so a build without sharing
+    // keeps none of the link grammar or its copy.
+    const taken = takeJoinFragment(
+      window,
+      process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1" ? readJoinFragment : null,
+    );
+    if (!taken) return;
+    captured.current = true;
+    const timer = setTimeout(taken.clear, 0);
+    if (process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1") {
+      const { fragment } = taken;
+      if (fragment?.kind === "join") setLink(fragment.link);
+      else if (fragment) announce(LINK_PROBLEM_COPY[fragment.kind]);
+    }
+    return () => clearTimeout(timer);
+  }, []);
+  return [link, useCallback(() => setLink(null), [])];
 }
 
 /** Opens storage, the index and the session; closes all on unmount. */
@@ -421,6 +496,9 @@ function useLibraryConnection() {
           browserJournalStorage(),
           db.evictionSentinel ?? "",
         );
+        // Sharing (W10) loads with the index; a joined document's writer
+        // waits for it before deciding whether the document may be seeded.
+        let sharingKit: Promise<LibrarySharing | null> | null = null;
         const session = createWebDocSession({
           store,
           describe: describeDoc,
@@ -428,6 +506,15 @@ function useLibraryConnection() {
           onStoredState: recountStoredStates(blobs),
           onHealth,
           journal,
+          ...(process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+            ? {
+                awaitsFirstSync: (docId: string) =>
+                  (sharingKit ?? Promise.resolve(null)).then(
+                    (kit) => kit?.host.awaitsFirstSync(docId) ?? false,
+                    () => false,
+                  ),
+              }
+            : {}),
         });
         checkMarker(db.evictionSentinel);
         index = await IdbDocumentIndex.open({
@@ -452,6 +539,20 @@ function useLibraryConnection() {
         void session
           .recoverJournaled((id) => isListed(opened, id))
           .catch(() => {});
+        if (process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1")
+          sharingKit = import("@/lib/platform/web/library/library-sharing")
+            .then((module) =>
+              module.createLibrarySharing({
+                db,
+                index: opened,
+                session,
+                store,
+                blobs,
+                locks: browserLocks(),
+              }),
+            )
+            // Without its chunk the library still works, unshared.
+            .catch(() => null);
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
         const unhook = db.addCloseHook(async () => {
@@ -476,6 +577,8 @@ function useLibraryConnection() {
         document.addEventListener("visibilitychange", onVisible);
         const shutdown = async () => {
           cancelGc();
+          if (process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1")
+            void sharingKit?.then((kit) => kit?.dispose());
           window.removeEventListener("pageshow", onShow);
           document.removeEventListener("visibilitychange", onVisible);
           shell.dispose();
@@ -492,24 +595,44 @@ function useLibraryConnection() {
         };
         if (cancelled) close();
         else {
-          setLibrary({ db, session, index: opened, images: null, store });
-          // With the editor's chunk, which needs the same media kit; a
-          // failed load is retried once, then asks for a reload.
-          loadImagesHost()
-            .catch(() => loadImagesHost(true))
-            .then(
-              ({ createWebLibraryImages }) => {
-                if (cancelled) return;
-                const images = createWebLibraryImages(blobs);
-                setLibrary((current) => current && { ...current, images });
-              },
-              () => {
-                if (cancelled) return;
-                setLibrary(
-                  (current) => current && { ...current, images: "failed" },
-                );
-              },
+          setLibrary({
+            db,
+            session,
+            index: opened,
+            images: null,
+            store,
+            sharing: null,
+            sharingReady: sharingKit === null,
+          });
+          void sharingKit?.then((sharing) => {
+            if (cancelled) return;
+            setLibrary(
+              (current) =>
+                current && { ...current, sharing, sharingReady: true },
             );
+            if (!sharing) return;
+            // A share a closed tab left half made is stopped (§8.1).
+            void sharing.host.recoverPending().catch(() => 0);
+          });
+          // With the editor's chunk, which needs the same media kit; a
+          // failed load is retried once, then asks for a reload. A live
+          // document's images come from its share (W10).
+          Promise.all([
+            loadImagesHost().catch(() => loadImagesHost(true)),
+            sharingKit,
+          ]).then(
+            ([{ createWebLibraryImages }, sharing]) => {
+              if (cancelled) return;
+              const images = createWebLibraryImages(sharing?.images ?? blobs);
+              setLibrary((current) => current && { ...current, images });
+            },
+            () => {
+              if (cancelled) return;
+              setLibrary(
+                (current) => current && { ...current, images: "failed" },
+              );
+            },
+          );
           // Delete my library (§6.5) closes everything first.
           setCloseLibrary(() => shutdown);
         }
@@ -529,6 +652,18 @@ function useLibraryConnection() {
 export function LibraryRoot() {
   const { library, problem, setProblem, blocked, storage, closeLibrary } =
     useLibraryConnection();
+  const [joinLink, clearJoin] = useJoinLink();
+  // (W10) Sharing couldn't load (its chunk failed, or no sync server): the
+  // link is already out of the address bar, so say why nothing happened.
+  const sharingMissing =
+    process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1" &&
+    library?.sharingReady === true &&
+    !library.sharing;
+  useEffect(() => {
+    if (!joinLink || !sharingMissing) return;
+    announce(JOIN_UNAVAILABLE);
+    clearJoin();
+  }, [joinLink, sharingMissing, clearJoin]);
   const [view, setView] = useState<View>({ kind: "home" });
   const [localeReady, setLocaleReady] = useState(pseudoLocale === null);
   useEffect(() => {
@@ -688,6 +823,14 @@ export function LibraryRoot() {
         onAdd={() => void addCopy()}
         onCancel={() => setCopy(null)}
       />
+      {joinLink && library?.sharing && problem === null ? (
+        <LibraryJoin
+          sharing={library.sharing}
+          link={joinLink}
+          onJoined={(id) => show({ kind: "doc", id })}
+          onClose={clearJoin}
+        />
+      ) : null}
       <Shell
         library={library}
         view={view}
@@ -948,6 +1091,8 @@ function Shell({
   // Send a copy belongs to its document (M24 review): a Back gesture
   // closes it for good, as Rename.
   const [sendOpen, setSendOpen] = useViewSheet(viewKey);
+  // Stop a link with a key… (W10, Q2 = a), from the This browser card.
+  const [stopKeyOpen, setStopKeyOpen] = useState(false);
   const promptAvailable = useInstallPrompt();
   const persistedAfterInstall = useAppInstalledPersist(engine);
   const canInstall = showAndroidInstall({
@@ -1003,6 +1148,14 @@ function Shell({
             }
           : undefined
       }
+      onStopWithKey={
+        library.sharing
+          ? () => {
+              setCardOpen(false);
+              setStopKeyOpen(true);
+            }
+          : undefined
+      }
       folder={folder}
       reminder={
         reminder.card
@@ -1049,6 +1202,28 @@ function Shell({
         : []),
     ]);
   };
+  // Sharing (W10): the open document's chip, in the tab that writes it.
+  const shareControl =
+    view.kind === "doc" &&
+    open &&
+    openLive &&
+    library.sharing &&
+    !readOnly &&
+    !libraryClosed ? (
+      <LibraryShare
+        sharing={library.sharing}
+        session={library.session}
+        docId={view.id}
+        title={entryTitle(open)}
+        phone={phone}
+        onOpen={(id) => actions.open(id)}
+        onJoinCancelled={(id) => {
+          // Nothing arrived: the empty copy goes to Trash.
+          void library.index.trash([id]);
+          onHome();
+        }}
+      />
+    ) : null;
   const showFab =
     phone &&
     view.kind === "home" &&
@@ -1129,14 +1304,17 @@ function Shell({
             onMore={view.kind === "doc" ? onDocMore : undefined}
             actions={
               view.kind === "doc" && open ? (
-                <button
-                  type="button"
-                  className="lwp-icon"
-                  aria-label="Share"
-                  onClick={() => setSendOpen(true)}
-                >
-                  <ShareIcon aria-hidden="true" />
-                </button>
+                <>
+                  {shareControl}
+                  <button
+                    type="button"
+                    className="lwp-icon"
+                    aria-label="Share"
+                    onClick={() => setSendOpen(true)}
+                  >
+                    <ShareIcon aria-hidden="true" />
+                  </button>
+                </>
               ) : null
             }
           />
@@ -1161,6 +1339,7 @@ function Shell({
                   ? placeTitle(place, snapshot)
                   : ""}
             </span>
+            {shareControl}
             <BrowserChip
               warning={storageWarning}
               open={cardOpen}
@@ -1229,6 +1408,13 @@ function Shell({
           docId={view.id}
           title={entryTitle(open)}
           onClose={() => setSendOpen(false)}
+        />
+      ) : null}
+      {stopKeyOpen && library.sharing ? (
+        <LibraryStopWithKey
+          sharing={library.sharing}
+          open={stopKeyOpen}
+          onClose={() => setStopKeyOpen(false)}
         />
       ) : null}
       {installOpen ? (

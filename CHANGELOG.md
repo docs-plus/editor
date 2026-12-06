@@ -9,6 +9,139 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: W10's retry test and the first share's backup reminder (#486)
+
+#### Added
+
+- **The first share makes the backup reminder due at once** (web library
+  §8.2): a share's secrets never go into a backup, so its content should.
+  The library records its first live share once (`first_shared_at`), and
+  the pill shows until the next Export all; only a snooze chosen after the
+  share postpones it.
+- **`SHARE_FAILED_TOKENS_WINDOW_MS`** (Hocus, default 60000): the window
+  both failed-token limits count over. Under `NODE_ENV=production` it is
+  floored at 60000, so it can only make throttling stricter.
+- **Retry exit test** (`tests/e2e/library-share-retry.spec.ts`): a share
+  over its failed-token limit refuses a joined browser as
+  `share_unavailable`; it shows Paused, never Ended, keeps its link and
+  reconnects by itself once the window passes. The sharing chip carries
+  `data-connection` for it.
+
+#### Deploy
+
+Nothing to do: the window keeps its one-minute default. When sharing
+turns on (`NEXT_PUBLIC_LIBRARY_SHARING=1`), the library chunk group
+measures 122,035 B gz with comments on, 1,385 B over the library fence,
+which CI measures with sharing off: the PR that turns it on adds that
+ledger line and raises
+`LIBRARY_CHUNK_LEDGER_BYTES` by the same amount.
+
+### Added: add a live share to My documents (#478)
+
+#### Added
+
+- **Add to My documents** on the `/s/` page, next to Continue in browser,
+  behind `NEXT_PUBLIC_LIBRARY_SHARING` with `NEXT_PUBLIC_LIBRARY` (both off
+  by default). It opens the
+  library's join address, `/library/join` (`/join` on the library's own
+  host), with the share in the URL fragment only. The library clears the
+  fragment from the address bar and history as soon as it reads it, asks
+  before it stores anything, then opens the document syncing live.
+- **W10's exit test** (`tests/e2e/library-share.spec.ts`): share from My
+  documents, join in a second browser, edit both ways, stop sharing. It
+  runs in the chromium project; CI's e2e build turns the flag on.
+- A joined document's sharing chip has no Manage sharing: only the owner
+  can stop or reset the link.
+- Joining a share this library already holds opens its document, out of
+  Trash if it was there; two tabs joining one link at once open the same
+  document. If sharing didn't load, the page says so instead of dropping
+  the link, and a build without sharing still clears a join link's secret
+  from the address bar.
+
+#### Deploy
+
+Nothing to do: the flag is off. When `LIBRARY_HOST` is set, add the
+library's origin to `HOCUS_SHARE_ORIGINS` and `HOCUS_ALLOWED_ORIGINS` (deploy
+runbook, Production feature flags).
+
+### Added: share live from My documents (#473)
+
+#### Added
+
+- **Share live from My documents**, behind the new build flag
+  `NEXT_PUBLIC_LIBRARY_SHARING` (off by default): the open document gets
+  **Share live**, a consent dialog, then the sharing chip with Copy link and
+  Manage sharing (Reset link, Make view-only, Stop sharing), as on desktop.
+  Every Live state uses desktop's chip copy, with "this browser" where
+  desktop says "this computer".
+- **The web share host** (`lib/platform/web/library/web-share-host.ts`)
+  answers desktop's `share.*` calls in the page, so `useLiveShare`, the
+  share flow and the sync driver (with its retry contract) run unchanged.
+  Only the tab that writes the document shares it; a share half made by a
+  closed tab is stopped by the next tab that holds that document.
+- **The consent dialog** says that this browser keeps the only key that can
+  stop the link, with Safari's 7-day line in a Safari tab (§8.3).
+- **Stop-sharing key** (Q2 = a): Manage sharing › **Save a stop-sharing
+  key…** copies the key or downloads it as a file, and asks for the new one
+  after Reset link. **Stop a link with a key…** in the This browser card
+  stops a link with a saved key, even after the browser lost the library.
+- **Images:** the web never uploads them (production runs `HOCUS_ASSETS`
+  read-only). The consent dialog says how many stay in this browser; a
+  document's images already on the share are fetched, checked against
+  their hash and stored in the library.
+- **No request on open:** as desktop since #469, `share.info` answers
+  from the switch the last Share found (on until one finds it off), and
+  Share stays pressable while the server has sharing off, so each press
+  asks again.
+- My documents' CSP allows the Hocus socket and its HTTP origin only while
+  the flag is on, and a production build shares only through the build's
+  sync server (never the e2e hook's).
+- **Across tabs:** the tab uploading a share holds a lock on it until it
+  commits or cancels, and commits or cancels only the share it began, so
+  a tab that took the document over with Edit here anyway can't stop that
+  upload, and a late Cancel never ends the new writer's share. A share a
+  closed tab left half made no longer blocks Share live in the tab that
+  took over the document. Stop a link with a key in one tab takes the
+  document's writer tab to Local; a tab believes that message only once
+  the share is gone from its own storage.
+
+#### Deploy
+
+Nothing to do: the flag is off, and `deploy/production.env` now says so.
+To turn it on, set `NEXT_PUBLIC_LIBRARY_SHARING=1` with
+`NEXT_PUBLIC_LIBRARY=1` and `NEXT_PUBLIC_SHARES=1`, and make sure the
+library's origin is in `HOCUS_SHARE_ORIGINS`. Without `LIBRARY_HOST` a
+production build with it on fails unless
+`LIBRARY_SHARING_ALLOW_SHARED_ORIGIN=1` is set too: on the sandbox's
+origin a sandbox script could read every share secret, so that is the
+owner's call. With it on, a production build also needs
+`NEXT_PUBLIC_HOCUS_URL` (shares go only to the build's sync server).
+
+### Added: one share client for desktop and the web library (#467)
+
+#### Added
+
+- **`lib/sharing/share-client.ts`:** going live, committing, cancelling,
+  Reset link, Make view-only, Stop sharing, Stop syncing here and joining
+  now live in one host-free module. Desktop main runs it over its storage
+  worker (`desktop/main/share-service.ts` is now a thin adapter), and the
+  web library (W10) will run it in the page.
+- **`lib/sharing/share-keys.ts`:** a share's secrets made with WebCrypto:
+  `e` and the owner secret from `crypto.getRandomValues`, tokens derived
+  with HKDF `deriveBits`, and only the three SHA-256 hashes for the server.
+  A test checks it against desktop main's Node derivation and the frozen
+  S1c vectors.
+- **`IdbSecretStore`** (`lib/platform/web/library/idb-secret-store.ts`): the
+  web library's `remotes` store, with the checks desktop storage makes (one
+  share per document, no template or trashed document, a status change or
+  delete only for its own share id). Secrets are stored unencrypted, as the
+  web library design §8.2 decides, and never exported.
+- **`stopWithKey`:** stops a share with a pasted owner token (the
+  stop-sharing key, Q2). A wrong key is refused, never read as stopped.
+
+Nothing is visible yet: the web library's sharing UI comes in the next
+pull requests, behind its own flag.
+
 ### Returning sandbox browsers move to the new page look (#453)
 
 #### Changed

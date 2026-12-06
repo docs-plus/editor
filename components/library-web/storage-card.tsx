@@ -44,6 +44,8 @@ export type StorageCardActions = {
   onDeleteLibrary: () => void;
   /** Import… (W7): files, a backup zip or a folder. */
   onImport?: () => void;
+  /** Stop a link with a key… (W10, Q2 = a): only while sharing is on. */
+  onStopWithKey?: () => void;
   /** The backup reminder (§6.2), when one is due: it leads the card. */
   reminder?: {
     copy: StateCopy;
@@ -121,6 +123,7 @@ export function StorageCard({
   onExportAll,
   onDeleteLibrary,
   onImport,
+  onStopWithKey,
   reminder,
   folder,
   phone,
@@ -265,6 +268,13 @@ export function StorageCard({
           <div className="lw-actions">
             <Button size="sm" variant="outline" onClick={onImport}>
               Import…
+            </Button>
+          </div>
+        ) : null}
+        {onStopWithKey ? (
+          <div className="lw-actions">
+            <Button size="sm" variant="outline" onClick={onStopWithKey}>
+              Stop a link with a key…
             </Button>
           </div>
         ) : null}

@@ -60,6 +60,7 @@ import {
   SHARE_EXPIRY_DAYS,
   SHARE_FAILED_TOKENS_PER_PREFIX,
   SHARE_FAILED_TOKENS_PER_SHARE,
+  SHARE_FAILED_TOKENS_WINDOW_MS,
   SHARE_GLOBAL_CREATION_LIMIT_PER_HOUR,
   SHARE_IP_HASH_KEY,
   SHARE_IP_HASH_RETENTION_DAYS,
@@ -209,6 +210,7 @@ export function createShareServer(options: ShareServerOptions): ShareServer {
   const failedTokens = createFailedTokenLimiter({
     perShare: SHARE_FAILED_TOKENS_PER_SHARE,
     perPrefix: SHARE_FAILED_TOKENS_PER_PREFIX,
+    windowMs: SHARE_FAILED_TOKENS_WINDOW_MS,
     now,
   });
   const expiryMs = SHARE_EXPIRY_DAYS * DAY_MS;

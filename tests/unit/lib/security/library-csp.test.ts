@@ -11,6 +11,7 @@ import {
   parseLibraryCspFile,
 } from "@/lib/security/library-csp-file";
 import { routeLibrary } from "@/lib/security/library-route";
+import { librarySharingOrigins } from "@/lib/sharing/hocus-http-origin";
 import { libraryScriptHashes, scriptHash } from "@/scripts/library-csp";
 
 const directive = (csp: string, name: string) =>
@@ -43,6 +44,44 @@ describe("buildLibraryContentSecurityPolicy", () => {
       scriptHashes: null,
     });
     expect(directive(csp, "script-src")).toEqual(["'self'"]);
+  });
+
+  it("opens connect-src to the Hocus origins only while sharing is on (W10)", () => {
+    const csp = buildLibraryContentSecurityPolicy({
+      nodeEnv: "production",
+      scriptHashes: [HASH],
+      connectOrigins: ["wss://ws.tiny.docs.plus", "https://ws.tiny.docs.plus"],
+    });
+    expect(directive(csp, "connect-src")).toEqual([
+      "'self'",
+      "wss://ws.tiny.docs.plus",
+      "https://ws.tiny.docs.plus",
+    ]);
+    expect(directive(csp, "script-src")).toEqual(["'self'", `'${HASH}'`]);
+  });
+
+  it("adds the Hocus origins to the proxy's CSP only when the flag is exactly 1", () => {
+    const hocus = "wss://ws.tiny.docs.plus";
+    for (const off of [undefined, "", "0", "true", " 1"])
+      expect(
+        librarySharingOrigins({
+          NEXT_PUBLIC_LIBRARY_SHARING: off,
+          NEXT_PUBLIC_HOCUS_URL: hocus,
+        }),
+      ).toEqual([]);
+    expect(
+      librarySharingOrigins({
+        NEXT_PUBLIC_LIBRARY_SHARING: "1",
+        NEXT_PUBLIC_HOCUS_URL: hocus,
+      }),
+    ).toEqual([hocus, "https://ws.tiny.docs.plus"]);
+    // A socket URL that isn't ws(s) opens nothing.
+    expect(
+      librarySharingOrigins({
+        NEXT_PUBLIC_LIBRARY_SHARING: "1",
+        NEXT_PUBLIC_HOCUS_URL: "https://evil.example",
+      }),
+    ).toEqual([]);
   });
 
   it("lets the dev server evaluate and hot-reload", () => {
@@ -106,6 +145,35 @@ describe("routeLibrary", () => {
     expect(routeLibrary({ ...base, pathname: "/about" })).toEqual({
       kind: "pass",
     });
+    // Joining a share (W10) is the library page too.
+    expect(routeLibrary({ ...base, pathname: "/library/join" })).toEqual({
+      kind: "library",
+      rewrite: "/library",
+    });
+    expect(routeLibrary({ ...base, pathname: "/join" })).toEqual({
+      kind: "pass",
+    });
+  });
+
+  it("sends a join to the library host's /join, keeping the fragment", () => {
+    const libraryHost = "my.tiny.docs.plus";
+    const own = { host: "my.tiny.docs.plus", libraryHost, sandboxOrigin };
+    expect(routeLibrary({ ...own, pathname: "/join" })).toEqual({
+      kind: "library",
+      rewrite: "/library",
+    });
+    expect(routeLibrary({ ...own, pathname: "/library/join" })).toEqual({
+      kind: "redirect",
+      location: "/join",
+    });
+    expect(
+      routeLibrary({
+        host: "tiny.docs.plus",
+        libraryHost,
+        sandboxOrigin,
+        pathname: "/library/join",
+      }),
+    ).toEqual({ kind: "redirect", location: "https://my.tiny.docs.plus/join" });
   });
 
   it("gives the library host only the library, and sends the sandbox's /library there", () => {

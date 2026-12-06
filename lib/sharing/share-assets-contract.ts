@@ -59,6 +59,39 @@ export const SHARE_ASSET_DEFAULTS = {
   maxSide: 16_384,
 } as const;
 
+/** The asset limits a client reads from `/api/info`. */
+export type AssetLimits = {
+  mode: ShareAssetsMode;
+  maxAssetBytes: number;
+  maxShareAssetBytes: number;
+  maxShareAssets: number;
+};
+
+/** The `/api/info` asset fields, with a pre-P4.4d server read as `off`. */
+export function assetLimitsOf(info: Record<string, unknown>): AssetLimits {
+  const features = info.features as { assets?: unknown } | undefined;
+  const mode = features?.assets;
+  const number = (value: unknown, fallback: number) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? value
+      : fallback;
+  return {
+    mode: mode === "on" || mode === "readonly" ? mode : "off",
+    maxAssetBytes: number(
+      info.maxAssetBytes,
+      SHARE_ASSET_DEFAULTS.maxAssetBytes,
+    ),
+    maxShareAssetBytes: number(
+      info.maxShareAssetBytes,
+      SHARE_ASSET_DEFAULTS.maxShareAssetBytes,
+    ),
+    maxShareAssets: number(
+      info.maxShareAssets,
+      SHARE_ASSET_DEFAULTS.maxShareAssets,
+    ),
+  };
+}
+
 /** `/api/info` gains these (inside the existing info object). */
 export type ShareAssetInfo = {
   features: { assets: ShareAssetsMode };
