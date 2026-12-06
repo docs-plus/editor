@@ -9,6 +9,60 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Security: never apply deletes over offline clocks no peer could have seen (#442)
+
+#### Security
+
+- **Deleted content planted with a person's predicted placement at their
+  offline clocks deleted their offline text.** Client ids aren't
+  authenticated. While Bob is offline, Mallory writes deleted content under
+  his id at his next clocks, anchored next to his last caret in awareness
+  (Bob typing on at the end of his text is predictable). The server can't
+  compare deleted content, so Bob's reconnect re-send passed as a repeat,
+  the server echoed his sync check, and the deletes held over his clocks
+  (#434) applied: his offline text was gone, on his side and for everyone.
+  It reproduced on `main` against a real Hocus with Bob's real session.
+  - A session now records, per client id, the highest clock it handed to
+    an open socket (`lib/sync/sent-clocks.ts`). It takes a snapshot when
+    each connection opens, before HocuspocusProvider flushes the frames it
+    queued offline (it flushes them on the socket's first message, after
+    the session's sync step 1 went out, and Hocus handles a connection's
+    frames in order).
+  - When the server's sync step 1 holds an id's clocks past that snapshot,
+    no peer could have seen them, so someone else wrote there. The session
+    re-issues that id from its last acknowledged clock before answering
+    (`verifyOnSync` in `lib/sync/overlap-verify.ts`). It doesn't wait for
+    a refusal, and it neither re-sends nor holds those clocks. Deletes over
+    them then hit only the given-up id. A frame lost in flight under the
+    same squat moves too, since a squat starts where the server's copy of
+    the id ended.
+  - Everything counts as sent as soon as it might be: the document's own
+    id after every transaction while the socket is open, and the whole
+    document once a connection gets its first frame. An under-count would
+    re-issue an honest person's landed text. An over-count only leaves a
+    squat to the re-send's check, as before.
+  - Deleted text planted at a person's offline clocks in a paragraph of the
+    attacker's own (#428) is now caught the same way, before the
+    `placement` refusal. The held deletes still cover frames that were in
+    flight when the socket dropped.
+
+#### Known gaps
+
+- Frames in flight when the socket dropped were sent, so a plant with the
+  person's exact placement over only those still passes as a repeat. Ids a
+  page load takes in from the device copy have no record of what the
+  earlier load sent, so a reload (or a discarded tab) offline still relies
+  on the re-send's check. Both need an authenticated client id or a stored
+  sent clock (#428).
+- An honest relay is re-issued needlessly. Another tab can restore the
+  device copy and upload this tab's offline text while this tab is still
+  offline. This tab then re-issues that text on its reconnect, and a peer's
+  delete of it made in between is undone. The text itself is kept.
+
+#### Deploy
+
+- Nothing to do. Client only; no protocol, storage or server change.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed
@@ -434,11 +488,12 @@ since the previous tag.
 - A plant with the person's exact placement and deleted content at their
   offline clocks: the server can't compare deleted content, so their
   re-send passes as a repeat and the held deletes apply, exactly as in the
-  honest lost-acknowledgement case. Only an authenticated client id (the
-  per-device secret proposal in #428, an owner decision) tells them apart.
-  Guessing the placement means guessing where they typed offline (typing on
-  at the end of their own text is predictable). #442 proposes closing it
-  for offline clocks without one.
+  honest lost-acknowledgement case. Closed for clocks the session never
+  sent by "deletes over offline clocks no peer could have seen" above
+  (#442). It stays open for frames in flight when the socket dropped and
+  for ids a page load takes in from the device copy; only an authenticated
+  client id (the per-device secret proposal in #428, an owner decision)
+  closes those.
 - A Hocus rolled back without the bundle never echoes checks, so every
   editor pauses after a reconnect (#443).
 - A `gc` plant at an id from a copy saved before #422 (it stored no ids):

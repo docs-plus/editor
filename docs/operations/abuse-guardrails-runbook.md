@@ -337,8 +337,11 @@ Search logs for these JSON event names:
     person's ids.
   - Deleted text planted at a disconnected person's next clocks, anywhere
     in the document (the attacker's own live paragraph will do), is caught
-    (#428): their reconnect's sync step 2 carries only the delete over
-    their offline clocks, and their session holds every received delete
+    (#428). Since #442, offline clocks the session never sent are
+    re-issued at the sync (below, "Clocks a session never sent"), before
+    any refusal; the hold still covers frames that were in flight when the
+    socket dropped. Their reconnect's sync step 2 carries only the delete
+    over those clocks, and their session holds every received delete
     over the clocks its re-send covers until that re-send is checked. On
     the `placement` refusal it drops them and re-issues; the rejoin's sync
     step 2 brings them again and they hit only the given-up ids. On
@@ -373,13 +376,30 @@ Search logs for these JSON event names:
     - A Hocus older than this change never echoes, so new bundles pause
       their reconnect re-sends there: roll Hocus back only with the
       bundle.
+  - Clocks a session never sent (#442, `lib/sync/sent-clocks.ts`): a
+    session records, per client id, the highest clock it handed to an open
+    socket, and takes a snapshot when each connection opens, before the
+    provider flushes the frames it queued offline. When the server's sync
+    step 1 holds an id's clocks past that snapshot, no peer could have seen
+    them: the session re-issues that id from its last acknowledged clock
+    before answering, with no refusal, and never re-sends or holds those
+    clocks. This catches a plant with the person's exact placement and
+    deleted content at their offline clocks, which the server can't tell
+    from a repeat. Nothing is logged: the session acts alone, so the trace
+    is a fresh client id for that person and the server's deletes over the
+    squatted clocks. An honest relay (another tab restoring the device copy
+    and uploading this tab's offline text while this tab is still offline)
+    is re-issued too; the text is kept, and a peer's delete of it made in
+    between is undone.
   - Not caught yet:
-    - a plant with the person's exact placement and deleted content at
-      their offline clocks: the server can't compare deleted content, so
-      the re-send passes as a repeat and the held deletes apply, as in the
-      honest lost-acknowledgement case. Only an authenticated client id
-      (#428's per-device secret proposal, an owner decision) tells them
-      apart;
+    - a plant with the person's exact placement and deleted content over
+      frames that were in flight when the socket dropped (they were sent),
+      or at the offline clocks of an id a page load took in from the
+      device copy (a reload or a discarded tab offline: the earlier load's
+      sends aren't stored). The re-send passes as a repeat and the held
+      deletes apply, as in the honest lost-acknowledgement case. Only an
+      authenticated client id (#428's per-device secret proposal, an owner
+      decision), or for the reload a stored sent clock, tells them apart;
     - a long squat or collected plant under an id from an earlier page
       load when the copy was saved before #422, the id fell out of the 32
       kept, or the browser has no Web Locks (there, two tabs restoring one
