@@ -130,6 +130,32 @@ function expectConverged(a: CollabEditorFixture, b: CollabEditorFixture) {
   expect(b.errors).toEqual([]);
 }
 
+/**
+ * One remote transaction from `ops` (`|@3,a@10`): each op at its old block
+ * offset, mapped through the ops before it. `del` deletes the position's
+ * node or letter, `|` and `@` add a break or a chip, anything else is typed.
+ */
+function applyOps(site: CollabEditorFixture, ops: string) {
+  site.editor
+    .chain()
+    .command(({ tr }) => {
+      for (const op of ops.split(",")) {
+        const what = op.slice(0, op.lastIndexOf("@"));
+        const pos = tr.mapping.map(
+          BODY + Number(op.slice(op.lastIndexOf("@") + 1)),
+        );
+        if (what === "del") tr.delete(pos, pos + 1);
+        else if (what === "|")
+          tr.insert(pos, site.editor.schema.nodes.hardBreak.create());
+        else if (what === "@")
+          tr.insert(pos, site.editor.schema.nodes.docChip.create(CHIP.attrs));
+        else tr.insertText(what, pos);
+      }
+      return true;
+    })
+    .run();
+}
+
 /** One edit of a text block's shape (`quick|brown`): tokens added or removed. */
 type ShapeEdit = { insert: string } | { remove: string };
 
@@ -329,24 +355,7 @@ describe("a collaborator's inline node before your caret", () => {
     ] as const) {
       const { a, b } = twoWindows([paragraph(start)]);
       a.editor.commands.setTextSelection(BODY + caret);
-      b.editor
-        .chain()
-        .command(({ tr }) => {
-          for (const op of ops.split(",")) {
-            const what = op.slice(0, op.lastIndexOf("@"));
-            const pos = tr.mapping.map(
-              BODY + Number(op.slice(op.lastIndexOf("@") + 1)),
-            );
-            if (what === "del") tr.delete(pos, pos + 1);
-            else if (what === "|")
-              tr.insert(pos, b.editor.schema.nodes.hardBreak.create());
-            else if (what === "@")
-              tr.insert(pos, b.editor.schema.nodes.docChip.create(CHIP.attrs));
-            else tr.insertText(what, pos);
-          }
-          return true;
-        })
-        .run();
+      applyOps(b, ops);
       press(a, "!");
       expectConverged(a, b);
       expect({ start, caret, ops, text: bodyShape(a) }).toEqual({
@@ -355,6 +364,36 @@ describe("a collaborator's inline node before your caret", () => {
         ops,
         text: expected,
       });
+      for (const site of open.splice(0)) site.destroy();
+    }
+  });
+
+  it("known limits (#496): misplaces your caret where upstream did not", () => {
+    // Today's behaviour, pinned so that a fix flips it on purpose. Each is
+    // outside every reading of the change, and upstream's recovery got it
+    // right (in brackets). `relativePositionKept` reads Yjs's position as
+    // lost: a caret just before a node is anchored to that node, so
+    // deleting it reads as lost; a caret at a text's start checks the
+    // text's first item ever, which an emptied text deletes. With Yjs's
+    // offset ignored, `mapTextOffset` puts an insert at exactly the
+    // caret's offset after the caret instead of leaving it to upstream.
+    for (const [start, caret, ops, today, upstream] of [
+      ["|ba|b", 1, "del@3,aa@0", "!aa|bab", "aa|!bab"],
+      ["ba@|aabba", 3, "del@3,ab@2", "ba!ab@aabba", "baab@!aabba"],
+      ["|aaab|aa", 1, "del@5,ab@0", "!ab|aaabaa", "ab|!aaabaa"],
+    ] as const) {
+      const { a, b } = twoWindows([paragraph(start)]);
+      a.editor.commands.setTextSelection(BODY + caret);
+      applyOps(b, ops);
+      press(a, "!");
+      expectConverged(a, b);
+      expect({ start, caret, ops, text: bodyShape(a) }).toEqual({
+        start,
+        caret,
+        ops,
+        text: today,
+      });
+      expect(upstream).not.toBe(today);
       for (const site of open.splice(0)) site.destroy();
     }
   });
@@ -574,8 +613,9 @@ describe("a collaborator's inline node before your caret", () => {
       // change gives. Where repeated letters make a tie (in `aaaa` an edit
       // reads as before or after the caret alike), no client can tell which
       // letter the collaborator meant: the caret goes where Yjs put it if
-      // Yjs kept the letter it follows, else where upstream put it (the
-      // pinned cases above, and Limits in the upstream report).
+      // its anchor survived, else to the reading the text alone gives or to
+      // upstream's recovery (the pinned cases and known limits above, and
+      // Limits in the upstream report).
       for (let seed = 1; seed <= FUZZ_SEEDS; seed += 1) {
         const rng = seededRng(seed);
         let start = "";

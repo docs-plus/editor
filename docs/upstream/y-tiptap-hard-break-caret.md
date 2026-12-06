@@ -140,13 +140,14 @@ added or deleted:
 1. Map the position's offset in the block's **text** (inline nodes left
    out) through the block's text edit, if there is one. Find the edit from
    both ends, because repeated letters can put it anywhere between the two
-   readings. Keep Yjs's offset when one reading agrees with it and Yjs
-   still has the letter the position follows (its relative position's
-   item, or at a text's start the text and its first letter). Otherwise
+   readings. Keep Yjs's offset when one reading agrees with it and the
+   item its relative position is anchored to survived: the letter before
+   the position, else the inline node after it, else the first item ever
+   in its text (or its block, after a node at the block's end). Otherwise
    use the offset every reading agrees on. Otherwise leave the position to
    the recovery.
 
-   The letter check matters because writing the block can re-create the
+   The anchor check matters because writing the block can re-create the
    letter: a node added or deleted next to it can split, merge or empty
    its `Y.XmlText`. Yjs then resolves to the other side of the node, one
    place off, and that offset can match the wrong reading. In
@@ -259,9 +260,11 @@ const mapTextOffset = (oldText: string, newText: string, t: number, y: number) =
 }
 
 /**
- * Whether the letter a relative position follows (or, at a text's start,
- * the text and its first letter) survived the change, so that Yjs's offset
- * is exact.
+ * Whether the item a relative position is anchored to survived the change,
+ * so that Yjs's offset is exact: the letter before the position, else the
+ * inline node after it, else the first item ever in its text (or in its
+ * block, after a node at the block's end). A deleted node or first item
+ * reads as lost although Yjs may still be right (see Limits).
  */
 const relativePositionKept = (ydoc: Y.Doc, relPos: Y.RelativePosition) => {
   try {
@@ -352,15 +355,19 @@ const recoverSelectionEndpoint = (
 }
 ```
 
-`restoreRelativeSelection` passes each end's check:
+`restoreRelativeSelection` passes each end's check, and recovers a
+collapsed caret once (both ends come from the same position):
 
 ```ts
+const collapsed = relSel.absAnchor === relSel.absHead && anchor === head
 anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, () =>
   relativePositionKept(binding.doc, relSel.anchor),
 )
-head = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () =>
-  relativePositionKept(binding.doc, relSel.head),
-)
+head = collapsed
+  ? anchor
+  : recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () =>
+      relativePositionKept(binding.doc, relSel.head),
+    )
 ```
 
 `isMisresolvedAfterStructuralChange` takes the optional `knownExpected`
@@ -376,10 +383,12 @@ Notes:
   a remote change touched that block, including a collaborator typing in
   it. When the inline nodes changed or moved, it adds a text compare, a
   Yjs item lookup and the existing
-  `findAbsolutePositionAfterStructuralChange` call (made once now). On a
-  5,000-character paragraph with 190 children, the passes and the compare
-  take a few microseconds each. That is about as long as the two
-  `textContent` reads in `isMisresolvedAfterStructuralChange`.
+  `findAbsolutePositionAfterStructuralChange` call (made once now). A
+  collapsed caret does this once, not once per end. On a 5,000-character
+  paragraph with 100 breaks, with a collaborator typing before the caret,
+  restoring a selection end takes 15–30 µs longer than on 3.3.1 (42–46 µs
+  there); typing after the caret adds about 7 µs, and a paragraph without
+  inline nodes nothing measurable.
 - We ran `main`'s `undo-selection`, `nested-selection` and
   `concurrent-block-start` tests against 3.3.1 under Bun with happy-dom.
   Some of them fail on 3.3.1 itself in that setup. The same tests pass and
@@ -398,7 +407,8 @@ These cases are left as upstream handles them:
 - **Text added at the caret's own text offset on the far side of a node
   next to the caret, or text deleted between a node and the caret.** The
   text can't tell the two sides apart, so Yjs decides, as it does for a
-  node added at the caret.
+  node added at the caret, while its anchor survived (see the next limit
+  when it didn't).
 - **An edit in a run of one letter, when Yjs lost the letter the caret
   follows.** In `aaaa` an edit reads as before or after the caret alike,
   and no client can tell which letter the collaborator changed. The
@@ -410,6 +420,30 @@ These cases are left as upstream handles them:
   3.3.1 gives the same. Where Yjs kept the letter, its offset breaks the
   tie. That follows the collaborator's Yjs diff, which can place the edit
   in another letter of the run than the one they typed at.
+- **Cases now worse than 3.3.1.** A small share: in an independent fuzz
+  of 25,000 single remote changes (five alphabets, some documents edited
+  first, some range selections), the patch fixes 8,754 cases 3.3.1 gets
+  wrong and breaks 122 it gets right, about 0.5%, 28 of them outside every
+  reading of the change. The anchor check reads Yjs's position as lost
+  where it is not, and the fallback is not always the recovery:
+  - A caret just before an inline node is anchored to that node, so
+    deleting the node reads as lost, although Yjs still resolves it right.
+  - A caret at a text's start checks the text's first item ever: an old
+    deleted letter, the letter after the caret deleted by the
+    collaborator's write of the block, or a text emptied in place all read
+    as lost.
+  - With Yjs's offset ignored, an insert at exactly the caret's text
+    offset always reads as after the caret (`t <= prefixBeforeSuffix`)
+    instead of going to the recovery, blind to the nodes.
+
+  Examples (one remote change; `^` the caret, 3.3.1 in brackets):
+  `|ba|b`, caret 1, the second break deleted and `aa` typed at 0 gives
+  `^aa|bab` (`aa|^bab`); `ba@|aabba`, caret 3, the break deleted and `ab`
+  typed at 2 gives `ba^ab@aabba` (`baab@^aabba`); `|aaab|aa`, caret 1, the
+  second break deleted and `ab` typed at 0 gives `^ab|aaabaa`
+  (`ab|^aaabaa`). Telling "moved by the write" from "deleted" needs the
+  caret's neighbouring item IDs taken when the selection is stored, or the
+  transaction's delete set. Tracked as docs-plus/editor#496.
 
 ## Downstream
 
@@ -417,7 +451,8 @@ TinyDocy (docs.plus) ships this as part of its `bun patch` of 3.3.1, with
 two-editor unit tests that cover hard breaks and an inline atom node, the
 caret before and after the node, deletes, several nodes, text edited in
 the same change, ties in a run of one letter, a range selection, nested
-blocks and a moved block. A 200-seed fuzz checks that the caret keeps its
+blocks, a moved block, and the three cases above as known limits. A
+200-seed fuzz checks that the caret keeps its
 offset in the text and its side of the nodes there. A second fuzz runs one
 remote change (a node added or deleted, plus text added or deleted
 anywhere) over the letters `a`, `ab` and `quickbrown`. Wherever the text
@@ -425,6 +460,6 @@ places the caret, that fuzz checks the caret against every reading of the
 change. A Playwright test covers two browser windows.
 
 At 3,000 seeds per alphabet, 3.3.1 misplaces the caret in about a third of
-these cases. With the patch, no case places the caret where 3.3.1 placed it
-right, counting both readings in a tie as right. The cases still off are
-the ties above, where 3.3.1 is off too.
+these cases. The patch fixes nearly all of them. That fuzz starts from
+fresh documents and skips ties, and finds nothing worse than 3.3.1; the
+wider fuzz above finds 122 of 25,000 (the last limit).

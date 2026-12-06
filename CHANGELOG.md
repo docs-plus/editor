@@ -27,10 +27,12 @@ since the previous tag.
   when offline edits arrive in one update (`placeByTextOffset`). In a run
   of one letter (`aaaa`, the `ll` in `all`), where that edit reads as
   before or after the caret, the caret goes where Yjs puts it only while
-  the letter it follows survived, else where it went before. Text edited
-  on both sides of the caret in that one change can still move it, as
-  before (#496). Upstream has the same bug; the report is ready to file
-  in `docs/upstream/y-tiptap-hard-break-caret.md`.
+  the item it is anchored to survived. A small share of cases (about 0.5%
+  of a 25,000-case fuzz) now land worse than before, where that check reads
+  a deleted node or a rewritten text as lost; they and text edited on both
+  sides of the caret in that one change are #496. Upstream has the same
+  bug; the report is ready to file in
+  `docs/upstream/y-tiptap-hard-break-caret.md`.
 
 #### Deploy
 
