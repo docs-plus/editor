@@ -37,9 +37,14 @@ since the previous tag.
 - My documents' CSP allows the Hocus socket and its HTTP origin only while
   the flag is on, and a production build shares only through the build's
   sync server (never the e2e hook's).
-- **Across tabs:** a share a closed tab left half made no longer blocks
-  Share live in the tab that took over the document, and Stop a link with
-  a key in one tab takes the document's writer tab to Local.
+- **Across tabs:** the tab uploading a share holds a lock on it until it
+  commits or cancels, and commits or cancels only the share it began, so
+  a tab that took the document over with Edit here anyway can't stop that
+  upload, and a late Cancel never ends the new writer's share. A share a
+  closed tab left half made no longer blocks Share live in the tab that
+  took over the document. Stop a link with a key in one tab takes the
+  document's writer tab to Local; a tab believes that message only once
+  the share is gone from its own storage.
 
 #### Deploy
 
@@ -50,7 +55,8 @@ library's origin is in `HOCUS_SHARE_ORIGINS`. Without `LIBRARY_HOST` a
 production build with it on fails unless
 `LIBRARY_SHARING_ALLOW_SHARED_ORIGIN=1` is set too: on the sandbox's
 origin a sandbox script could read every share secret, so that is the
-owner's call.
+owner's call. With it on, a production build also needs
+`NEXT_PUBLIC_HOCUS_URL` (shares go only to the build's sync server).
 
 ### Added: one share client for desktop and the web library (#467)
 
