@@ -415,17 +415,52 @@ Search logs for these JSON event names:
       bound it like any other traffic.
     - Every check waits for its echo, held or not: unanswered, the
       session syncs again, as above.
-    - A Hocus older than #434 never echoes (rolled back alone, #443).
-      The server answers sync step 1 only after it has read every
-      earlier frame, and a current Hocus echoes each check as it reads it,
-      so a connection whose server answered all four re-syncs with no
-      check echoed has a server that ignores checks. For the rest of that
+    - Until a connection's first echo, the session also sends an empty
+      update (two bytes) right behind each check, unless the connection is
+      read-only (#464). Hocus applies it as a no-op (nothing broadcast or
+      stored) and acknowledges it. A current Hocus echoes the check before
+      it reads that frame, so the echo arrives first; that ends the extra
+      frames for the connection (usually one per connection in all).
+    - A Hocus older than #434 never echoes (rolled back alone, #443). A
+      current Hocus echoes each check from `beforeHandleMessage` before it
+      reads the connection's next frame, so the echo of check N always
+      reaches the session before the acknowledgement of any frame sent
+      after it. The session counts the frames it sends that Hocus
+      acknowledges (sync step 2 and updates; never sync step 1, awareness,
+      stateless, auth or close frames), so it knows which acknowledgement
+      answers a frame sent after the check (`lib/sync/check-overtake.ts`).
+      When that acknowledgement comes first (usually the empty update's,
+      one round trip after the check), the server read the check and
+      ignored it: the session falls back at once (#464). When it can't
+      count (no socket to read, more acknowledgements than frames, or a
+      check sent before the connection opened still queued on the socket,
+      which would count against the new connection's rate limit), it waits
+      instead: a connection whose server answered all four re-syncs with
+      no check echoed (after 10, 20, 40 and 80 s, the slow backstop) has a
+      server that ignores checks too. Either way, for the rest of that
       connection the session works as before #434: it acknowledges by the
       provider's count, holds nothing (the next sync step 2's deletes
       apply as they come) and doesn't pause. One echo on the connection
-      rules this out, so a current Hocus that skips an echo (only past the
-      rate limit, which an honest session never reaches) can't trigger
-      it, and each new connection starts in echo mode again. While Hocus
+      rules both out, and each new connection starts in echo mode again.
+    - Why nobody else can trigger the fallback on a current Hocus (#464):
+      Hocus sends an acknowledgement only to the connection whose own
+      frame it applied (Redis and direct connections send none), and the
+      session's frames are counted from the provider's `outgoingMessage`
+      event and the socket's queue, so the count of acknowledgements still
+      owed can run high (the fallback waits for the backstop) but never
+      low. The first check on a connection is never past the rate limit,
+      and a malformed check is never the session's, so a current Hocus
+      always echoes it, and a later check is only watched until that echo.
+      A detach and attach on one socket keeps the count, because the old
+      connection's acknowledgements can arrive after the new `open`;
+      frames that reach a connection after the provider's close frame
+      are answered after its close message, which ends the session's
+      watch. Flushing broadcasts before the echo (#472) is synchronous, so
+      it can't delay the echo past a later frame. What would break it: an
+      echo sent after an `await` in `beforeHandleMessage`, a hook before
+      the guard that answers frames out of order, or anything between Bun
+      and the browser that reorders frames within one WebSocket. Keep the
+      echo synchronous and the guard's hook first. While Hocus
       is rolled back, #428's planted delete over frames that were in
       flight is open again (clocks the session never sent are still
       re-issued at the sync, #442); roll Hocus forward as soon as possible.

@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: a Hocus that ignores sync checks is told in one round trip (#494)
+
+#### Changed
+
+- **Faster fallback when Hocus is rolled back alone** (#464, follow-up to
+  #443's review): Hocus handles a connection's frames in order and a
+  current one echoes a sync check before it reads the next frame, so when
+  the acknowledgement of a frame sent after a check arrives before the
+  check's echo, the server ignored the check. Sessions now count the
+  frames Hocus acknowledges (`lib/sync/check-overtake.ts`) and send a
+  two-byte empty update right behind each check until the connection's
+  first echo, so on a Hocus older than #434 they fall back one round trip
+  after reconnecting instead of after about 2.5 minutes of re-syncs (10,
+  20, 40 and 80 s), each of which cost the server a sync step 2 over the
+  whole document. The slow path stays as a backstop when the count is
+  unknown. A current Hocus, however slow its echo, never falls back. The
+  abuse runbook's sync-check section explains why nobody else can trigger
+  the fallback.
+
+#### Deploy
+
+- Nothing to do. Each connection sends one more two-byte frame until its
+  first echo; Hocus applies it as a no-op and acknowledges it. Keep the
+  guard's echo synchronous in `beforeHandleMessage` (runbook).
+
 ### Added: W10's retry test and the first share's backup reminder (#486)
 
 #### Added
