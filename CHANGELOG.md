@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a share-stop unit test that raced a loaded runner (#502)
+
+#### Fixed
+
+- **`web-share-host.test.ts` waited a fixed 10 ms for a cross-tab stop
+  message** and failed in a merge-queue run when the runner was busy (the
+  message hadn't been handled yet). The two waits that expect a message now
+  poll for it, up to 4 s, and the checks that expect no message wait for a
+  read queued behind the listener's own instead of a fixed 10 ms, so a slow
+  runner can't make them pass without testing anything.
+
+#### Deploy
+
+- Nothing to deploy: tests only.
+
 ### Changed: a Hocus that ignores sync checks is told in one round trip (#494)
 
 #### Changed
