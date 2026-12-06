@@ -9,10 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Added: the showcase seed command
+### Added: the showcase seed
 
 #### Added
 
+- **The showcase seed's content** (`lib/showcase/content/`, spec
+  `docs/superpowers/specs/2026-12-06-showcase-seed.md`): Thimbleleaf, a
+  fictional six-person team about to launch a pocket field guide to city
+  trees, and the eight documents of their workspace: a launch plan (the
+  hub), a product spec, field research, an engineering design note, weekly
+  sync notes, a 2027 roadmap, a Persian field guide and a beta
+  retrospective, with comment threads, replies and resolved threads.
+  `buildShowcase()` returns it as data for the writer, pure and
+  deterministic, with UUID-shaped heading ids derived from each slug.
+- **Coverage and validity tests** (`tests/unit/showcase/`): every document
+  parses against the headless schema and needs no schema repair once in
+  Yjs; every schema node and mark appears unless excluded with a reason
+  (`inventory.ts`: third-party embeds, bundled-media-only nodes and the
+  upload placeholder), and so does every feature on the inventory (heading
+  levels, alignment, right-to-left blocks, colours, code languages, twelve
+  kinds of Mermaid diagram, table spans); every `showcase:` reference
+  resolves; comment quotes occur once, within one block; each document stays
+  under 24 KiB of Yjs and all eight under 96 KiB.
+- **`bun scripts/showcase-preview.ts [slug…]`** prints the showcase as
+  Markdown through the headless export, with its comment threads.
+  Screenshots in light and dark: `docs/design/showcase-seed/`.
 - **`bun run seed:showcase`** (`scripts/seed-showcase.ts`,
   `lib/showcase/writer/`): an operator command that fills a sandbox with
   the showcase documents and lists them as tabs right after Playground.
@@ -27,6 +48,11 @@ since the previous tag.
   Comment threads are built and checked but not written (sandbox
   documents don't take comments). Runbook:
   `docs/operations/showcase-seed.md`.
+
+#### Deploy
+
+- Nothing to deploy. The seed is an operator command and nothing runs it;
+  see the runbook before seeding a server.
 
 ### Added: bundle fences on the build production ships (#491)
 
