@@ -20,10 +20,11 @@ import { parseSyncCheck } from "@/lib/sync/sync-check";
  * every update the session sends gets exactly one acknowledgement, or none
  * if the server closes the document first (and then nothing after it
  * either). Sync step 1, awareness, stateless, auth and close frames get
- * none. The count of frames still owed an acknowledgement on a socket
- * ({@link CheckOvertake.owed}) may run high and never low. Then, once as
- * many acknowledgements as were owed when the check went out have come, the
- * next one answers a frame sent after the check.
+ * none. A session counts, per socket, the frames still owed an
+ * acknowledgement ({@link CheckOvertake.owed}); the count may run high and
+ * never low, and is unknown (nothing is watched) where it can't be kept
+ * that way. Then, once as many acknowledgements as were owed when the
+ * check went out have come, the next one answers a frame sent after it.
  *
  * Why the count never runs low:
  *
@@ -33,9 +34,21 @@ import { parseSyncCheck } from "@/lib/sync/sync-check";
  *   only leaves the count high.
  * - Frames queued while the socket was down go out after the next one
  *   opens. They are read from the socket's queue as it opens.
- * - A detach and attach on the same socket keeps the count: the old
- *   connection's acknowledgements can still arrive after the new `open`.
- *   A new socket starts again from its queue, because the old socket
+ * - The provider routes acknowledgements by document name, not by session,
+ *   so one meant for an earlier session of the same document on the same
+ *   socket (released with acknowledgements still on their way, then opened
+ *   again) reaches the new one (#494 review). So a session counts only on
+ *   a socket it was waiting for: attached before that socket opened (when
+ *   the session started, or since it saw the previous socket close). Then
+ *   it was the document's provider from the socket's first frame, and any
+ *   earlier session's frames for the document were still in the socket's
+ *   queue, which it counts. A session that joins a socket already open
+ *   doesn't count on it at all: the slow sign applies there. A Hocus
+ *   rolled back alone drops every socket, so every session gets the fast
+ *   sign on its reconnect.
+ * - A detach and attach of the same session on the same socket keeps its
+ *   count: its old connection's acknowledgements can still arrive after
+ *   the new `open`, and they are for frames it counted. The old socket
  *   delivers nothing after its close.
  * - More acknowledgements than frames counted means the count is wrong.
  *   The socket stops counting until the next socket.
@@ -43,8 +56,8 @@ import { parseSyncCheck } from "@/lib/sync/sync-check";
  * What it relies on, and why each holds on a current Hocus (the runbook,
  * `docs/operations/abuse-guardrails-runbook.md`, repeats this):
  *
- * - Only the session's own frames are acknowledged to it. Hocuspocus sends
- *   a sync status only to the connection whose frame it applied. Redis and
+ * - Only this client's frames are acknowledged to it. Hocuspocus sends a
+ *   sync status only to the connection whose frame it applied. Redis and
  *   direct connections send none, and a peer can't put one into a frame
  *   the server builds.
  * - The echo and the later acknowledgement come from the same connection.
@@ -73,6 +86,8 @@ const MESSAGE_STATELESS = 5;
  * An update with nothing in it. The server applies it (a no-op, which
  * neither broadcasts nor stores anything) and acknowledges it: the frame
  * sent right after a watched check, so an idle session gets its answer.
+ * The guard lets it through before any check (`EMPTY_UPDATE_BYTES` in
+ * `hocus-document-guard.ts`); a unit test keeps the two in step.
  */
 export const EMPTY_UPDATE = new Uint8Array([0, 0]);
 
@@ -141,26 +156,38 @@ export class CheckOvertake {
   private owed: number | null = null;
   /** The socket {@link owed} counts on. */
   private socket: unknown = null;
+  /** Attached while no socket was open: the next one is counted from its start. */
+  private waiting = false;
   /** The watched check, and how many acknowledgements were owed before it. */
   private watched: { nonce: string; before: number } | null = null;
 
+  /** The session is attached and no socket is open: it waits for the next. */
+  awaitSocket(): void {
+    this.waiting = true;
+  }
+
   /**
    * A connection opened on `socket` (undefined when the provider has none to
-   * read). A new socket starts from what its queue holds (`queued`).
+   * read). A socket the session waited for starts from what its queue holds
+   * (`queued`); one it joined already open is unknown.
    */
   opened(socket: unknown, queued: () => number | null): void {
     this.watched = null;
     if (socket !== undefined && socket === this.socket) return;
     this.socket = socket;
-    this.owed = socket === undefined ? null : queued();
+    this.owed = socket != null && this.waiting ? queued() : null;
+    this.waiting = false;
   }
 
   /** The provider handed `message` to the socket. */
   sent(message: Sent, name: string): void {
     const { encoder } = message;
     if (this.owed === null || !encoder) return;
-    // A reply to the server's sync step 1 carries no encoder of its own:
-    // counted by `replying` as that step arrives.
+    // A reply to the server's sync step 1 carries no encoder of its own
+    // (HocuspocusProvider's `MessageReceiver` sends it as a bare
+    // `OutgoingMessage`): counted by `replying` as that step arrives. If a
+    // provider ever emitted the real encoder, the reply would count twice,
+    // which only runs high: safe.
     if (encoding.length(encoder) === 0) return;
     if (frameKind(head(encoder), name) === "answered") this.owed += 1;
   }

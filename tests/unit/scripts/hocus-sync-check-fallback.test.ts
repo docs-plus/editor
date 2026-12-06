@@ -14,6 +14,7 @@ import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import { withClientVersion } from "@/lib/schema-version";
+import { verifyOnSync } from "@/lib/sync/overlap-verify";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 import { dropEchoes, dropIncoming } from "@/tests/helpers/socket-taps";
 import { type SpawnedHocus, spawnHocus } from "@/tests/helpers/spawn-hocus";
@@ -44,7 +45,8 @@ const realProvider = await importUnmocked<ProviderModule>(
   "@hocuspocus/provider",
 );
 mock.module("@hocuspocus/provider", () => realProvider);
-const { HocuspocusProvider, WebSocketStatus } = realProvider;
+const { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } =
+  realProvider;
 
 async function waitFor(check: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + WAIT_MS;
@@ -247,4 +249,84 @@ describe("a Hocus that never echoes sync checks, told at once (#464)", () => {
     },
     TIMEOUT_MS,
   );
+});
+
+/** Holds what `socket` receives until the release, then delivers each frame in its own task. */
+function holdIncoming(socket: {
+  emit: (event: string, ...args: unknown[]) => unknown;
+}) {
+  const emit = socket.emit.bind(socket);
+  const held: unknown[][] = [];
+  socket.emit = (event: string, ...args: unknown[]) =>
+    event === "message" ? held.push(args) : emit(event, ...args);
+  return async () => {
+    socket.emit = emit;
+    for (const args of held.splice(0)) {
+      emit("message", ...args);
+      await Bun.sleep(0);
+    }
+  };
+}
+
+const paragraphOf = (doc: Y.Doc, value: string) => {
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.insert(0, [new Y.XmlText(value)]);
+  doc.getXmlFragment("default").insert(0, [paragraph]);
+};
+
+describe("a document reopened on the shared socket (#494 review)", () => {
+  for (const staleAck of [false, true])
+    it(
+      `${staleAck ? "an acknowledgement still owed to the previous session" : "nothing owed to the previous session"}: a current Hocus is never taken for one that ignores checks`,
+      async () => {
+        hocus = await spawnHocus();
+        const socket = new HocuspocusProviderWebsocket({
+          url: withClientVersion(hocus.url),
+        });
+        cleanups.push(() => socket.destroy());
+        const name = crypto.randomUUID();
+        // Session A: synced, then an edit whose acknowledgement is still on
+        // its way when A is released (its provider's count can read 0 early).
+        const docA = new Y.Doc();
+        const a = new HocuspocusProvider({
+          websocketProvider: socket,
+          name,
+          document: docA,
+        });
+        a.attach();
+        await waitFor(() => a.isSynced && !a.hasUnsyncedChanges, "A synced");
+        await Bun.sleep(200);
+        const release = holdIncoming(socket as never);
+        if (staleAck) paragraphOf(docA, "from A");
+        a.destroy();
+        // The server handles A's edit (its acknowledgement is held on the
+        // way back) and A's close, so B's frames reach a new connection.
+        await Bun.sleep(300);
+        // Session B for the same document on the same open socket.
+        const docB = new Y.Doc();
+        const b = new HocuspocusProvider({
+          websocketProvider: socket,
+          name,
+          document: docB,
+        });
+        const stop = verifyOnSync(b, docB, new Map());
+        cleanups.push(() => {
+          stop();
+          b.destroy();
+        });
+        const sent = countSyncs(b);
+        b.attach();
+        // Its auth and sync step 1 go out; then the person types.
+        await Bun.sleep(50);
+        paragraphOf(docB, "from B");
+        await Bun.sleep(300);
+        // The downlink catches up, frame by frame, in order.
+        await release();
+        await waitFor(() => b.isSynced && !b.hasUnsyncedChanges, "B synced");
+        // Long enough for a fallback's sync to go out.
+        await Bun.sleep(300);
+        expect(sent.syncs).toBe(1);
+      },
+      TIMEOUT_MS,
+    );
 });

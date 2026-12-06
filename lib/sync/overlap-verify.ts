@@ -667,8 +667,11 @@ export type VerifyOptions = {
  * connection yet, the session sends an empty update, so the answer comes
  * at once even while nobody types. Then the session falls back to what it
  * did before #434 for the rest of the connection: it holds nothing and
- * acknowledges by the provider's count, and doesn't pause. The slower sign
- * stays as a backstop, for when the count is unknown: every check waits
+ * acknowledges by the provider's count, and doesn't pause. The count is
+ * kept only on a socket the session was attached to before it opened (an
+ * earlier session of the document could be owed acknowledgements on a
+ * socket it joined open, #494 review). The slower sign stays as a
+ * backstop, for when the count is unknown: every check waits
  * for its echo, held or not, so such a connection re-syncs too, and when
  * the server has answered all {@link HOLD_RESYNCS} re-syncs and no check
  * of the connection was ever echoed, the session falls back the same way.
@@ -716,6 +719,15 @@ export function verifyOnSync(
   let refused = false;
   /** Acknowledgements against the latest check, for the fallback (#464). */
   const overtake = canHold ? new CheckOvertake() : null;
+  /**
+   * No socket open (the session starts, or its socket closed; a refusal's
+   * close leaves it open): the next one is counted from its first frame.
+   */
+  const awaitSocket = () => {
+    if (websocketOf(provider)?.webSocket?.readyState !== SOCKET_OPEN)
+      overtake?.awaitSocket();
+  };
+  awaitSocket();
   /** A read-only connection: the server refuses every frame it answers. */
   const readOnly = () =>
     (provider as { authorizedScope?: string }).authorizedScope === "readonly";
@@ -1042,6 +1054,7 @@ export function verifyOnSync(
     onClose();
     opened = false;
     unflushed = false;
+    awaitSocket();
   };
   const own = Object.getOwnPropertyDescriptor(provider, "onMessage");
   if (canHold) {

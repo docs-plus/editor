@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 
 import * as encoding from "lib0/encoding";
+import * as Y from "yjs";
 
+import { EMPTY_UPDATE_BYTES } from "@/lib/security/hocus-document-guard";
 import {
   CheckOvertake,
   EMPTY_UPDATE,
@@ -74,12 +76,24 @@ describe("queuedAnswers (#464)", () => {
   });
 });
 
+describe("EMPTY_UPDATE (#464)", () => {
+  it("is an update the guard lets through before any check", () => {
+    expect(EMPTY_UPDATE.byteLength).toBeLessThanOrEqual(EMPTY_UPDATE_BYTES);
+    expect(Y.decodeUpdate(EMPTY_UPDATE)).toEqual({
+      structs: [],
+      ds: expect.anything(),
+    });
+  });
+});
+
 describe("CheckOvertake (#464)", () => {
-  const socket = {};
+  /** A session attached before its socket opened, and that socket. */
   const opened = (queued: number | null = 0) => {
+    const socket = {};
     const overtake = new CheckOvertake();
+    overtake.awaitSocket();
     overtake.opened(socket, () => queued);
-    return overtake;
+    return Object.assign(overtake, { home: socket });
   };
 
   it("an acknowledgement before the echo of a frame sent after the check: overtaken", () => {
@@ -127,13 +141,15 @@ describe("CheckOvertake (#464)", () => {
   it("a re-attach on the same socket keeps the count; a new socket starts from its queue", () => {
     const overtake = opened();
     overtake.sent(encoderOf(UPDATE), NAME);
-    overtake.opened(socket, () => 0);
+    overtake.opened(overtake.home, () => 0);
     overtake.watch("n");
     overtake.sent(encoderOf(UPDATE), NAME);
     // The old connection's acknowledgement, then the new one's.
     expect(overtake.acknowledged()).toBe(false);
     expect(overtake.acknowledged()).toBe(true);
     overtake.sent(encoderOf(UPDATE), NAME);
+    // The socket closed while the session was attached.
+    overtake.awaitSocket();
     overtake.opened({}, () => 0);
     overtake.watch("m");
     overtake.sent(encoderOf(UPDATE), NAME);
@@ -143,7 +159,7 @@ describe("CheckOvertake (#464)", () => {
   it("an open ends the watch", () => {
     const overtake = opened();
     overtake.watch("n");
-    overtake.opened(socket, () => 0);
+    overtake.opened(overtake.home, () => 0);
     overtake.sent(encoderOf(UPDATE), NAME);
     expect(overtake.acknowledged()).toBe(false);
   });
@@ -154,12 +170,30 @@ describe("CheckOvertake (#464)", () => {
     expect(overtake.watch("n")).toBe(false);
     overtake.sent(encoderOf(UPDATE), NAME);
     expect(overtake.acknowledged()).toBe(false);
+    overtake.awaitSocket();
     overtake.opened({}, () => 0);
     expect(overtake.watch("n")).toBe(true);
   });
 
+  it("a session that joins a socket already open doesn't count on it (#494 review)", () => {
+    // An earlier session of the document may still be owed acknowledgements
+    // there, and the provider hands them to whichever session holds the name.
+    const joined = new CheckOvertake();
+    const live = {};
+    joined.opened(live, () => 0);
+    expect(joined.watch("n")).toBe(false);
+    // Detached and attached again on it: still unknown.
+    joined.opened(live, () => 0);
+    expect(joined.watch("n")).toBe(false);
+    // Once that socket closes while it is attached, the next one counts.
+    joined.awaitSocket();
+    joined.opened({}, () => 0);
+    expect(joined.watch("n")).toBe(true);
+  });
+
   it("watches nothing without a socket or a readable queue", () => {
     const none = new CheckOvertake();
+    none.awaitSocket();
     none.opened(undefined, () => 0);
     expect(none.watch("n")).toBe(false);
     expect(opened(null).watch("n")).toBe(false);
