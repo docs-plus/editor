@@ -13,12 +13,13 @@ import type {
   PlatedPaletteName,
   PlatedShape,
 } from "@/lib/brand/mark";
+import { SANDBOX_SET_APART } from "@/lib/site-config";
 
 export type BrandMarkVariant = PlatedShape;
 
-/** The sandbox's icon palette: grey once My documents is on (v8). */
+/** The sandbox's icon palette: grey once it is set apart (v8). */
 export const SANDBOX_PALETTE: PlatedPaletteName & FaviconPaletteName =
-  process.env.NEXT_PUBLIC_LIBRARY?.trim() === "1" ? "sandbox" : "amber";
+  SANDBOX_SET_APART ? "sandbox" : "amber";
 
 export const PWA_ICONS = {
   // The sandbox's (`app/manifest.ts`).

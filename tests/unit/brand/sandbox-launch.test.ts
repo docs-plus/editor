@@ -12,6 +12,7 @@ import { importFresh, resetModules } from "../../helpers/import-fresh";
 const saved = {
   library: process.env.NEXT_PUBLIC_LIBRARY,
   host: process.env.LIBRARY_HOST,
+  target: process.env.NEXT_PUBLIC_APP_TARGET,
 };
 
 function restore(key: string, value: string | undefined) {
@@ -22,6 +23,7 @@ function restore(key: string, value: string | undefined) {
 afterEach(() => {
   restore("NEXT_PUBLIC_LIBRARY", saved.library);
   restore("LIBRARY_HOST", saved.host);
+  restore("NEXT_PUBLIC_APP_TARGET", saved.target);
   resetModules();
 });
 
@@ -58,6 +60,15 @@ describe("the sandbox's icons and name follow NEXT_PUBLIC_LIBRARY", () => {
       "/pwa-icons/any-512",
       "/pwa-icons/maskable-512",
     ]);
+  });
+
+  test("never in the desktop app, whose renderer shares the root layout", async () => {
+    restore("NEXT_PUBLIC_APP_TARGET", "desktop");
+    const { icons, manifest } = await load("1");
+    const config = await import("@/lib/site-config");
+    expect(icons.SANDBOX_PALETTE).toBe("amber");
+    expect(config.SANDBOX_APP_NAME).toBe("TinyDocy");
+    expect(manifest.name).toBe("TinyDocy");
   });
 
   test("My documents stays amber either way", async () => {

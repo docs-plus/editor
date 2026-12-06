@@ -100,14 +100,21 @@ export const RELEASES_DESCRIPTION =
 
 export const SITE_NAME = "TinyDocy";
 /**
- * The sandbox's install name (manifest, Home Screen title): "TinyDocy
- * Sandbox" from the `NEXT_PUBLIC_LIBRARY` launch, so it reads apart from
- * My documents (brand design §2.3, v8). The manifest `id` never changes.
+ * The web sandbox is set apart from My documents (brand design §2.3, v8):
+ * from the `NEXT_PUBLIC_LIBRARY` launch, and never in the desktop app,
+ * whose renderer shares the root layout.
  */
-export const SANDBOX_APP_NAME =
-  process.env.NEXT_PUBLIC_LIBRARY?.trim() === "1"
-    ? "TinyDocy Sandbox"
-    : SITE_NAME;
+export const SANDBOX_SET_APART =
+  process.env.NEXT_PUBLIC_LIBRARY?.trim() === "1" &&
+  process.env.NEXT_PUBLIC_APP_TARGET !== "desktop";
+
+/**
+ * The sandbox's install name (manifest, Home Screen title): "TinyDocy
+ * Sandbox" once it is set apart. The manifest `id` never changes.
+ */
+export const SANDBOX_APP_NAME = SANDBOX_SET_APART
+  ? "TinyDocy Sandbox"
+  : SITE_NAME;
 export const SITE_TITLE =
   "Open-Source Collaborative Editor on Tiptap + Yjs | TinyDocy";
 export const SITE_DESCRIPTION =
