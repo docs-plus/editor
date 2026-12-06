@@ -19,6 +19,7 @@ import {
   measureEditorChunk,
   WEB_SETTINGS_ONLY_STRINGS,
   webSettingsLeaks,
+  webSettingsMismatch,
 } from "@/scripts/check-editor-chunk-size";
 
 const MARKER = "Main content area, start typing to enter text.";
@@ -130,6 +131,22 @@ describe("the web Settings dialog stays dark (W13)", () => {
       `chunks/b.js: "${WEB_SETTINGS_ONLY_STRINGS[0]}"`,
       'css/c.css: "wst-dialog"',
     ]);
+  });
+});
+
+describe("the build matches its flags' web Settings switch (#475)", () => {
+  const leak = ['chunks/b.js: "wst-dialog"'];
+  it("passes a dark build with the flag off and a dialog build with it on", () => {
+    expect(webSettingsMismatch(false, [])).toBeNull();
+    expect(webSettingsMismatch(true, leak)).toBeNull();
+  });
+  it("fails dialog code in a flag-off build", () => {
+    expect(webSettingsMismatch(false, leak)).toContain(
+      "NEXT_PUBLIC_WEB_SETTINGS off",
+    );
+  });
+  it("fails a default build checked with production's flags", () => {
+    expect(webSettingsMismatch(true, [])).toContain("wasn't built with them");
   });
 });
 

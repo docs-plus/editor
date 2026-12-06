@@ -22,6 +22,7 @@ interface Job {
   name?: string;
   outputs?: Record<string, string>;
   permissions?: Record<string, string>;
+  env?: Record<string, string>;
   if?: string;
   needs?: string | string[];
   strategy?: {
@@ -275,6 +276,8 @@ describe("CI workflow", () => {
     expect(fences?.if).toBeUndefined();
     expect(needsOf(fences)).toEqual([]);
     expect(fences?.permissions).toEqual({ contents: "read" });
+    // The flags come only from the tracked file, never the job's env.
+    expect(fences?.env).toBeUndefined();
     // Applies the flags as deploy.sh does, then builds, then checks each
     // fence against production's budget.
     expect(runs(fences)).toEqual(

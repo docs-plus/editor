@@ -692,6 +692,27 @@ export function webSettingsLeaks(nextDir: string): string[] {
   return leaks;
 }
 
+/**
+ * Whether the build matches its flags' web Settings switch: dark when off,
+ * and present when on. The second half is what tells a build made without
+ * the flags apart from one made with them, so `--production-flags` can't
+ * pass on a default build (the budgets differ by what the flags add).
+ */
+export function webSettingsMismatch(
+  settingsOn: boolean,
+  leaks: readonly string[],
+): string | null {
+  if (!settingsOn && leaks.length > 0)
+    return "Web Settings dialog code in a build with NEXT_PUBLIC_WEB_SETTINGS off:";
+  if (settingsOn && leaks.length === 0)
+    return [
+      "These flags turn NEXT_PUBLIC_WEB_SETTINGS on, but the build has none of the",
+      "dialog: it wasn't built with them. Copy the flags into .env.production.local",
+      "before `bun run build` (see scripts/production-flags.ts).",
+    ].join("\n");
+  return null;
+}
+
 function main() {
   const dirFlag = process.argv.indexOf("--dir");
   const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
@@ -701,17 +722,19 @@ function main() {
       ? `Build: production's flags (${PRODUCTION_FLAGS_FILE})`
       : "Build: default (code defaults, no production flags)",
   );
-  if (env.NEXT_PUBLIC_WEB_SETTINGS?.trim() !== "1") {
-    const leaks = webSettingsLeaks(nextDir);
-    if (leaks.length > 0) {
-      console.error(
-        "Web Settings dialog code in a build with NEXT_PUBLIC_WEB_SETTINGS off:",
-      );
-      for (const leak of leaks) console.error(`  ${leak}`);
-      process.exit(1);
-    }
-    console.log("Web Settings dialog: dark (no dialog string in the build).");
+  const settingsOn = env.NEXT_PUBLIC_WEB_SETTINGS?.trim() === "1";
+  const leaks = webSettingsLeaks(nextDir);
+  const mismatch = webSettingsMismatch(settingsOn, leaks);
+  if (mismatch) {
+    console.error(mismatch);
+    for (const leak of leaks) console.error(`  ${leak}`);
+    process.exit(1);
   }
+  console.log(
+    settingsOn
+      ? "Web Settings dialog: in the build, as its flag says."
+      : "Web Settings dialog: dark (no dialog string in the build).",
+  );
   const { files, gzipBytes } = measureEditorChunk(nextDir);
   const growth = gzipBytes - EDITOR_CHUNK_BASELINE_BYTES;
   const budget = editorChunkBudget(production);
@@ -727,9 +750,11 @@ function main() {
     console.error(
       [
         `Editor chunk is ${bytes(growth - budget)} over budget. Lazy-load what is cheap to keep lazy, or record`,
-        "a ledger line (details spec §1 rule 5): with clean builds both ways, raise",
-        "EDITOR_CHUNK_LEDGER_BYTES by the production build's growth and",
-        "EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES by that less the default build's.",
+        "a ledger line (details spec §1 rule 5). The growth printed above is the total since",
+        "the baseline; what to record is your PR's change. Build main and your branch clean,",
+        "both with and without production's flags (CI's `Bundle fences (production flags)`",
+        "job prints the flag-on size). With P the flag-on change and D the default one,",
+        "raise EDITOR_CHUNK_LEDGER_BYTES by P and EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES by P − D.",
       ].join("\n"),
     );
     process.exit(1);

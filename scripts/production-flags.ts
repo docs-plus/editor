@@ -8,10 +8,16 @@
  * fences measure the build production ships, and follow the file when it
  * changes.
  *
- *   cp deploy/production.env .env.production.local && bun run build
+ *   rm -rf .next && cp deploy/production.env .env.production.local
+ *   bun run build
  *   bun scripts/check-editor-chunk-size.ts --production-flags
  *   bun scripts/check-library-chunk-size.ts --production-flags
  *   rm .env.production.local
+ *
+ * Don't skip the last line: the file is git-ignored, and left in place it
+ * quietly turns production's flags on in every later local build. Values
+ * are taken literally: quotes and `#` comments after a value stay part of
+ * it (the allowlist in `production-env.test.ts` rejects such values).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
