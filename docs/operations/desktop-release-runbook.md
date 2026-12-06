@@ -9,21 +9,22 @@ Design background: the [test and release strategy](../superpowers/specs/2026-11-
 §4–§5 (this runbook is its Q13) and the [desktop plan](../superpowers/specs/2026-11-15-desktop-local-first-design.md)
 Phase 3 (P3.1–P3.5).
 
-**Status (2026-11-30).** Written to the state after the current integration
-batch. Steps that need a part that isn't built name it:
+**Status (2026-12-06, checked against `main` at `dd1bf8f`).** Steps that
+need a part that isn't built, or a setting that isn't made, name it:
 
 | Part | PR | State |
 |---|---|---|
-| Release workflow (`release-desktop.yml`: the tag sets the version, the `desktop-release` environment, provenance and SBOM attestations) | P3.1, #230 | in this batch; the `desktop-v*` tag ruleset is the owner's repository setting |
-| `SHA256SUMS` beside the release files | B3, #234 | in this batch |
-| Signing and notarization | P3.2 | not built: builds are unsigned (Gate 2 only), and testers accept the Gatekeeper and SmartScreen steps |
-| Update feed (`stable` and `beta`, `stagingPercentage`, halt, the macOS `zip` target, install on quit) | P3.3, #240 | in this batch; until it ships, testers install each build from a direct link |
+| Release workflow (`release-desktop.yml`: the tag sets the version, the `desktop-release` environment, provenance and SBOM attestations) | P3.1, #230 | built. The owner's repository settings don't exist yet: the `desktop-release` environment (the owner as required reviewer, `desktop-v*` tags only) and the `desktop-v*` tag ruleset. No `desktop-v*` tag exists; the first manual run (a dry run: unsigned, version `0.0.0-dryrun.<run>`, no attestations) passed on 2026-12-06 at `dd1bf8f` |
+| `SHA256SUMS` beside the release files | B3, #234 | built: the `release` job writes it, and `scripts/desktop-web-release.ts` turns it into `lib/desktop-release.json` for the download page |
+| Signing and notarization | P3.2, #261, #287 | built in `release-desktop.yml`, waiting on credentials: `sign-mac` (codesign, `notarytool`, `stapler`) and `sign-windows-app` and `sign-installer` (Azure Artifact Signing). With no credentials set a tag run says "unsigned" and passes the files on ([signing runbook](desktop-signing-runbook.md)). Until then builds are unsigned (Gate 2 only), and testers accept the Gatekeeper and SmartScreen steps |
+| Update feed (`stable` and `beta`, `stagingPercentage`, halt, the macOS `zip` target, install on quit) | P3.3, #240 | built (electron-updater on a generic feed, `desktop/main/updater/`). An unsigned build only checks and offers **Download update**. The feed host (DNS, TLS, the Linux signing key) is the owner's ([update feed](desktop-update-feed.md), "Owner actions"); until it exists, testers install each build from a direct link |
 | Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6 | **planned, not scheduled:** nothing starts it, so the app writes no minidumps |
-| Release notes script and the bundled What's New | P3.4 (Q14), #239 | in this batch |
-| `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
+| Release notes script and the bundled What's New | P3.4 (Q14), #239 | built (`scripts/desktop-release-notes.ts`, `desktop/whats-new/`) |
+| `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | not built. Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
 
 **Exit criterion (plan P3.4):** this runbook has been followed once on a beta.
-Record that run in [Dry runs](#dry-runs) at the end.
+Still open: no beta has been tagged. Record that run in [Dry runs](#dry-runs)
+at the end.
 
 ## Roles and names
 
