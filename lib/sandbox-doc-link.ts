@@ -2,10 +2,11 @@
  * Links to a sandbox document: `<origin>/?doc=<documentId>#<headingId>`
  * (search-linking design §4.8). Pure, so the page-load check and the
  * hyperlink click share one reading. Only an absolute URL on the sandbox's
- * own origin, at `/`, with exactly one `doc` value counts, and only `doc`
- * (and the fragment, as a heading id) is read. The id must pass the app's
- * own rules (the Playground, or a valid user document id, at most 64
- * characters); nothing here creates, reopens or restores a document.
+ * own origin, with no userinfo, at `/`, with exactly one `doc` value
+ * counts, and only `doc` (and the fragment, as a heading id) is read. The
+ * id must pass the app's own rules (the Playground, or a valid user
+ * document id, at most 64 characters); nothing here creates, reopens or
+ * restores a document.
  */
 import { PLAYGROUND_ID } from "@/lib/constants";
 import { isValidUserDocumentId } from "@/lib/security/doc-id-validator";
@@ -29,7 +30,10 @@ function sandboxUrl(href: string, origin: string): URL | null {
   } catch {
     return null;
   }
+  // Userinfo doesn't change the origin, but no link of ours carries one.
   return url.origin === origin &&
+    !url.username &&
+    !url.password &&
     url.pathname === "/" &&
     url.searchParams.has(DOC_PARAM)
     ? url

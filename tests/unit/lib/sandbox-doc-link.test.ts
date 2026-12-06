@@ -107,6 +107,63 @@ describe("parseSandboxDocLink", () => {
   });
 });
 
+describe("parseSandboxDocLink: hostile URLs", () => {
+  const SITE = "https://tiny.docs.plus";
+
+  it("refuses userinfo, on either side of the host", () => {
+    for (const href of [
+      "https://evil@tiny.docs.plus/?doc=abc",
+      "https://user:pass@tiny.docs.plus/?doc=abc",
+      "https://:pass@tiny.docs.plus/?doc=abc",
+      "https://tiny.docs.plus@evil.example/?doc=abc",
+      "https://tiny.docs.plus\\@evil.example/?doc=abc",
+    ]) {
+      expect(parseSandboxDocLink(href, SITE)).toBeNull();
+    }
+  });
+
+  it("refuses scheme-relative, backslash, data and look-alike hosts", () => {
+    for (const href of [
+      "//tiny.docs.plus/?doc=abc",
+      "/\\evil.example/?doc=abc",
+      "https://tiny.docs.plus./?doc=abc",
+      "https://tiny.docs.plus/%2F?doc=abc",
+      "data:text/html,https://tiny.docs.plus/?doc=abc",
+      "https://xn--tny-docs-plus-xyz.example/?doc=abc",
+      "https://tіny.docs.plus/?doc=abc", // Cyrillic і
+    ]) {
+      expect(parseSandboxDocLink(href, SITE)).toBeNull();
+    }
+  });
+
+  it("accepts spellings that are the same origin", () => {
+    for (const href of [
+      "https://TINY.DOCS.PLUS:443/?doc=abc",
+      "https:\\\\tiny.docs.plus\\?doc=abc",
+    ]) {
+      expect(parseSandboxDocLink(href, SITE)).toEqual({
+        docId: "abc",
+        headingId: null,
+      });
+    }
+  });
+
+  it("counts a percent-encoded doc parameter as a second value", () => {
+    expect(parseSandboxDocLink(`${SITE}/?d%6Fc=a&doc=b`, SITE)).toBeNull();
+    expect(readLandingLink(`${SITE}/?d%6Fc=a&doc=b&x=1`, SITE)).toEqual({
+      target: null,
+      cleanPath: "/?x=1",
+    });
+  });
+
+  it("drops a percent-encoded heading id", () => {
+    expect(parseSandboxDocLink(`${SITE}/?doc=abc#a%2Db`, SITE)).toEqual({
+      docId: "abc",
+      headingId: null,
+    });
+  });
+});
+
 describe("readLandingLink", () => {
   it("leaves a URL without doc alone", () => {
     expect(readLandingLink(`${ORIGIN}/`, ORIGIN)).toBeNull();
