@@ -20,12 +20,17 @@ since the previous tag.
   heading and the heading scrolls to the top (`goToHeading`), and `doc` and
   the fragment leave the URL (`history.replaceState`, the rest kept). An id
   that isn't listed or fails the app's id rules is ignored and stripped; a
-  URL never creates, reopens or restores a document.
-- **Following such a link inside a document switches tabs in place** (the
-  preview card's link, or a click in reading mode): no load and no new
-  browser tab. Mod-click, middle-click and every other link open a new
-  browser tab as before; the sandbox now passes the editor a link host with
-  only `navigate`, and the new tab honours the link on load.
+  URL never creates, reopens or restores a document. The link wins over
+  the Continue chip: a document opened at a heading this way gets no
+  offer for that visit. The jump waits for the document's server sync, and
+  the reader's first input (pointer, key, wheel, touch) or another tab
+  drops it.
+- **Following such a link inside a document switches tabs in place**: a
+  click on the link opens its preview card (in reading mode too), and the
+  card's link switches tabs with no load and no new browser tab.
+  Mod-click, middle-click and every other link open a new browser tab as
+  before; the sandbox now passes the editor a link host with only
+  `navigate`, and the new tab honours the link on load.
 
 #### Changed
 
