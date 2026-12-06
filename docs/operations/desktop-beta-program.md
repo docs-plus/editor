@@ -15,7 +15,7 @@ Design background: the [test and release strategy](../superpowers/specs/2026-11-
       for desktop release builds (Help › Report a Problem mails it).
 - [ ] Enable GitHub private vulnerability reporting (`SECURITY.md`) and fill
       in its contact placeholder.
-- [ ] Create the labels `desktop`, `beta-feedback`, `desktop-release`, `S0`,
+- [x] Create the labels `desktop`, `beta-feedback`, `desktop-release`, `S0`,
       `S1`, `S2`, `S3` (the issue templates apply some of them).
 - [ ] Recruit and name the testers (below), and pick one Windows and one
       Linux release-check volunteer.
