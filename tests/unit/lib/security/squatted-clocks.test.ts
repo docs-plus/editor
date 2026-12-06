@@ -28,6 +28,11 @@ import {
   LocalDocStore,
 } from "@/lib/offline/local-doc-store";
 import {
+  forgetSentClocks,
+  readSentClock,
+  recordSentClocks,
+} from "@/lib/offline/sent-record";
+import {
   DocumentGuard,
   inspectUpdate,
   SYNC_CHECKS_PER_MINUTE,
@@ -3425,6 +3430,191 @@ describe("clocks the session never sent (#442)", () => {
         new Map([[BOB, 2]]),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("a reload or a discarded tab while offline (#442)", () => {
+  /** A page load with a live session and its device copy, as `collab-session` wires them. */
+  async function pageLoad(
+    h: Hub,
+    store: LocalDocStore,
+    device: LocksLike,
+    doc: Y.Doc,
+  ) {
+    const acknowledged: AcknowledgedClocks = new Map();
+    const locks = tabLocks(device);
+    // `verifyOnSync` first, then the copy: as `acquireCollabSession` does.
+    const tab = liveTab(h, doc, acknowledged, { queue: true });
+    const binding = bindLocalCopy(doc, FUZZ_DOCUMENT, store, {
+      clientClocks: deviceClocks(doc, acknowledged, locks),
+    });
+    await binding.hydrated;
+    return {
+      tab,
+      binding,
+      /** The page goes away: nothing more is sent or saved, its locks go. */
+      discard() {
+        binding.destroy();
+        tab.stop();
+        locks.release();
+      },
+    };
+  }
+
+  /** Bob's earlier load: "a" online (acknowledged), then "bc" offline, saved. */
+  async function earlierLoad(h: Hub, store: LocalDocStore, device: LocksLike) {
+    const bob = clientOf(BOB, fuzzBase());
+    const load = await pageLoad(h, store, device, bob);
+    expect(await load.tab.reconnect()).toBe("ok");
+    paragraphText(bob).insert(9, "a");
+    expect(await load.tab.flush()).toBe("ok");
+    expect(load.tab.acknowledged.get(BOB)).toBe(1);
+    load.tab.disconnect();
+    paragraphText(bob).insert(10, "bc");
+    await load.binding.flush(true);
+    return load;
+  }
+
+  /** Deleted content at Bob's clock 1, where he typed on. */
+  const plantAt1 = () =>
+    encodeUpdate([
+      {
+        client: BOB,
+        clock: 1,
+        structs: [
+          {
+            kind: "item",
+            ...predictedAnchor(1),
+            content: { k: "deleted", len: 2 },
+          },
+        ],
+      },
+    ]);
+
+  it("a predicted-placement plant at the earlier load's offline clocks: re-issued at the first sync, nothing lost", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      (await earlierLoad(h, store, device)).discard();
+      expect(await h.send(plantAt1())).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      expect(text(doc)).toBe("some textabc");
+      expect(resumed.tab.acknowledged.get(BOB)).toBe(1);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        expect(resumed.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+        expect(h.hints).toEqual([]);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some textabc");
+        expect(compareFreshClient(h.server)).toBe("same");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("frames the earlier load flushed on a reconnect before it was discarded count as sent: a peer's delete still applies", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      const earlier = await earlierLoad(h, store, device);
+      // It reconnects: the queued "bc" goes out and lands, and the page is
+      // discarded before any acknowledgement or another save.
+      await earlier.tab.connect();
+      expect(await earlier.tab.flush(2)).toBe("ok");
+      expect(text(h.server)).toBe("some textabc");
+      earlier.discard();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(10, 2))),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      expect(text(doc)).toBe("some textabc");
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        // Not re-issued: the re-send passes and the held delete applies.
+        expect(resumed.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some texta");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("a frame sent live and saved in the copy counts as sent: a peer's delete of it still applies", async () => {
+    const h = await hub();
+    const device = new FakeLocks();
+    const store = new LocalDocStore(createMemoryBackend(), "ws.example");
+    try {
+      const bob = clientOf(BOB, fuzzBase());
+      const earlier = await pageLoad(h, store, device, bob);
+      expect(await earlier.tab.reconnect()).toBe("ok");
+      // Lands; the acknowledgement is lost with the socket.
+      expect(
+        await h.send(captured(bob, () => paragraphText(bob).insert(9, "x"))),
+      ).toBe("ok");
+      earlier.tab.disconnect();
+      await earlier.binding.flush(true);
+      earlier.discard();
+      const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
+      expect(
+        await h.send(captured(peer, () => paragraphText(peer).delete(9, 1))),
+      ).toBe("ok");
+
+      const doc = new Y.Doc();
+      doc.clientID = LATE;
+      const resumed = await pageLoad(h, store, device, doc);
+      try {
+        await resumed.tab.connect();
+        expect(await resumed.tab.flush()).toBe("ok");
+        expect(resumed.tab.acknowledged.get(BOB)).not.toBe(GIVEN_UP);
+        for (const each of [h.server, h.viewer, doc])
+          expect(text(each)).toBe("some text");
+      } finally {
+        resumed.discard();
+      }
+    } finally {
+      forgetSentClocks();
+      h.done();
+    }
+  });
+
+  it("the record is raised, never lowered, and goes with the copy or its age", () => {
+    try {
+      recordSentClocks("doc", [[1, 5]], 1_000);
+      recordSentClocks("doc", [[1, 3]], 2_000);
+      expect(readSentClock("doc", 1, 2_000)).toBe(5);
+      recordSentClocks("other/name", [[2, 7]], 2_000);
+      expect(readSentClock("other/name", 2, 2_000)).toBe(7);
+      // Expired with the copies.
+      const late = 2_000 + 14 * 24 * 60 * 60 * 1000;
+      expect(readSentClock("doc", 1, late)).toBeNull();
+      forgetSentClocks((name) => name !== "doc", 2_000);
+      expect(readSentClock("doc", 1, 2_000)).toBeNull();
+      expect(readSentClock("other/name", 2, 2_000)).toBe(7);
+      // A malformed record reads as none.
+      localStorage.setItem("tinydocy-sent/3/doc", "x");
+      expect(readSentClock("doc", 3)).toBeNull();
+    } finally {
+      forgetSentClocks();
+    }
   });
 });
 

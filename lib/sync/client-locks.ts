@@ -31,7 +31,7 @@ export class ClientLocks {
   private released = false;
 
   constructor(
-    private readonly documentName: string,
+    readonly documentName: string,
     private locks: LocksLike | null = browserLocks(),
   ) {}
 

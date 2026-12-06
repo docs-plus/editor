@@ -13,6 +13,8 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
+import * as offline from "@/lib/offline";
+import { forgetSentClocks } from "@/lib/offline/sent-record";
 import { withClientVersion } from "@/lib/schema-version";
 import { HOLD_TIMEOUT_MS } from "@/lib/sync/held-deletes";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
@@ -23,6 +25,7 @@ import {
   spawnHocus,
   spawnHocusAt,
 } from "@/tests/helpers/spawn-hocus";
+import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 type ProviderModule = typeof import("@hocuspocus/provider");
 type HocuspocusModule = typeof import("@/lib/hocuspocus");
@@ -47,6 +50,17 @@ const realProvider = await importUnmocked<ProviderModule>(
   "@hocuspocus/provider",
 );
 mock.module("@hocuspocus/provider", () => realProvider);
+/**
+ * The device copy, for the cases that reload: the browser's store is null
+ * here (no IndexedDB), and `mock.module` patches the real namespace in
+ * place, so it is copied first.
+ */
+let deviceStore: offline.LocalDocStore | null = null;
+const realOffline = { ...offline };
+mock.module("@/lib/offline", () => ({
+  ...realOffline,
+  getLocalDocStore: () => deviceStore ?? realOffline.getLocalDocStore(),
+}));
 const { HocuspocusProvider, WebSocketStatus } = realProvider;
 
 async function waitFor(check: () => boolean, what: string): Promise<void> {
@@ -74,6 +88,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
+  mock.module("@/lib/offline", () => realOffline);
   mock.module("@hocuspocus/provider", () => previousProvider);
   mock.module("@/lib/hocuspocus", () => previousHocuspocus);
 });
@@ -814,6 +829,94 @@ describe("the unsent-clock check against a real Hocus (#457 review)", () => {
       expect(text(bob)).toBe(await stored(name));
       // Their order follows the fresh id, which is random.
       expect(["some textbcZZ", "some textZZbc"]).toContain(text(bob));
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("a tab discarded while offline, against a real Hocus (#442)", () => {
+  /** This browser's Web Locks: a discarded page's locks go with it. */
+  const setLocks = (locks: FakeLocks | undefined) =>
+    Object.defineProperty(navigator, "locks", {
+      value: locks,
+      configurable: true,
+    });
+
+  it(
+    "the next page load re-issues the earlier load's offline text at its first sync",
+    async () => {
+      deviceStore = new offline.LocalDocStore(
+        offline.createMemoryBackend(),
+        "ws.test",
+      );
+      setLocks(new FakeLocks());
+      try {
+        const { name, socket, bob, sessions } = await bobSession();
+        const before = bob.clientID;
+        const next = Y.getState(bob.store, before);
+        await sessions.flushAllLocalCopies(true);
+        socket.disconnect();
+        await waitFor(
+          () => socket.status === WebSocketStatus.Disconnected,
+          "Bob offline",
+        );
+        paragraphText(bob).insert(9, "b");
+        paragraphText(bob).insert(10, "c");
+        await sessions.flushAllLocalCopies(true);
+        // The tab is discarded: it never reconnects, and its locks go.
+        setLocks(new FakeLocks());
+        const attacker = await client(name);
+        sendRaw(
+          attacker,
+          encodeUpdate([
+            {
+              client: before,
+              clock: next,
+              structs: [
+                {
+                  kind: "item",
+                  origin: { client: before, clock: next - 1 },
+                  content: { k: "deleted", len: 2 },
+                },
+              ],
+            },
+          ]),
+        );
+        await waitFor(
+          () => Y.getState(attacker.document.store, before) === next + 2,
+          "plant applied",
+        );
+
+        // The next page load: the device copy, and a socket of its own.
+        const hocuspocus =
+          await importUnmocked<HocuspocusModule>("@/lib/hocuspocus");
+        mock.module("@/lib/hocuspocus", () => hocuspocus);
+        const reloaded = await importFresh<
+          typeof import("@/lib/collab-session")
+        >("@/lib/collab-session");
+        const session = reloaded.acquireCollabSession(name);
+        const reloadedSocket = hocuspocus.getSharedHocuspocusSocket();
+        cleanups.push(() => {
+          session.provider.destroy();
+          reloadedSocket.destroy();
+        });
+        await waitFor(
+          () =>
+            session.provider.isSynced &&
+            !session.provider.hasUnsyncedChanges &&
+            text(session.doc) === "some textbc",
+          "reload recovered",
+        );
+        expect(text(session.doc)).toBe("some textbc");
+        expect(await stored(name)).toBe("some textbc");
+        expect((hocus as SpawnedHocus).logs()).not.toContain(
+          '"ws_update_overlap"',
+        );
+      } finally {
+        setLocks(undefined);
+        deviceStore = null;
+        forgetSentClocks();
+      }
     },
     TIMEOUT_MS,
   );

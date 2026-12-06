@@ -18,7 +18,11 @@ import {
 } from "@/lib/sync/held-deletes";
 import type { OverlapHint } from "@/lib/sync/overlap-hint";
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
-import { SentClocks, unsentHeld } from "@/lib/sync/sent-clocks";
+import {
+  registerSentClocks,
+  SentClocks,
+  unsentHeld,
+} from "@/lib/sync/sent-clocks";
 import {
   anchorAt,
   encodedParent,
@@ -547,6 +551,7 @@ export function verifyOnSync(
   const canHold = typeof original === "function";
   /** What this session handed to an open socket (#442); needs the hold's wiring. */
   const sent = canHold ? new SentClocks(doc) : null;
+  if (sent) registerSentClocks(clocks, sent);
   /** Between an `open` and a `close`: the fallback for {@link socketOpen}. */
   let opened = false;
   /** Opened, and no frame received yet: the provider's queue is unsent. */

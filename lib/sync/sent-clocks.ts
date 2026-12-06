@@ -32,16 +32,19 @@ import type { OverlapHint } from "@/lib/sync/overlap-hint";
  * the whole document once the socket flushes its queue ({@link flushed}). Over-counting only
  * leaves a squat to the re-send's check, as before #442.
  *
- * Not caught: a plant over frames that were in flight when the socket
- * dropped (they were sent), and ids taken in from the device copy after a
- * reload or a discarded tab (nothing records what the earlier page load
- * sent): both still rely on the re-send and its check.
+ * Ids taken in from the device copy after a reload or a discarded tab
+ * start from what the earlier page load recorded (`sent-record.ts`, via
+ * {@link SentClocks.seed}); without a record they have no bound. Not
+ * caught: a plant over frames that were in flight when the socket dropped
+ * (they were sent), which still relies on the re-send and its check.
  */
 export class SentClocks {
   /** The highest clock of each client handed to an open socket. */
   private readonly sent = new Map<number, number>();
   /** What had been sent when the current connection opened, until read. */
   private atOpen: Map<number, number> | null = null;
+  /** Told after every flush: the device copy's synchronous record. */
+  onFlushed: () => void = () => {};
 
   constructor(private readonly doc: Y.Doc) {}
 
@@ -54,6 +57,20 @@ export class SentClocks {
   flushed(): void {
     for (const client of this.doc.store.clients.keys()) this.raise(client);
     this.raise(this.doc.clientID);
+    this.onFlushed();
+  }
+
+  /**
+   * An id taken in from the device copy, with what the earlier page load
+   * recorded it sent (`sent-record.ts`): before the first connection.
+   */
+  seed(client: number, clock: number): void {
+    if (clock > (this.sent.get(client) ?? -1)) this.sent.set(client, clock);
+  }
+
+  /** What `client` handed to an open socket, if anything counted it yet. */
+  get(client: number): number | undefined {
+    return this.sent.get(client);
   }
 
   /**
@@ -92,6 +109,19 @@ export class SentClocks {
     if (sent === undefined || state > sent) this.sent.set(client, state);
   }
 }
+
+/** Each session's {@link SentClocks}, by its acknowledged clocks. */
+const bySession = new WeakMap<AcknowledgedClocks, SentClocks>();
+
+/** Registers `sent` as the session's with `clocks` (`verifyOnSync`). */
+export const registerSentClocks = (
+  clocks: AcknowledgedClocks,
+  sent: SentClocks,
+) => bySession.set(clocks, sent);
+
+/** The session's {@link SentClocks}, when its `verifyOnSync` keeps one. */
+export const sentClocksOf = (clocks: AcknowledgedClocks) =>
+  bySession.get(clocks);
 
 /**
  * The ids this session wrote under whose clocks the server holds past

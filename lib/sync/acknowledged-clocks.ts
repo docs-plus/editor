@@ -6,7 +6,13 @@ import {
   type ClientClocksBinding,
   GIVEN_UP,
 } from "@/lib/offline/local-doc-store";
+import {
+  forgetSentClocks,
+  readSentClock,
+  recordSentClocks,
+} from "@/lib/offline/sent-record";
 import type { ClientLocks } from "@/lib/sync/client-locks";
+import { sentClocksOf } from "@/lib/sync/sent-clocks";
 
 /**
  * Clock the server last acknowledged, per client id this session owns: the
@@ -140,6 +146,11 @@ const OWN_LOCK_WAIT_MS = 500;
  *   the server holds of one is sent again, and a hint re-issues it unless
  *   awareness shows it), so a squat longer than its offline edits goes
  *   uncaught there.
+ * - Sent clocks (#442): what the session handed to an open socket under
+ *   the ids it owns is recorded synchronously (`sent-record.ts`) when the
+ *   socket flushes and as each save captures the document; an id taken in
+ *   starts from its record, so offline clocks the earlier page load never
+ *   sent are re-issued at the first sync (`sent-clocks.ts`).
  */
 export function deviceClocks(
   doc: Y.Doc,
@@ -155,7 +166,27 @@ export function deviceClocks(
     changed: () => {},
   };
   sides.set(clocks, side);
+  const document = locks.documentName;
+  /** The owned ids' sent clocks, on record before anything can depend on them. */
+  const record = () => {
+    const sent = sentClocksOf(clocks);
+    if (!sent) return;
+    const owned = new Set([doc.clientID, ...clocks.keys()]);
+    const entries: [number, number][] = [];
+    for (const client of owned) {
+      const clock = sent.get(client);
+      if (clock === undefined) continue;
+      if (client === doc.clientID || isOwned(clocks.get(client)))
+        entries.push([client, clock]);
+    }
+    recordSentClocks(document, entries);
+  };
+  // `verifyOnSync` registers the session's sent clocks before the device
+  // copy binds (`collab-session.ts`), so a flush is always recorded.
+  const sent = sentClocksOf(clocks);
+  if (sent) sent.onFlushed = record;
   return {
+    captured: record,
     async saved() {
       const own: [number, number][] = [];
       if (Y.getState(doc.store, doc.clientID) > 0) {
@@ -200,7 +231,18 @@ export function deviceClocks(
         }
         clocks.set(client, clock);
         side.restored.add(client);
+        // What the earlier page load sent under it, when it recorded that.
+        const recorded = readSentClock(document, client);
+        if (recorded !== null && clock !== GIVEN_UP)
+          sentClocksOf(clocks)?.seed(client, recorded);
       });
+      // Ids the copy no longer names are never taken in again.
+      forgetSentClocks(
+        (name, client) =>
+          name !== document ||
+          client === doc.clientID ||
+          side.stored.has(client),
+      );
     },
     watch(save) {
       side.changed = save;
