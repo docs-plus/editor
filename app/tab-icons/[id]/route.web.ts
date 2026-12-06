@@ -9,6 +9,14 @@ import { packIco, renderPng } from "@/scripts/brand/raster";
  */
 export const dynamicParams = false;
 
+/**
+ * Revalidated on every use, as Next serves the root's `favicon.ico` and
+ * `icon.svg`: `/favicon.ico` and `/icon.svg` are rewritten here, so a
+ * year-long `s-maxage` (Next's default for a static route) would keep a
+ * palette change out of proxies and browsers.
+ */
+export const TAB_ICON_CACHE_CONTROL = "public, max-age=0, must-revalidate";
+
 export function generateStaticParams() {
   return Object.keys(TAB_ICONS).map((id) => ({ id }));
 }
@@ -32,5 +40,7 @@ export async function GET(
             ),
           ),
         );
-  return new Response(body, { headers: { "Content-Type": type } });
+  return new Response(body, {
+    headers: { "Content-Type": type, "Cache-Control": TAB_ICON_CACHE_CONTROL },
+  });
 }

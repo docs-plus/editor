@@ -31,8 +31,10 @@ since the previous tag.
   longer labels; the manifest `id` stays `/`). My documents keeps
   amber: its page links `/tab-icons/amber.*` and an amber Apple touch icon,
   and its manifest uses new `library-*` icon ids. The grey favicon lightens
-  in dark mode (not in the spec; for the design review). The desktop export
-  and flag-off builds are unchanged.
+  in dark mode (not in the spec; for the design review). The grey icons
+  revalidate on every use (`public, max-age=0, must-revalidate`, as on
+  `main`), never with a static route's year-long `s-maxage`. The desktop
+  export and flag-off builds are unchanged.
 - **`/privacy` gains `#my-documents` and `#shared-documents`**, written from
   what the code does: library documents stay in this browser and reach no
   server; shared documents are stored on the server unencrypted, readable
