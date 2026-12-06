@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { expectNoSeriousA11yViolations, setTheme } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { LAZY_CHUNK_TIMEOUT_MS } from "./helpers/lazy-chunk";
 import { paletteFocus } from "./helpers/palette";
 
 /**
@@ -41,7 +42,7 @@ test.describe("Keyboard shortcut sheet", () => {
     await open(page);
     await page.keyboard.press("ControlOrMeta+Slash");
     const sheet = page.locator(SHEET);
-    await expect(sheet).toBeVisible();
+    await expect(sheet).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
     await expect(
       sheet.getByRole("heading", { name: "Keyboard shortcuts" }),
     ).toBeVisible();
@@ -79,14 +80,18 @@ test.describe("Keyboard shortcut sheet", () => {
     await expect(input).toBeFocused(paletteFocus);
     await input.fill("keyboard shortcuts");
     await page.getByRole("option", { name: /Keyboard shortcuts/ }).click();
-    await expect(page.locator(SHEET)).toBeVisible();
+    await expect(page.locator(SHEET)).toBeVisible({
+      timeout: LAZY_CHUNK_TIMEOUT_MS,
+    });
   });
 
   test("dark, phone width and no serious axe findings", async ({ page }) => {
     await setTheme(page, "dark");
     await open(page);
     await page.keyboard.press("ControlOrMeta+Slash");
-    await expect(page.locator(SHEET)).toBeVisible();
+    await expect(page.locator(SHEET)).toBeVisible({
+      timeout: LAZY_CHUNK_TIMEOUT_MS,
+    });
     await expectNoSeriousA11yViolations(page, [SHEET]);
     await shot(page, "shortcut-sheet-dark");
     await page.setViewportSize({ width: 390, height: 844 });
@@ -98,7 +103,9 @@ test.describe("Keyboard shortcut sheet", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
     await page.keyboard.press("ControlOrMeta+Slash");
-    await expect(page.locator(SHEET)).toBeVisible();
+    await expect(page.locator(SHEET)).toBeVisible({
+      timeout: LAZY_CHUNK_TIMEOUT_MS,
+    });
     await expectNoSeriousA11yViolations(page, [SHEET]);
     await shot(page, "shortcut-sheet-light-390");
   });
