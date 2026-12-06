@@ -11,6 +11,8 @@ import { getPlaywrightModifierKey } from "./helpers/playwright-modifier-key";
  */
 
 const HEADING_ID = "far-heading";
+const MID_HEADING_ID = "mid-heading";
+const CHIP = "[data-continue-chip]";
 const EXTERNAL = "https://external.example/page";
 
 interface Sandbox {
@@ -33,11 +35,15 @@ function link(text: string, href: string): JSONContent {
   };
 }
 
-/** Beta: long enough that its far heading starts well below the fold. */
+/**
+ * Beta: long enough that its far heading starts well below the fold, with
+ * a mid heading for a stored Continue entry.
+ */
 function betaContent(): JSONContent {
-  const filler = Array.from({ length: 40 }, (_, i) =>
-    paragraph(`Filler paragraph ${i + 1} keeps the heading off screen.`),
-  );
+  const filler = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      paragraph(`Filler paragraph ${from + i} keeps the heading off screen.`),
+    );
   return {
     type: "doc",
     content: [
@@ -46,13 +52,19 @@ function betaContent(): JSONContent {
         attrs: { level: 1 },
         content: [{ type: "text", text: "Beta" }],
       },
-      ...filler,
+      ...filler(1, 10),
+      {
+        type: "heading",
+        attrs: { level: 2, "data-toc-id": MID_HEADING_ID, id: MID_HEADING_ID },
+        content: [{ type: "text", text: "Mid section" }],
+      },
+      ...filler(11, 30),
       {
         type: "heading",
         attrs: { level: 2, "data-toc-id": HEADING_ID, id: HEADING_ID },
         content: [{ type: "text", text: "Far section" }],
       },
-      ...filler,
+      ...filler(41, 40),
     ],
   };
 }
@@ -160,6 +172,73 @@ async function expectAtFarHeading(page: Page): Promise<void> {
   expect(caret?.end).toBeGreaterThan(0);
   expect(caret?.from).toBe(caret?.end);
   expect(caret?.to).toBe(caret?.end);
+}
+
+/** The caret sits at the end of the far heading. */
+const caretAtFarHeading = (page: Page) =>
+  page.evaluate((id) => {
+    const editor = window.__tiptap_editor;
+    if (!editor) return false;
+    let end = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.attrs["data-toc-id"] === id) end = offset + node.nodeSize - 1;
+    });
+    return end > 0 && editor.state.selection.head === end;
+  }, HEADING_ID);
+
+const serverSynced = (page: Page) =>
+  page.locator(".document-editor-content").getAttribute("data-server-synced");
+
+/**
+ * Holds every message the server sends about `docId` (its auth and sync
+ * replies) on sockets opened from now on, so the document opens from the
+ * device copy and stays unsynced until `release`.
+ */
+async function holdServerSync(page: Page, docId: string) {
+  let holding = true;
+  const held: { deliver: () => void }[] = [];
+  const name = Buffer.from(docId);
+  await page.routeWebSocket(
+    // Hocus, not the dev server's hot reload.
+    (url) => !url.pathname.startsWith("/_next"),
+    (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((message) => {
+        const about =
+          typeof message !== "string" &&
+          message.subarray(0, 200).includes(name);
+        if (holding && about) {
+          held.push({ deliver: () => ws.send(message) });
+          return;
+        }
+        ws.send(message);
+      });
+    },
+  );
+  return {
+    release() {
+      holding = false;
+      for (const { deliver } of held.splice(0)) deliver();
+    },
+  };
+}
+
+/** Loads `/?doc=<beta>#far-heading` with Beta's server sync held. */
+async function openHeld(page: Page, sandbox: Sandbox) {
+  const hold = await holdServerSync(page, sandbox.beta);
+  await page.goto(`/?doc=${sandbox.beta}#${HEADING_ID}`);
+  await expect(tab(page, sandbox.beta)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // Open and editable from the device copy, not yet synced.
+  await expect(page.locator(".tiptap h1")).toHaveText("Beta");
+  await expect(page.locator(".tiptap")).toHaveAttribute(
+    "contenteditable",
+    "true",
+  );
+  expect(await serverSynced(page)).toBe("false");
+  return hold;
 }
 
 test.describe("sandbox ?doc= links", () => {
@@ -278,7 +357,106 @@ test.describe("sandbox ?doc= links", () => {
     expect(new URL(page.url()).search).toBe("");
   });
 
-  test("Mod-click on a ?doc= link opens a new tab that honours it", async ({
+  test("a link's heading wins over the Continue chip's stored section", async ({
+    page,
+    context,
+  }) => {
+    const sandbox = await isolateTabs(context);
+    await seedDocuments(page, sandbox);
+    await page.evaluate(
+      ({ beta, id }) =>
+        localStorage.setItem(
+          "tinydocy-continue",
+          JSON.stringify({ v: 1, docs: { [beta]: { id, at: Date.now() } } }),
+        ),
+      { beta: sandbox.beta, id: MID_HEADING_ID },
+    );
+
+    await page.goto(`/?doc=${sandbox.beta}#${HEADING_ID}`);
+    await expectAtFarHeading(page);
+    // The chip loads when the page idles and decides at the server sync.
+    await page.waitForTimeout(3_000);
+    await expect(page.locator(CHIP)).toHaveCount(0);
+
+    // An ordinary visit to the same document still gets an offer.
+    await tab(page, sandbox.alpha).click();
+    await new EditorPage(page).waitForSync();
+    await tab(page, sandbox.beta).click();
+    await new EditorPage(page).waitForSync();
+    await expect(page.locator(CHIP)).toBeVisible();
+  });
+
+  test("a heading jump waits for a late sync and gives way to the reader", async ({
+    page,
+    context,
+  }) => {
+    const sandbox = await isolateTabs(context);
+    await seedDocuments(page, sandbox);
+    // Beta's device copy is written after its debounce.
+    await page.waitForTimeout(2_000);
+
+    // Untouched, the jump lands once the server answers.
+    let hold = await openHeld(page, sandbox);
+    hold.release();
+    await expectAtFarHeading(page);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+
+    // A click in the text before the sync: the reader chose where to be.
+    hold = await openHeld(page, sandbox);
+    const first = page.locator(".tiptap p").first();
+    await first.click();
+    hold.release();
+    await expect.poll(() => serverSynced(page)).toBe("true");
+    await page.waitForTimeout(500);
+    expect(await caretAtFarHeading(page)).toBe(false);
+    await expect(first).toBeInViewport();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+
+    // Another tab before the sync: nothing jumps there or on coming back.
+    hold = await openHeld(page, sandbox);
+    await tab(page, sandbox.alpha).click();
+    hold.release();
+    await expect(page.locator(".tiptap h1")).toHaveText("Alpha");
+    await tab(page, sandbox.beta).click();
+    await new EditorPage(page).waitForSync();
+    await page.waitForTimeout(500);
+    expect(await caretAtFarHeading(page)).toBe(false);
+    await expect(page.locator(".tiptap h1")).toBeInViewport();
+  });
+
+  test("in reading mode the link's card switches tabs in place", async ({
+    page,
+    context,
+  }) => {
+    const sandbox = await isolateTabs(context);
+    await seedDocuments(page, sandbox);
+    await page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
+    await page.evaluate(() => window.__tinydocyPrefs?.setReadingMode(true));
+    await expect(page.locator(".tiptap")).toHaveAttribute(
+      "contenteditable",
+      "false",
+    );
+
+    // A click shows the card; Alpha stays open until its link is followed.
+    await page.locator(".tiptap a", { hasText: "the beta section" }).click();
+    const preview = page.locator(".hyperlink-preview-popover");
+    await expect(preview).toBeVisible();
+    await expect(tab(page, sandbox.alpha)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const pages = context.pages().length;
+    await preview.locator("a").first().click();
+
+    await expect(tab(page, sandbox.beta)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expectAtFarHeading(page);
+    expect(context.pages()).toHaveLength(pages);
+  });
+
+  test("Mod-click and middle-click on a ?doc= link open a new tab that honours it", async ({
     page,
     context,
   }) => {
@@ -303,5 +481,19 @@ test.describe("sandbox ?doc= links", () => {
       "aria-selected",
       "true",
     );
+    await opened.close();
+
+    // The middle button opens one too.
+    const [middle] = await Promise.all([
+      context.waitForEvent("page"),
+      page
+        .locator(".tiptap a", { hasText: "the beta section" })
+        .click({ button: "middle" }),
+    ]);
+    await expect(tab(middle, sandbox.beta)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expectAtFarHeading(middle);
   });
 });

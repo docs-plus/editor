@@ -3,16 +3,32 @@
 import type { Editor } from "@tiptap/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { DOC_LINK_LANDING_KEY } from "@/lib/constants";
 import type { LinkHost } from "@/lib/links/link-host-types";
 import {
   parseSandboxDocLink,
   readLandingLink,
   type SandboxDocTarget,
 } from "@/lib/sandbox-doc-link";
+import { POINTER_SCROLL_TAKEOVER_EVENTS } from "@/lib/scroll-takeover";
 import type { Tab } from "@/lib/tab-entry";
 
 /** How long a heading jump waits for the target's first server sync. */
 const LANDING_SYNC_TIMEOUT_MS = 10_000;
+
+/**
+ * The reader's own input while a jump waits: they chose where to be, so
+ * the jump is dropped (the editor is editable from the device copy before
+ * the server sync).
+ */
+const READER_INPUT_EVENTS = [...POINTER_SCROLL_TAKEOVER_EVENTS, "keydown"];
+
+/** Marks `docId` as opened by a link at a heading (the chip's check). */
+function markLanding(docId: string | null): void {
+  const { dataset } = document.documentElement;
+  if (docId) dataset[DOC_LINK_LANDING_KEY] = docId;
+  else delete dataset[DOC_LINK_LANDING_KEY];
+}
 
 interface SandboxDocLinksOptions {
   /** The shared tab list has synced. */
@@ -65,7 +81,9 @@ async function landAt(editor: Editor, headingId: string): Promise<void> {
  * `?doc=<id>#<heading>` links in the sandbox (search-linking §4.8). On
  * load, once the tab list has synced, a listed document becomes the
  * active tab (as a tab click would make it) and `doc` and the fragment
- * leave the URL; an id that isn't listed is ignored. The returned link
+ * leave the URL; an id that isn't listed is ignored. The heading jump
+ * waits for the target's server sync and is dropped at the reader's
+ * first input or another tab. The returned link
  * host's `navigate` opens such a link in place when it is followed in a
  * document; any other link, and Mod- or middle-click, opens a new browser
  * tab as the Hyperlink default does. Keep the returned object: it is
@@ -78,6 +96,8 @@ export function useSandboxDocLinks({
   switchTab,
 }: SandboxDocLinksOptions): LinkHost {
   const [pending, setPending] = useState<PendingHeading | null>(null);
+  /** The document a link opened at a heading, for that visit. */
+  const [landed, setLanded] = useState<string | null>(null);
 
   // Read by `open`, which a followed link calls from outside React.
   const latest = useRef({ tabs, switchTab });
@@ -90,6 +110,7 @@ export function useSandboxDocLinks({
     const current = latest.current;
     if (!current.tabs.some((tab) => tab.id === target.docId)) return;
     current.switchTab(target.docId);
+    setLanded(target.headingId ? target.docId : null);
     setPending(
       target.headingId
         ? { docId: target.docId, headingId: target.headingId }
@@ -105,6 +126,17 @@ export function useSandboxDocLinks({
     window.history.replaceState(window.history.state, "", link.cleanPath);
     if (link.target) open(link.target);
   }, [ready, open]);
+
+  // The landing lasts for the target's visit: another tab ends it. Set in
+  // the commit that shows the target, before its Continue chip (loaded
+  // when the page idles) decides.
+  useEffect(() => {
+    if (landed && landed !== activeTabId) setLanded(null);
+  }, [landed, activeTabId]);
+  useEffect(() => {
+    markLanding(landed);
+    return () => markLanding(null);
+  }, [landed]);
 
   useEffect(() => {
     if (!pending) return;
@@ -126,8 +158,18 @@ export function useSandboxDocLinks({
       }
       frame = requestAnimationFrame(check);
     };
+    const cancel = () => setPending(null);
+    const listen = { capture: true, passive: true };
+    for (const type of READER_INPUT_EVENTS) {
+      window.addEventListener(type, cancel, listen);
+    }
     check();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      for (const type of READER_INPUT_EVENTS) {
+        window.removeEventListener(type, cancel, listen);
+      }
+    };
   }, [pending, activeTabId]);
 
   return useMemo<LinkHost>(
