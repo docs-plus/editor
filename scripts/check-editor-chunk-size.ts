@@ -631,6 +631,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   plugin is eager. A fix, not feature work. Clean builds on `main` at
  *   646240c: production's flags 420,545 → 421,373 B gz, default 412,651 →
  *   413,480 B gz. 27,373 + 828 = 28,201.
+ * - Table column floor (#505, #519): +218 B (+237 B in the default
+ *   build). The table view's `setColumnFloor` (counts the first row's
+ *   columns with and without a stored width into two custom properties),
+ *   the table's `width: max(100%, …)` floor under a container query on
+ *   the wrapper (page columns under 25rem only), the wrapper's sideways
+ *   scroll and the print reset. Clean builds on `main` at 646240c, then
+ *   the branch: production's flags 420,545 → 420,763 B gz, default
+ *   412,651 → 412,888 B gz. 27,373 + 218 = 27,591.
  */
 export const EDITOR_CHUNK_LEDGER_BYTES = 29_127;
 
@@ -653,7 +661,7 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894. #476's
  * typed-ahead palette search: 1,070 − 1,102 = −32 B (7,862). Task boxes
  * (#506, #503), measured in batch 7: P 645 − D 399 = 246 B. 7,862 + 246 =
- * 8,108. [+ The remote  * caret's edit mapping (#496): P 828 − D 829 = −1 B, 7,893.]
+ * 8,108. [+ The remote  * caret's edit mapping (#496): P 828 − D 829 = −1 B, 7,893.] [+ The table  * column floor (#505): P 218 − D 237 = −19 B. 7,894 − 19 = 7,875.]
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
