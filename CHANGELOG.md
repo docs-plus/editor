@@ -9,6 +9,42 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a folded Mermaid head stays on one row on phones (#526)
+
+#### Fixed
+
+- **A folded Mermaid block's head wrapped onto four lines at phone
+  width** (#515): the package's head is a `1fr auto` grid whose second
+  column keeps the labelled actions' width while they are hidden, so at
+  390 px "Mermaid source · 3 lines hidden" got about 60 px and wrapped
+  one word per line (a 56 px head instead of 32 px). The summary's column
+  can now shrink and the summary truncates with an ellipsis, and a head
+  narrower than 480 px (a container query on the head, not the viewport)
+  shows Syntax, Copy and Show source as icons on 24 px targets, each
+  keeping its accessible name; touch keeps the package's 44 px icons. In
+  a right-to-left page the English summary keeps its own direction, so it
+  starts with "Mermaid" and still sits at the head's start. Desktop widths
+  are unchanged (the 1280 px head is pixel-identical to `main` in both
+  looks, light and dark, both directions). `mermaid-source-pane.spec.ts`
+  covers 1280, 390 and 320 px in both looks, light and dark, left to
+  right and right to left, and `mobile/mermaid-head-phone.spec.ts` the
+  phone projects with 44 px targets. An upstream note for
+  `@docs.plus/extension-mermaid` is in
+  `docs/upstream/extension-mermaid-head-wrap.md`.
+
+#### Changed
+
+- **Bundle ledger:** +115 B gz on the editor chunk group in both builds
+  (CSS). Clean builds against `main` at 1fc15f8: production's flags
+  422,299 → 422,414 B, default 414,191 → 414,306 B; library unchanged
+  (123,276 B). `EDITOR_CHUNK_LEDGER_BYTES` 29,127 → 29,242;
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 8,108 and
+  `LIBRARY_CHUNK_LEDGER_BYTES` 102,132.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Changed: batch 7 lands #514 and #517 on batch 6
 
 #### Changed
