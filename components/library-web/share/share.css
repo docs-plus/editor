@@ -8,6 +8,15 @@
   gap: 6px;
 }
 
+/* Tablets on touch (§4.1, §5.3): 44 px targets, as the header's chip and
+   toggle and the phone sheets. A mouse keeps the compact buttons. */
+@media (pointer: coarse) {
+  .lws-share-button,
+  .lws-popover button {
+    min-height: 44px;
+  }
+}
+
 .lws-chip {
   position: relative;
 }
