@@ -40,9 +40,10 @@ since the previous tag.
 #### Changed
 
 - **Bundle ledgers**, clean builds against `main` at 1207a20: the editor
-  chunk group grows 32 B gz with production's flags and 29 B in the
+  chunk group grows 40 B gz with production's flags and 37 B in the
   default build (`isolateText` in the eager tooltip and button
-  primitives), so `EDITOR_CHUNK_LEDGER_BYTES` is 25,766 and
+  primitives, and the placeholder's alternative text, 8 B), so
+  `EDITOR_CHUNK_LEDGER_BYTES` is 25,774 and
   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,219 (details spec §1 rule 5);
   the library chunk group grows 97 B, so `LIBRARY_CHUNK_LEDGER_BYTES` is
   101,752.

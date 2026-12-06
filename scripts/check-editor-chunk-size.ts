@@ -544,8 +544,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   Clean builds, `main` at 1207a20 then the branch: production's flags
  *   418,906 → 418,938 B gz, default 411,690 → 411,719 B gz.
  *   25,734 + 32 = 25,766.
+ * - The placeholder's isolate marks kept out of the accessibility tree
+ *   (#495 review): +8 B in both builds (CSS alternative text). CI's builds
+ *   of 323e1f3 on `main` at 80fec89: production's flags 418,938 → 418,946
+ *   B gz, default 411,719 → 411,727 B gz. 25,766 + 8 = 25,774.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 25_766;
+export const EDITOR_CHUNK_LEDGER_BYTES = 25_774;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
