@@ -33,10 +33,11 @@ since the previous tag.
   and takes focus mid-word. A collaborator's edit keeps the open. A wait
   past 400 ms says "Opening actions…" once, and its pill goes when the
   wait ends.
-- **Editor chunk ledger:** +831 B gz with production's flags, +856 B in the
-  default build (`EDITOR_CHUNK_LEDGER_BYTES` 28,204,
-  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,869); the library chunk is
-  unchanged.
+- **Editor chunk ledger:** +1,070 B gz with production's flags, +1,102 B in
+  the default build (`EDITOR_CHUNK_LEDGER_BYTES` 28,443,
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,862); the library chunk is
+  unchanged. The hold is eager: it has to catch keys before the chunk
+  arrives and give them back if it never does.
 
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 
