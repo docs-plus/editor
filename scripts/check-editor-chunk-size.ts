@@ -594,8 +594,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   lines, rounding). Clean builds of the batch: production's flags
  *   +42,657 B (420,545 B gz), default +34,763 B (412,651 B gz), against
  *   `main`'s +41,018 and +33,802 B. 25,734 + 1,008 + 631 = 27,373.
+ * - The remote caret mapped through every edit in its block (#496): +590 B
+ *   with production's flags, +595 B in the default build. The y-tiptap
+ *   patch's `mapThroughEdit` replaces `placeByTextOffset`: a token diff of
+ *   the block's text and inline nodes that keeps the caret where the
+ *   cheapest edits put it, on both sides of it at once. y-tiptap's sync
+ *   plugin is eager. A fix, not feature work. Clean builds on `main` at
+ *   646240c: production's flags 420,545 → 421,135 B gz, default 412,651 →
+ *   413,246 B gz. 27,373 + 590 = 27,963.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 27_373;
+export const EDITOR_CHUNK_LEDGER_BYTES = 27_963;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -613,14 +621,15 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * production build 664 B and the default build 643 B: 21 B. Sandbox
  * `?doc=` links (#497): P 30 − D 5 = 25 B. Task-list checkboxes (#501):
  * P = D, 0 B. #468 (#495): +40 − +37 = 3 B. Batch 5's module id step:
- * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894.
+ * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894. The remote
+ * caret's edit mapping (#496): P 590 − D 595 = −5 B, 7,889.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_894;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_889;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {
