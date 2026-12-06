@@ -257,8 +257,8 @@ jobs:
       # `make dev` runs next dev and Hocuspocus on one db.sqlite (the DELETE
       # route and Hocuspocus must read the same tombstones) with isolated
       # tab lists allowed. Pages are compiled once before the tests start.
-      # My documents is on for the tests (`/library`); production keeps
-      # `NEXT_PUBLIC_LIBRARY` off until the web library ships.
+      # My documents is on for the tests (`/library`), as in production;
+      # the code default stays off.
       - &start-dev-servers
         name: Start dev servers
         run: |

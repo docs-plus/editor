@@ -98,7 +98,7 @@ test turns one on itself. Production turns them on in two tracked files:
 
 | What | Where | Takes effect |
 | --- | --- | --- |
-| Build-time flags (`NEXT_PUBLIC_*`) | `deploy/production.env` | the build of the deploy that runs a `deploy.sh` already containing the copy step |
+| Build-time flags (`NEXT_PUBLIC_*`, and `LIBRARY_ALLOW_SHARED_ORIGIN`) | `deploy/production.env` | the build of the deploy that runs a `deploy.sh` already containing the copy step |
 | Server settings (`HOCUS_SHARES`, `HOCUS_ASSETS`, `HOCUS_COMMENTS`, `HOCUS_SHARE_ORIGINS`) | `editor-hocus` `env` in `ecosystem.config.cjs` | every deploy (PM2 restarts with `--update-env`) |
 
 `scripts/deploy.sh` copies `deploy/production.env` from the build checkout
@@ -128,6 +128,37 @@ that belong together (shares, comments) go in the same pull request.
   disk; turning it on again brings the same shares back.
 - The host's `.env.production` should not set the feature flags. If it does,
   the tracked file still wins, so removing them there is only tidying.
+
+**My documents on the sandbox's origin (owner, 2026-12-06).** `NEXT_PUBLIC_LIBRARY=1`
+serves My documents at `https://tiny.docs.plus/library`, next to the
+sandbox. The owner accepted the shared-origin risk (web library design
+W-D8, §5.5), so `deploy/production.env` also sets
+`LIBRARY_ALLOW_SHARED_ORIGIN=1`; without it `next build` refuses a library
+with no `LIBRARY_HOST`. With the library on, the sandbox's tab and install
+icons are grey and its manifest is named "TinyDocy Sandbox" (brand design
+§2.3); icons already on iOS Home Screens keep the old ones until removed
+and added again. Shares from this origin need nothing more:
+`HOCUS_SHARE_ORIGINS` already lists `https://tiny.docs.plus`.
+
+To move it to its own origin later (D11): add DNS, a certificate and a
+Traefik route for `my.tiny.docs.plus` to Next.js (3847); set
+`LIBRARY_HOST=my.tiny.docs.plus` in `editor-next`'s env (runtime routing)
+and in the host's `.env.production` (the build derives
+`NEXT_PUBLIC_LIBRARY_ORIGIN`, which the sandbox's links and Copy to My
+documents use); remove `LIBRARY_ALLOW_SHARED_ORIGIN` from
+`deploy/production.env`; and add `https://my.tiny.docs.plus` to
+`HOCUS_SHARE_ORIGINS`. **Plan the move of stored documents first.** A
+browser keeps My documents per origin, so what people stored at
+`tiny.docs.plus/library` stays there, and once `LIBRARY_HOST` is set the
+sandbox's `/library` redirects to the new origin, which leaves no page that
+can open the old copies (not even to Export all). Nothing in the code moves
+them yet: decide on a migration (for example a release that keeps the old
+page reachable with Export all, or a hand-over like Copy to My documents)
+before setting `LIBRARY_HOST`.
+
+To turn My documents off again, set `NEXT_PUBLIC_LIBRARY=0` (and drop
+`LIBRARY_ALLOW_SHARED_ORIGIN`). `/library` then says it is turned off and
+never deletes what browsers store.
 
 **A change to `deploy.sh` itself** applies from the deploy after the one
 that pulls it in: the live checkout's old copy runs first. When this
