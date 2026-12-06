@@ -5,7 +5,7 @@ Ready to file against `pele` (obsidianmd/pele; seen on 1.8.0, drawn through
 mounts Pele and passes no width options, so the report belongs to Pele, not
 the extension. TinyDocy works around it (#507) in
 `components/document-editor/document-editor.scss` (WIDE DIAGRAMS): a sankey's
-host keeps at least 420 px and the preview scrolls sideways. Drop the floor
+host keeps at least 480 px and the preview scrolls sideways. Drop the floor
 when a release keeps labels apart at any width.
 
 ---
@@ -53,6 +53,10 @@ Actual, measured from the drawn SVG's label and node boxes in Chromium:
 | 360 px     | "Browsed trees" and "Finished walk" over the Planned walk node                             |
 | 400 px     | "Browsed trees" over the Planned walk node                                                 |
 | 420 px up  | none                                                                                       |
+
+The widths depend on the system font: with a wider sans such as Verdana or
+DejaVu Sans (Linux), "Browsed trees" and "Finished walk" still cross the
+Planned walk node at 420 px and "Browsed trees" at 440 px; 460 px up is clean.
 
 At the default 600 px, and at a desktop column (about 490 px), the same
 diagram is clean.
