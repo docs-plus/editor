@@ -22,6 +22,7 @@ interface Job {
   name?: string;
   outputs?: Record<string, string>;
   permissions?: Record<string, string>;
+  env?: Record<string, string>;
   if?: string;
   needs?: string | string[];
   strategy?: {
@@ -250,6 +251,50 @@ describe("CI workflow", () => {
     expect(job?.if).toBe(
       "github.event_name == 'pull_request' && needs.changes.outputs.e2e == 'true'",
     );
+  });
+
+  // #475: the bundle fences measure the default build in `checks` and the
+  // build production ships in `fences`, each with its own budget.
+  it("runs the bundle fences on the default build and on production's flags", () => {
+    const runs = (job: Job) => (job.steps ?? []).map((step) => step.run ?? "");
+    const FENCES = [
+      "bun scripts/check-editor-chunk-size.ts",
+      "bun scripts/check-library-chunk-size.ts",
+      "bun scripts/check-web-build.ts",
+    ];
+    // The default build: no production flags anywhere in the job.
+    expect(runs(jobs.checks)).toEqual(expect.arrayContaining(FENCES));
+    for (const run of runs(jobs.checks)) {
+      expect(run).not.toContain("--production-flags");
+      expect(run).not.toContain(".env.production.local");
+    }
+
+    const fences = jobs.fences;
+    expect(fences?.name).toBe("Bundle fences (production flags)");
+    // Never skipped and never waiting: it starts with `checks`, on drafts
+    // and docs-only changes too.
+    expect(fences?.if).toBeUndefined();
+    expect(needsOf(fences)).toEqual([]);
+    expect(fences?.permissions).toEqual({ contents: "read" });
+    // The flags come only from the tracked file, never the job's env.
+    expect(fences?.env).toBeUndefined();
+    // Applies the flags as deploy.sh does, then builds, then checks each
+    // fence against production's budget.
+    expect(runs(fences)).toEqual(
+      expect.arrayContaining([
+        "cp deploy/production.env .env.production.local",
+        "bun run build",
+        ...FENCES.map((fence) => `${fence} --production-flags`),
+      ]),
+    );
+    const at = (run: string) => runs(fences).indexOf(run);
+    expect(at("cp deploy/production.env .env.production.local")).toBeLessThan(
+      at("bun run build"),
+    );
+    for (const fence of FENCES)
+      expect(at("bun run build")).toBeLessThan(
+        at(`${fence} --production-flags`),
+      );
   });
 
   it("skips the browser suites only through the changes job", () => {

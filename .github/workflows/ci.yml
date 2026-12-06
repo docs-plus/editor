@@ -5,7 +5,9 @@ name: CI
 #             (not while it is a draft, nor for docs-only changes), and
 #             fetches the shard timings from the latest green main run
 #   checks    Biome, ESLint, typecheck, unit tests (parallel), production
-#             build
+#             build on the code defaults, and its bundle fences
+#   fences    the bundle fences on a build with production's flags
+#             (deploy/production.env), on a runner of its own (#475)
 #   e2e       the Playwright chromium and library projects in 4 shards,
 #             against `next dev` + Hocuspocus and the library's Bun harness
 #   perf      the perf project in two jobs, each on its own runner with one
@@ -197,12 +199,13 @@ jobs:
       - name: Production build
         run: bun run build
 
-      # The lazy editor chunk may grow ≤ 18.5 KB gz over 58a9d22 (owner
-      # decision O1, contract §10 A9; spec §7 said 6 KB).
+      # The lazy editor chunk's fence (D23 ledger, details spec §1 rule 5)
+      # for the default build: production's less the bytes its flags add.
       - name: Editor chunk size
         run: bun scripts/check-editor-chunk-size.ts
 
-      # My documents' lazy root (web library §7.3): fenced like the editor.
+      # My documents is off by code default: no library string may ship.
+      # The `fences` job measures its chunk with the library on.
       - name: Library chunk size
         run: bun scripts/check-library-chunk-size.ts
 
@@ -210,6 +213,41 @@ jobs:
       # remote media gate, the X link card) may reach the web build.
       - name: No desktop-only code in the web build
         run: bun scripts/check-web-build.ts
+
+  # The bundle fences on the build production ships (#475): the same build
+  # with deploy/production.env applied as scripts/deploy.sh applies it (as
+  # .env.production.local), so they follow production's flags. A runner of
+  # its own, so "Lint, typecheck, unit tests, build" doesn't wait on a
+  # second build. Runs on every event, drafts and docs-only changes
+  # included, like `checks`.
+  fences:
+    name: Bundle fences (production flags)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - *setup-bun
+      - *install
+      - *block-node
+
+      - name: Apply production's flags
+        run: cp deploy/production.env .env.production.local
+
+      - name: Build with production's flags
+        run: bun run build
+
+      # --production-flags: the checks read the flags (and the editor check
+      # its budget) from deploy/production.env (scripts/production-flags.ts).
+      - name: Editor chunk size
+        run: bun scripts/check-editor-chunk-size.ts --production-flags
+
+      - name: Library chunk size
+        run: bun scripts/check-library-chunk-size.ts --production-flags
+
+      - name: No desktop-only code in the web build
+        run: bun scripts/check-web-build.ts --production-flags
 
   e2e:
     name: Playwright shard ${{ matrix.shard }}/4
