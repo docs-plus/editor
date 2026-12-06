@@ -118,6 +118,16 @@ const CASES: {
     edit: (page) => page.keyboard.press("Backspace"),
     expected: "abcdqui!ckbrown",
   },
+  {
+    // Another paragraph holds the same text: upstream's recovery, which
+    // matches a block by its text, moved the caret there.
+    name: "an Enter before your caret with the same text further down",
+    blocks: ["quickbrown", "middle", "quickbrown"],
+    caret: [1, 7],
+    at: [1, 2],
+    edit: (page) => page.keyboard.press("Enter"),
+    expected: "qu§ickbr!own§middle§quickbrown",
+  },
 ];
 
 for (const { name, blocks, caret, at, edit, expected } of CASES) {
