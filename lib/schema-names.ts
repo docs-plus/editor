@@ -92,14 +92,21 @@ export function isKnownAt(name: string, schema: number): boolean {
 }
 
 /**
+ * Whether a `Y.XmlElement` may carry the node name `name`. `text` never may:
+ * y-prosemirror stores text as `Y.XmlText`, and a window's schema repair
+ * deletes a `text` element, so allowing one lets Hocus's table fill and the
+ * repaired document disagree (#450 review).
+ *
  * `floor`: a share's schema floor; names the floor doesn't know are
- * refused too. Without it, every name the schema knows is allowed.
+ * refused too. Without it, every element name the schema knows is allowed.
  */
 export function isAllowedNodeName(
   name: string,
   floor = Number.POSITIVE_INFINITY,
 ): boolean {
-  return SCHEMA_NODE_NAMES.has(name) && isKnownAt(name, floor);
+  return (
+    name !== "text" && SCHEMA_NODE_NAMES.has(name) && isKnownAt(name, floor)
+  );
 }
 
 export function isAllowedMarkKey(

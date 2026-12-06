@@ -156,6 +156,23 @@ describe("IdbDocumentIndex: web rules", () => {
     index.destroy();
   });
 
+  it("answers a document's lineage before its row is saved, and after", async () => {
+    const db = await library();
+    const index = await IdbDocumentIndex.open({ library: db, channel: null });
+    const entry = index.create({ title: "" });
+    const id = entry?.id ?? "";
+    // Comments mount as the new document opens, before the write settles.
+    const lineage = index.lineageOf(id);
+    expect(lineage).toMatch(/^[0-9a-f-]{36}$/);
+    await index.settled();
+    const row = (await readLibraryRows(db)).docs.find((doc) => doc.id === id);
+    expect(row?.lineage).toBe(lineage ?? "");
+    await index.trash([id]);
+    expect(index.lineageOf(id)).toBe(lineage);
+    expect(index.lineageOf("missing")).toBeNull();
+    index.destroy();
+  });
+
   it("reloads when another tab announces a write", async () => {
     const db = await library();
     const hub = new Set<IndexChannel>();
