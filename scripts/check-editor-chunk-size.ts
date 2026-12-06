@@ -622,8 +622,13 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   batch 6, where clean builds measure it at +645 B (production's flags,
  *   421,654 → 422,299 B gz) and +399 B (default, 413,792 → 414,191 B gz):
  *   gzip shares more with batch 6's code. 28,482 + 645 = 29,127.
+ * - Mermaid head on one row at phone width (#526, #515): +115 B in both
+ *   builds (CSS: the head's shrinkable column and container, the
+ *   summary's ellipsis and RTL side, icon-only actions on a narrow head).
+ *   Clean builds against `main` at 1fc15f8: production's flags 422,299 →
+ *   422,414 B gz, default 414,191 → 414,306 B gz. 29,127 + 115 = 29,242.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 29_127;
+export const EDITOR_CHUNK_LEDGER_BYTES = 29_242;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -644,7 +649,7 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894. #476's
  * typed-ahead palette search: 1,070 − 1,102 = −32 B (7,862). Task boxes
  * (#506, #503), measured in batch 7: P 645 − D 399 = 246 B. 7,862 + 246 =
- * 8,108.
+ * 8,108. The Mermaid head (#526): P = D, 0 B.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
