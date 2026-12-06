@@ -25,10 +25,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { TinydocyBridge } from "@/desktop/shared/ipc-contract";
 import type { LiveAssets } from "@/lib/assets/live-assets";
 import type { LiveShareDeps } from "@/lib/platform/desktop/live-share";
 import type { DocSession } from "@/lib/platform/doc-session";
+import type { ShareBridge } from "@/lib/platform/share-bridge";
 import { isJoining, LOCAL, type SyncState } from "@/lib/sync/doc-sync-state";
 import type { SyncDriver } from "@/lib/sync/sync-driver";
 import { getUserIdentity } from "@/lib/user-identity";
@@ -83,7 +83,7 @@ export function shareRetryMs(attempt: number): number {
 export const SERVER_OFF_REASON =
   "Sharing is turned off on the server right now. You can still send a copy.";
 
-async function liveDeps(bridge: TinydocyBridge): Promise<LiveShareDeps> {
+async function liveDeps(bridge: ShareBridge): Promise<LiveShareDeps> {
   const { hocusSyncAttachment } = await import(
     "@/lib/platform/desktop/hocus-sync-attachment"
   );
@@ -102,7 +102,7 @@ async function liveDeps(bridge: TinydocyBridge): Promise<LiveShareDeps> {
 }
 
 export function useLiveShare(
-  bridge: TinydocyBridge | undefined,
+  bridge: ShareBridge | undefined,
   session: DocSession,
   docId: string | null,
   /** Opens a document in this window (the fork's "Open it"). */

@@ -266,6 +266,8 @@ export function createLiveAssets(deps: LiveAssetsDeps) {
         if (entry.docId === docId) entries.delete(hex);
     },
     isLive: (docId: string) => live.has(docId),
+    /** The documents attached now (the web's `get` has no document id). */
+    liveDocs: (): string[] => [...live],
     request: (docId: string, hex: AssetHex) => request(docId, hex),
     /**
      * After a document syncs (a join, every reconnect): every image it

@@ -169,8 +169,13 @@ export type ShareClientDeps = {
    * CSP's `connect-src` is what pins the page to it.
    */
   server: string;
-  /** The web host links point at (`tiny.docs.plus`). */
+  /** The web host links point at (`tiny.docs.plus`), over https. */
   linkHost: string;
+  /**
+   * The links' origin instead, when it isn't `https://<linkHost>`: the web
+   * library's sandbox origin, which is plain http on a local server.
+   */
+  linkOrigin?: string;
   /** The client schema `POST /api/shares` declares (`CLIENT_SCHEMA`). */
   schema: number;
   makeKeys?: () => ShareKeys | Promise<ShareKeys>;
@@ -578,7 +583,8 @@ export function createShareClient(deps: ShareClientDeps) {
       !(["live", "paused", "view_only"] as string[]).includes(stored.row.status)
     )
       return fail("not_found");
-    const base = `https://${deps.linkHost}/s/${stored.row.shareId}#`;
+    const origin = deps.linkOrigin ?? `https://${deps.linkHost}`;
+    const base = `${origin}/s/${stored.row.shareId}#`;
     const view = stored.view ?? (stored.e ? await viewFrom(stored.e) : null);
     const result: ShareLink[] = [];
     if (
