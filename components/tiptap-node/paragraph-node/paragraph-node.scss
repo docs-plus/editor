@@ -233,16 +233,19 @@
 /* =====================
      PLACEHOLDER
      ===================== */
+/* Each hint sits in FSI…PDI (U+2068…U+2069, #468): its own first letter
+   sets its direction, so an English hint in a right-to-left block keeps
+   its "…" at its end, while the block still decides where it starts. */
 .is-empty:not(.with-slash)[data-placeholder]:has(
     > .ProseMirror-trailingBreak:only-child
   )::before {
-  content: attr(data-placeholder);
+  content: "\2068" attr(data-placeholder) "\2069";
 }
 
 .is-empty.with-slash[data-placeholder]:has(
     > .ProseMirror-trailingBreak:only-child
   )::before {
-  content: "Write, type '/' for commands…";
+  content: "\2068Write, type '/' for commands…\2069";
   font-style: italic;
 }
 

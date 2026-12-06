@@ -187,11 +187,12 @@ export function ActionMenuItem({
   const body = (
     <>
       {Icon ? <Icon aria-hidden="true" /> : null}
-      {/* `auto`: an English label keeps its trailing "…" in RTL. A long
-          label wraps beside its icon instead of dropping below it (the
-          item wraps, for the reason line). */}
-      <span dir="auto" className="min-w-0 flex-1">
-        {label ?? actionLabel(action)}
+      {/* A long label wraps beside its icon instead of dropping below it
+          (the item wraps, for the reason line). Isolated (#468): an
+          English label keeps its trailing "…" in RTL, and still starts at
+          the row's inline start. */}
+      <span className="min-w-0 flex-1">
+        <bdi>{label ?? actionLabel(action)}</bdi>
       </span>
       <Shortcut combo={action.shortcut} mac={mac} />
       <Reason id={reasonId} reason={reason} indent={Icon !== undefined} />
@@ -263,7 +264,7 @@ export function ActionRadioItem({
       }}
     >
       {Icon ? <Icon aria-hidden="true" /> : null}
-      <span dir="auto">{label ?? actionLabel(action)}</span>
+      <bdi>{label ?? actionLabel(action)}</bdi>
       <Shortcut combo={shortcut} mac={mac} className="order-1 ms-0" />
       <Reason id={reasonId} reason={reason} indent={Icon !== undefined} />
     </DropdownMenuRadioItem>

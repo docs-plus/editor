@@ -163,6 +163,21 @@
   }
 }
 
+/* An input's hint in a right-to-left interface (#468): its own first
+   letter sets its direction, so an English "Search actions…" keeps its
+   "…" at its end, and it stays at the input's right. Physical sides, as
+   Chromium aligns a `plaintext` start to the hint's own direction, and
+   not `:dir()`, which the CSS build lowers to `:lang()`. An input with
+   its own `dir` keeps it. Firefox ignores `unicode-bidi` here. */
+[dir="rtl"] :is(input, textarea):not([dir])::placeholder {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+
+[dir="rtl"] [dir="ltr"] :is(input, textarea):not([dir])::placeholder {
+  text-align: left;
+}
+
 /* No pull-to-refresh reload in the installed app. */
 @media (display-mode: standalone) {
   html,

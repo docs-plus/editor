@@ -71,8 +71,9 @@ export function ActionButton({
   const name = label ?? text;
   const tooltip = action.markdownHint ? (
     <span className="flex items-center gap-1.5">
-      {name}
-      <span className="font-mono text-muted-foreground">
+      <bdi>{name}</bdi>
+      {/* Markdown syntax reads left to right in every script (#468). */}
+      <span dir="ltr" className="font-mono text-muted-foreground">
         {action.markdownHint.trim()}
       </span>
     </span>
