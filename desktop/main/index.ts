@@ -91,7 +91,7 @@ import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices, startExportAll } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
 import { createShareAssets } from "./share-assets";
-import { resolveShareEndpoint } from "./share-endpoint";
+import { resolveShareEndpoint, sharingOn } from "./share-endpoint";
 import { ConsentBroker, createShareHandlers } from "./share-handlers";
 import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
@@ -144,10 +144,14 @@ function localDay(date: Date): string {
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
 const SYNC_URL = process.env.TINYDOCY_SYNC_URL ?? "ws://127.0.0.1:1234";
 /**
- * Live sharing (P4.4a) lands dark: off unless `TINYDOCY_SHARING=1`, until
- * the upload (P4.4b, d) completes the flow.
+ * Live sharing (P4.4): on by default in release builds, which pair only
+ * with production (`wss://ws.tiny.docs.plus`, `tiny.docs.plus` links);
+ * `TINYDOCY_SHARING=0` turns it off. Test and dev builds: only with
+ * `TINYDOCY_SHARING=1` (`sharingOn`).
  */
-const SHARING_FLAG = process.env.TINYDOCY_SHARING === "1";
+const SHARING_FLAG = sharingOn(process.env.TINYDOCY_SHARING, {
+  testBuild: testHooks !== null,
+});
 /**
  * The server and link host sharing uses, as one pair (#333 review): with
  * none, Share and Join stay off even with the flag on.
