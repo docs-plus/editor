@@ -29,6 +29,8 @@
  *   browser. A joiner fetches images the share already has, verifies each
  *   hash (`share-blob-store.ts`) and stores it in the library
  *   (`share.fetchAssets`).
+ * - **Backups:** the library's first share makes the backup reminder due
+ *   at once (§8.2): the secrets are never in a backup, the content should be.
  * - Nothing here logs; errors carry codes, never a token.
  */
 import * as Y from "yjs";
@@ -58,6 +60,7 @@ import { formatStopKey, parseStopKey } from "@/lib/sharing/stop-key";
 import type { HeldLock, LocksLike } from "@/lib/web-locks";
 import { tryLock } from "@/lib/web-locks";
 
+import { REMINDER_CHANGED_EVENT, recordFirstShare } from "./backup-reminders";
 import type { IdbSecretStore, StopKeyState } from "./idb-secret-store";
 import type { LibraryDb } from "./library-db";
 import { type DocRow, STORES } from "./library-schema";
@@ -395,10 +398,13 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
         // A failed commit is cancelled next, still under the lock.
         if (!committed.ok) return fail(committed.code);
         finishUpload(docId);
+        const wasReset = resetting.has(docId);
         const keyWasSaved = resetting.get(docId) === true;
         resetting.delete(docId);
+        // The first share makes the backup reminder due (§8.2).
+        if (!wasReset) await noteFirstShare();
         // The old key no longer works: Manage sharing offers the new one.
-        if (committed.ok && keyWasSaved)
+        if (keyWasSaved)
           await secrets
             .setStopKeyState(docId, committed.value.shareId, "stale")
             .catch(() => undefined);
@@ -462,6 +468,15 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
       default:
         return fail("forbidden");
     }
+  }
+
+  /** Records the library's first share once; the reminder re-reads it. */
+  async function noteFirstShare(): Promise<void> {
+    const wrote = await recordFirstShare(deps.db, Date.now()).catch(
+      () => false,
+    );
+    if (wrote && typeof window !== "undefined")
+      window.dispatchEvent(new Event(REMINDER_CHANGED_EVENT));
   }
 
   /** The document a held share is in, restored from Trash; else null. */

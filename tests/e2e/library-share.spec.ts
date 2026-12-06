@@ -98,6 +98,10 @@ test("share from My documents, join in a second browser, edit, then stop sharing
     ).toBeVisible();
     await consent.getByTestId("share-consent-accept").click();
     await expect.poll(() => chipState(a), { timeout: 30_000 }).toBe("live");
+    // The first share makes the backup reminder due at once (§8.2).
+    await expect(
+      a.getByRole("button", { name: "Back up your documents" }),
+    ).toBeVisible({ timeout: 10_000 });
 
     await chip(a).click();
     await a.getByRole("button", { name: "Copy link" }).click();

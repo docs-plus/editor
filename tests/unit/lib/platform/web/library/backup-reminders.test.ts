@@ -11,6 +11,7 @@ import {
   type ReminderMeta,
   readLastModifiedAt,
   readReminderMeta,
+  recordFirstShare,
   recordFullExport,
   reminderInterval,
   reminderState,
@@ -32,6 +33,7 @@ function meta(over: Partial<ReminderMeta> = {}): ReminderMeta {
     off: false,
     nudgedAt: null,
     editingMs: 0,
+    firstSharedAt: null,
     ...over,
   };
 }
@@ -249,6 +251,70 @@ describe("reminderState", () => {
   });
 });
 
+describe("the first share (W10, §8.2)", () => {
+  const SHARED = CREATED + 2 * DAY;
+  const at = (now: number, over: Partial<ReminderMeta> = {}) =>
+    reminderState(
+      input({
+        now,
+        lastModifiedAt: SHARED,
+        meta: meta({ firstSharedAt: SHARED, ...over }),
+      }),
+    );
+
+  it("makes the reminder due at once, long before the interval", () => {
+    expect(at(SHARED)).toMatchObject({ show: true, dueAt: SHARED });
+    // Without the share it waits for the 7-day interval.
+    expect(
+      reminderState(input({ now: SHARED, lastModifiedAt: SHARED })).show,
+    ).toBe(false);
+  });
+
+  it("is over once an export follows the share", () => {
+    expect(at(SHARED + DAY, { lastFullExportAt: SHARED + DAY / 2 }).show).toBe(
+      false,
+    );
+  });
+
+  it("a snooze chosen before the share doesn't hide it; one after does", () => {
+    const before = SHARED - DAY;
+    expect(at(SHARED, { snoozedUntil: before + REMINDER_SNOOZE_MS }).show).toBe(
+      true,
+    );
+    const after = SHARED + 1000;
+    expect(
+      at(after + DAY, { snoozedUntil: after + REMINDER_SNOOZE_MS }),
+    ).toMatchObject({ show: false, dueAt: after + REMINDER_SNOOZE_MS });
+  });
+
+  it("a healthy folder or Don't remind me again still win", () => {
+    expect(
+      reminderState(
+        input({
+          now: SHARED,
+          lastModifiedAt: SHARED,
+          folderHealthy: true,
+          meta: meta({ firstSharedAt: SHARED }),
+        }),
+      ).show,
+    ).toBe(false);
+    expect(
+      reminderState(
+        input({
+          now: SHARED,
+          lastModifiedAt: SHARED,
+          persisted: true,
+          meta: meta({ firstSharedAt: SHARED, off: true }),
+        }),
+      ).show,
+    ).toBe(false);
+  });
+
+  it("a share time from a clock that ran ahead is ignored", () => {
+    expect(at(SHARED - DAY).show).toBe(false);
+  });
+});
+
 describe("first-run nudge", () => {
   it("opens once, at 3 documents or 30 minutes of editing", () => {
     expect(firstRunNudgeDue({ meta: meta(), documentCount: 2 })).toBe(false);
@@ -307,6 +373,13 @@ describe("reminder state in meta", () => {
     const claims = await Promise.all([claimNudge(a, 5), claimNudge(b, 6)]);
     expect(claims.filter(Boolean)).toHaveLength(1);
     expect(await claimNudge(a, 7)).toBe(false);
+  });
+
+  it("records the first share once, whichever tab shares later", async () => {
+    const { a, b } = await open();
+    expect(await recordFirstShare(a, CREATED + DAY)).toBe(true);
+    expect(await recordFirstShare(b, CREATED + 2 * DAY)).toBe(false);
+    expect((await readReminderMeta(b)).firstSharedAt).toBe(CREATED + DAY);
   });
 
   it("records the export's start time", async () => {

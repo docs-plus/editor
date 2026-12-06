@@ -13,6 +13,10 @@ import * as Y from "yjs";
 import type { BlobStore } from "@/lib/platform/blob-store";
 import type { DocHandle, DocSession } from "@/lib/platform/doc-session";
 import {
+  REMINDER_CHANGED_EVENT,
+  readReminderMeta,
+} from "@/lib/platform/web/library/backup-reminders";
+import {
   IdbSecretStore,
   idbShareLibrary,
 } from "@/lib/platform/web/library/idb-secret-store";
@@ -248,6 +252,32 @@ describe("web share host (W10)", () => {
       ok: true,
       value: { shares: false },
     });
+  });
+
+  test("the first share makes the backup reminder due, once", async () => {
+    let fired = 0;
+    const onChanged = () => {
+      fired += 1;
+    };
+    window.addEventListener(REMINDER_CHANGED_EVENT, onChanged);
+    try {
+      const host = makeHost();
+      expect((await readReminderMeta(library)).firstSharedAt).toBeNull();
+      const id = await newDoc();
+      await shareLive(host, id);
+      const first = (await readReminderMeta(library)).firstSharedAt;
+      expect(first).not.toBeNull();
+      expect(fired).toBe(1);
+      // A reset and a second share leave it as it was.
+      await host.invoke("share.reset", { docId: id });
+      recordShareStored(db, (await secrets.getRemote(id))?.shareId ?? "", 10);
+      await host.invoke("share.commit", { docId: id });
+      await shareLive(host, await newDoc());
+      expect((await readReminderMeta(library)).firstSharedAt).toBe(first);
+      expect(fired).toBe(1);
+    } finally {
+      window.removeEventListener(REMINDER_CHANGED_EVENT, onChanged);
+    }
   });
 
   test("a document over the server's cap is refused before anything is made", async () => {
