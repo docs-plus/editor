@@ -28,11 +28,16 @@ since the previous tag.
 - The y-tiptap patch maps such a caret (and both ends of a selection)
   through the text blocks the change replaced and made around it, with a
   block boundary as one more token, using #520's edit mapping
-  (`blockSplitOrJoined`, `blocksAround`). A remote keystroke inside your
+  (`blockSplitOrJoined`, `blocksAround`). Another paragraph with your
+  paragraph's old text no longer pulls the caret there (upstream's
+  recovery matches a block by its text; an unchanged copy is dropped,
+  `unchangedElsewhere`), and a paste or deletion of any size before the
+  caret is mapped without a table. A remote keystroke inside your
   paragraph costs four extra node lookups. A split or join in a
   50,000-character paragraph costs about 0.3 ms more. On a new
   10,000-case judge fuzz of splits, joins, pastes and cross-block
-  deletions, 2,413 cases are fixed and 119 got worse. Most of the worse
+  deletions (a third with two paragraphs of the same text), 2,443 cases
+  are fixed and 127 got worse. Most of the worse
   cases are a caret inside a span the collaborator deleted, or repeated
   letters, where any of several places fits the change equally well. The
   in-block judge is unchanged (1 fixed, 0 worse in 10,000). Upstream has
@@ -41,12 +46,12 @@ since the previous tag.
 
 #### Deploy
 
-Nothing to do. The editor chunk group grows 826 B gz with production's
-flags and 822 B in the default build (y-tiptap's sync plugin is eager).
-This was measured with clean builds on batch 8 at 04f392e and recorded in
-the D23 ledger: `EDITOR_CHUNK_LEDGER_BYTES` 30,227 → 31,053 B and
-`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,091 → 8,095 B. The library chunk
-group measures 4 B smaller (123,279 → 123,275 B gz), and its fence stays.
+Nothing to do. The editor chunk group grows 947 B gz with production's
+flags and 932 B in the default build (y-tiptap's sync plugin is eager).
+This was measured with clean builds on `main` at aa6d3a7 and recorded in
+the D23 ledger: `EDITOR_CHUNK_LEDGER_BYTES` 30,227 → 31,174 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,091 → 8,106 B. The library chunk
+group is unchanged (123,278 B gz).
 
 ### Changed: batch 8 lands #520, #519 and #521 on batch 7
 
