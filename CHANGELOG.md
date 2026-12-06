@@ -17,11 +17,12 @@ since the previous tag.
   palette's chunks load, what the writer types (and Backspace) is kept
   for its search, never put in the document, and the best match is
   highlighted once it opens; Enter typed before then is dropped, so
-  nothing runs unseen. Esc, a caret move, a shortcut, a click, a paste or
-  IME input drops the open instead and does what it normally does, so
-  the palette never lands later and takes focus mid-word. A
+  nothing runs unseen. Esc drops the open, and so does any other local
+  input, which does what it normally does: a caret move, a shortcut, a
+  click, a paste, IME input, an undo or redo, or a mark toggled at the
+  caret. The palette never lands later and takes focus mid-word. A
   collaborator's edit keeps the open.
-- **Editor chunk ledger:** +317 B gz (`EDITOR_CHUNK_LEDGER_BYTES` 24,335).
+- **Editor chunk ledger:** +352 B gz (`EDITOR_CHUNK_LEDGER_BYTES` 24,370).
 
 ### Added: W10's retry test and the first share's backup reminder (#486)
 

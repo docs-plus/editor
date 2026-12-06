@@ -316,15 +316,38 @@ test.describe("action palette", () => {
   /**
    * #476: a slow network holds the palette's chunk until `release()`. What
    * is typed after Alt+/ meanwhile is the palette's query, never text in
-   * the document; a caret move drops the open instead.
+   * the document; Esc or any other local input drops the open instead.
+   * `mounts()` counts the palette's DOM insertions (two per open under
+   * `next dev`'s strict mode).
    */
   async function slowOpen(page: Page) {
+    await page.addInitScript((selector: string) => {
+      const w = window as Window & { __paletteMounts?: number };
+      w.__paletteMounts = 0;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (
+              node instanceof Element &&
+              (node.matches(selector) || node.querySelector(selector))
+            ) {
+              w.__paletteMounts = (w.__paletteMounts ?? 0) + 1;
+            }
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    }, PALETTE);
     const palette = await holdChunk(page, CHUNK_MARKERS.palette);
     await openDoc(page);
     const before = await html(page);
     await page.keyboard.press("Alt+Slash");
     return {
       before,
+      mounts: () =>
+        page.evaluate(
+          () =>
+            (window as Window & { __paletteMounts?: number }).__paletteMounts,
+        ),
       async land() {
         const served = page.waitForResponse(
           async (response) =>
@@ -346,7 +369,7 @@ test.describe("action palette", () => {
     await page.keyboard.type("Bolx");
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(500);
+    // The chunk is held: nothing can have mounted.
     await expect(page.locator(PALETTE)).toHaveCount(0);
     expect(await html(page)).toBe(open.before);
 
@@ -377,23 +400,69 @@ test.describe("action palette", () => {
     await expect(search).toHaveValue("");
   });
 
-  for (const key of ["ArrowLeft", "Escape"]) {
-    test(`${key} drops a slow first open; what follows goes into the document (#476)`, async ({
+  type EditorCommands = Window & {
+    __tiptap_editor?: {
+      commands: { undo(): boolean; toggleBold(): boolean };
+    };
+  };
+  /**
+   * Local input that drops a pending open, and what the document shows
+   * after it and "hello" typed next. Undo and the bold toggle also run as
+   * commands (the toolbar's and menus' path, no key involved): Yjs undo is
+   * a sync transaction, and a mark at the caret changes only stored marks.
+   */
+  const DROPS: {
+    name: string;
+    act: (page: Page) => Promise<unknown>;
+    after: RegExp;
+  }[] = [
+    {
+      name: "ArrowLeft",
+      act: (page) => page.keyboard.press("ArrowLeft"),
+      after: /gamma delthelloa/,
+    },
+    {
+      name: "Escape",
+      act: (page) => page.keyboard.press("Escape"),
+      after: /gamma deltahello/,
+    },
+    {
+      name: "Mod+Z",
+      act: (page) => page.keyboard.press("ControlOrMeta+z"),
+      after: /^(?![\s\S]*alpha beta gamma delta)[\s\S]*hello/,
+    },
+    {
+      name: "undo from a command",
+      act: (page) =>
+        page.evaluate(() =>
+          (window as EditorCommands).__tiptap_editor?.commands.undo(),
+        ),
+      after: /^(?![\s\S]*alpha beta gamma delta)[\s\S]*hello/,
+    },
+    {
+      name: "bold toggled at the caret from a command",
+      act: (page) =>
+        page.evaluate(() =>
+          (window as EditorCommands).__tiptap_editor?.commands.toggleBold(),
+        ),
+      after: /gamma delta<strong>hello<\/strong>/,
+    },
+  ];
+  for (const { name, act, after } of DROPS) {
+    test(`${name} drops a slow first open; what follows goes into the document (#476)`, async ({
       page,
     }) => {
       const editor = page.locator(".tiptap");
       const open = await slowOpen(page);
-      await page.keyboard.press(key);
+      await act(page);
       await page.keyboard.type("hello");
       await open.land();
-      // Time for the palette's formatter and CSS, had it still been due.
-      await page.waitForTimeout(1500);
-      await expect(page.locator(PALETTE)).toHaveCount(0);
       await expect(editor).toBeFocused();
-      expect(await html(page)).toContain(
-        key === "Escape" ? "gamma deltahello" : "gamma delthelloa",
-      );
-      // The next Alt+/ opens it, now loaded, with an empty search.
+      expect(await html(page)).toMatch(after);
+      expect(await open.mounts()).toBe(0);
+      // This Alt+/ opens it with an empty search. Had the dropped open
+      // still been pending, Alt+/ would have closed it instead, so no wait
+      // for a palette that might land later is needed.
       await openPalette(page);
       await expect(page.getByPlaceholder("Search actions…")).toHaveValue("");
       await page.keyboard.press("Escape");

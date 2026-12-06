@@ -521,15 +521,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   23,636 + 5 = 23,641; in `integrate/2026-12-06-batch-3`: 24,013 + 5 =
  *   24,018.
  * - Typing while a slow palette open loads (#476,
- *   `t3/fix-palette-slow-load-focus`): +317 B. `CommandPaletteHost`
+ *   `t3/fix-palette-slow-load-focus`): +352 B. `CommandPaletteHost`
  *   (eager) renders a Suspense fallback that, while the palette's chunks
  *   load, keeps what the writer types for the palette's search (never the
- *   document), and drops the open on Esc, a caret move or a local edit,
- *   so the palette never lands later and takes keys meant for the text.
- *   Clean builds, no flags, on `main` at 92cbe06: +33,802 → +34,119 B
- *   (411,690 → 412,007 B gz). 24,018 + 317 = 24,335.
+ *   document), and drops the open on Esc, a caret move or any other local
+ *   input (an undo or redo, a mark toggled at the caret), so the palette
+ *   never lands later and takes keys meant for the text. Clean builds, no
+ *   flags, on `main` at 92cbe06: +33,802 → +34,154 B (411,690 → 412,042 B
+ *   gz). 24,018 + 352 = 24,370.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 24_335;
+export const EDITOR_CHUNK_LEDGER_BYTES = 24_370;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

@@ -1,9 +1,9 @@
 "use client";
 
 import type { Editor } from "@tiptap/core";
-import { isChangeOrigin } from "@tiptap/extension-collaboration";
 import type { Transaction } from "@tiptap/pm/state";
 import { useCurrentEditor } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { lazy, useEffect, useSyncExternalStore } from "react";
 
 import { announceLater } from "@/lib/announce-later";
@@ -63,12 +63,14 @@ const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
  * fallback; #476). Alt+/ asked for the palette, so what the writer types
  * next is its query: characters and Backspace go to a buffer the search
  * starts with, never into the document, and Enter waits for the list
- * (dropped: nothing runs unseen). Esc, or anything else that edits or
- * moves the caret (an arrow, a shortcut, a click, a paste, IME input, a
- * key in another text field), drops the open instead and keeps its own
- * effect, as Repeat pressed before the engine lands is dropped when the
- * selection moves (`runWithEngine`). Remote edits only remap the
- * selection, so they keep it.
+ * (dropped: nothing runs unseen). Esc drops the open (the writer said
+ * never mind). So does any other local input, which keeps its own effect:
+ * a key that edits or moves the caret (an arrow, a shortcut, IME input, a
+ * key in another text field), a click, a paste, an undo or redo (the Yjs
+ * undo manager's, applied as a sync transaction) or a mark toggled at the
+ * caret from the toolbar, as Repeat pressed before the engine lands is
+ * dropped when the selection moves (`runWithEngine`). A collaborator's
+ * edit only remaps the selection, so it keeps the open.
  */
 function PendingOpen({ editor }: { editor: Editor }) {
   useEffect(() => {
@@ -79,10 +81,14 @@ function PendingOpen({ editor }: { editor: Editor }) {
       closePalette();
     };
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
-      if (isChangeOrigin(transaction)) {
+      const sync = transaction.getMeta(ySyncPluginKey) as
+        | { isUndoRedoOperation?: boolean }
+        | undefined;
+      if (sync && !sync.isUndoRedoOperation) {
         selection = editor.state.selection;
       } else if (
         transaction.docChanged ||
+        transaction.storedMarksSet ||
         !editor.state.selection.eq(selection)
       ) {
         cancel();
