@@ -128,6 +128,7 @@ function CommandItem({
 
 function CommandShortcut({
   className,
+  children,
   ...props
 }: React.ComponentProps<"span">) {
   return (
@@ -138,7 +139,10 @@ function CommandShortcut({
         className,
       )}
       {...props}
-    />
+    >
+      {/* Key glyphs read left to right in every script, as in menus. */}
+      <span dir="ltr">{children}</span>
+    </span>
   );
 }
 

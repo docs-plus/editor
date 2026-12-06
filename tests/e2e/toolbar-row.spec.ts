@@ -272,7 +272,7 @@ async function alignItemBoxes(page: Page) {
           id: item.getAttribute("data-action-id"),
           checked: item.getAttribute("aria-checked") === "true",
           icon: box(":scope > svg"),
-          label: box(":scope > span:not([data-slot])"),
+          label: box(":scope > bdi"),
           check: box('[data-slot="dropdown-menu-radio-item-indicator"]'),
           shortcut: box('[data-slot="dropdown-menu-shortcut"]'),
         };

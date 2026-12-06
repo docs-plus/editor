@@ -169,8 +169,29 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   `deploy/production.env`. Clean builds on `main` at 92cbe06: the library
  *   and comments on 122,720 B (the budget), production's flags 122,799 B.
  *   From here CI measures this fence with production's flags.
+ * - #493 (a collaborator's hard break keeps your caret's text offset): no
+ *   line. The y-tiptap patch's sync plugin is shared with the library's
+ *   editor; an earlier take measured +1 B, the final one −1 B (clean
+ *   production-flags builds on `main` at 80fec89: 122,799 → 122,798 B).
+ * - Sandbox `?doc=` links (#497): +1 B. No library code changed; the
+ *   shared modules its chunks load moved (the landing mark's key in
+ *   `lib/constants.ts`). Clean builds with production's flags on `main`
+ *   at 80fec89: 122,799 → 122,800 B.
+ * - Task-list checkboxes drawn on the label (#501): +1 B, the editor's list
+ *   CSS the library's group shares. Clean builds with production's flags on
+ *   `main` at 80fec89: 122,799 → 122,800 B.
+ * - #468 (English interface text isolated in RTL): +97 B. `isolateText`
+ *   in the shared buttons, menus, dialogs, sheets and popovers the library
+ *   renders, and its first run's two `<bdi>`s. Clean builds with
+ *   production's flags: `main` at 1207a20 measures 122,799 B, the branch
+ *   122,896 B.
+ * - Batch 5 (#493, #497, #501, #495 on `main` at 5d5864d): the lines above
+ *   and #493's −1 B sum to +98 B (101,753). Together they widen every Turbopack module id
+ *   in the production-flags build from 5 to 6 digits (see the editor
+ *   ledger), +376 B gz on this group. Clean production-flags build of the
+ *   batch: 123,273 B. 101,753 + 376 = 102,129.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 102_129;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
