@@ -106,6 +106,7 @@ import { installSpellcheckGuard } from "./spellcheck";
 import { StorageSupervisor } from "./storage-supervisor";
 import {
   joinSyncHold,
+  libraryDown,
   quitTestHooks,
   testHooks,
   testSafeStorage,
@@ -764,6 +765,7 @@ function start(): void {
     shareHost: SHARE_ENDPOINT?.linkHost,
     beforeLibrary: (windowId, channel, args) =>
       sharing.handlers.beforeLibrary(windowId, channel, args),
+    libraryDown: libraryDown ?? undefined,
     files,
     call: storage.call,
     focusWindow: (windowId) => windows.focus(windowId),

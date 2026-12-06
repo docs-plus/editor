@@ -248,6 +248,33 @@ describe("doc-handlers", () => {
     });
   });
 
+  test("a test build's library-down hook refuses library calls, never doc.open (#480)", async () => {
+    let down = true;
+    const calls: string[] = [];
+    const { handlers } = createDocHandlers({
+      registry: new OpenDocRegistry(),
+      call: (async (op: string) => {
+        calls.push(op);
+        return op === "load"
+          ? { snapshot: null, updates: [], maxSeq: 0, schema: 0, trashed: true }
+          : null;
+      }) as StorageCall,
+      focusWindow: () => {},
+      windowDoc: () => null,
+      libraryDown: () => down,
+    });
+    expect(await handlers["index.sidebar"](A, {})).toEqual({
+      ok: false,
+      error: { code: "library_unavailable", retryable: true },
+    });
+    // The content still opens, with storage's Trash answer.
+    const opened = await handlers["doc.open"](A, { docId });
+    expect(opened).toMatchObject({ ok: true, value: { trashed: true } });
+    expect(calls).toEqual(["load"]);
+    down = false;
+    expect((await handlers["index.sidebar"](A, {})).ok).toBe(true);
+  });
+
   test("index.createDoc takes the renderer's UUID and forwards it", async () => {
     const { handlers, calls } = setup();
     const id = crypto.randomUUID();
