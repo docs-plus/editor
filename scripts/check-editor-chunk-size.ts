@@ -520,8 +520,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   418,536 B gz); CI's flag-off build is unchanged (+33,426 B).
  *   23,636 + 5 = 23,641; in `integrate/2026-12-06-batch-3`: 24,013 + 5 =
  *   24,018.
+ * - A collaborator's inline node before the caret (#470, #493): +280 B.
+ *   The y-tiptap patch's `placeByTextOffset` keeps a restored selection
+ *   end's offset in its block's text when only the block's inline nodes
+ *   changed (y-tiptap's sync plugin is eager). Clean builds, no flags, on
+ *   `main` at 92cbe06, without and with the hunk: +33,802 → +34,082 B
+ *   (411,690 → 411,970 B gz). 24,018 + 280 = 24,298.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 24_018;
+export const EDITOR_CHUNK_LEDGER_BYTES = 24_298;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
