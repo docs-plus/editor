@@ -3,15 +3,22 @@
  * scripts/deploy.sh builds with it as `.env.production.local`, so its
  * `NEXT_PUBLIC_*` values are inlined into public JavaScript and the file is
  * in git: it may hold only the allowlisted build switches below, each a
- * short flag value, so a secret can never land there. Only deploy.sh may read it: CI,
+ * short flag value, so a secret can never land there. Only deploy.sh and
+ * CI's bundle fences (`scripts/production-flags.ts`, #475) may read it:
  * the e2e suites and the nightly production build run on the code defaults.
  */
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { parse } from "yaml";
+
+import {
+  PRODUCTION_FLAGS_FILE as FLAGS_PATH,
+  parseFlags,
+} from "@/scripts/production-flags";
+
 const ROOT = process.cwd();
-const FLAGS_PATH = "deploy/production.env";
 const flagsSource = readFileSync(path.join(ROOT, FLAGS_PATH), "utf8");
 const deployScript = readFileSync(path.join(ROOT, "scripts/deploy.sh"), "utf8");
 
@@ -34,19 +41,6 @@ const ALLOWED: Record<string, readonly string[]> = {
   NEXT_PUBLIC_PROSE_AUTOCORRECT: ["on", "caps", "off"],
   NEXT_PUBLIC_PRODUCT_PAGES: ["0", "1"],
 };
-
-/** The file's assignments, in order; throws on any other non-comment line. */
-function parseFlags(source: string): [string, string][] {
-  return source
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"))
-    .map((line) => {
-      const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
-      if (!match) throw new Error(`${FLAGS_PATH}: not KEY=value: ${line}`);
-      return [match[1], match[2]];
-    });
-}
 
 const git = (...args: string[]) =>
   Bun.spawnSync(["git", ...args], { cwd: ROOT });
@@ -81,7 +75,7 @@ describe(FLAGS_PATH, () => {
     expect(git("check-ignore", "-q", FLAGS_PATH).exitCode).toBe(1);
   });
 
-  it("is read only by scripts/deploy.sh", () => {
+  it("is read only by scripts/deploy.sh and CI's bundle fences", () => {
     const readers = git(
       "grep",
       "-lF",
@@ -96,8 +90,23 @@ describe(FLAGS_PATH, () => {
       .stdout.toString()
       .split("\n")
       .filter(Boolean);
-    // ecosystem.config.cjs only names it in a comment; deploy.sh copies it.
-    expect(readers).toEqual(["scripts/deploy.sh"]);
+    // A file that names it only in comments doesn't read it.
+    const inCode = readers.filter((file) =>
+      readFileSync(path.join(ROOT, file), "utf8")
+        .split("\n")
+        .some(
+          (line) =>
+            line.includes("production.env") &&
+            !/^\s*(\*|\/\/|\/\*|#)/.test(line),
+        ),
+    );
+    // deploy.sh copies it, and so does CI's production-flags build, whose
+    // checks read it through scripts/production-flags.ts.
+    expect(inCode).toEqual([
+      ".github/workflows/ci.yml",
+      "scripts/deploy.sh",
+      "scripts/production-flags.ts",
+    ]);
     expect(
       readFileSync(path.join(ROOT, "ecosystem.config.cjs"), "utf8"),
     ).not.toMatch(/require\([^)]*production\.env/);
@@ -142,5 +151,28 @@ describe("scripts/deploy.sh feature flags", () => {
     expect(deployScript.indexOf(guard)).toBeLessThan(
       deployScript.indexOf(copyFlags),
     );
+  });
+});
+
+describe("CI's production-flags build", () => {
+  interface Step {
+    name?: string;
+    run?: string;
+  }
+  const ci = parse(
+    readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8"),
+  ) as { jobs: Record<string, { steps?: Step[] }> };
+
+  // The same file, the same target and the same build command as deploy.sh,
+  // so the fences measure the build production ships.
+  it("applies the flags as deploy.sh does, in the fences job only", () => {
+    const copies = Object.entries(ci.jobs).flatMap(([job, { steps }]) =>
+      (steps ?? [])
+        .filter((step) => step.run?.includes(FLAGS_PATH))
+        .map((step) => [job, step.run?.trim()]),
+    );
+    expect(copies).toEqual([
+      ["fences", `cp ${FLAGS_PATH} .env.production.local`],
+    ]);
   });
 });
