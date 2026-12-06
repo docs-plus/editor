@@ -112,7 +112,7 @@ sharing ships, Gate 4.)*
 | Help pages built in | P2.9b bundled Help | **planned**; today Help opens the README on GitHub, which *does* go online when chosen |
 | The app sends no crash reports | nothing calls `crashReporter`, so the app collects and sends nothing; if it's added, it starts with `uploadToServer: false` (strategy §4.6). The OS's own crash reporting (Apple, Windows Error Reporting, distribution tools) is outside the app | built |
 | Report a Problem | `desktop/main/report-problem.ts`: a `mailto:` with versions only, or the GitHub form (#239) | built |
-| No sharing yet | **No longer true from the release that turns sharing on (#469):** release builds share by default through `wss://ws.tiny.docs.plus`. Nothing reaches the server until the person presses Share, opens a join link or resets a link; a live document's content then syncs with the server. The Sharing paragraph must become the `#shared-documents` link before that build (open item 5) | **changes** |
+| No sharing yet | **No longer true from the release that turns sharing on (#469):** release builds share by default through `wss://ws.tiny.docs.plus`. Nothing reaches the server until the person shares a document (Share asks `/api/info`, then uploads it) or opens a share link; a live document's content then syncs with the server. The Sharing paragraph must become the `#shared-documents` link before that build (open item 5) | **changes** |
 
 ## Open items for the owner
 
@@ -129,10 +129,10 @@ sharing ships, Gate 4.)*
    cell are wrong for a build with it. Write the `#shared-documents`
    section (what a live document sends, who can read it, retention and the
    report path) before the first release with sharing on.
-5. **Lawful basis** (GDPR Art. 13), if the owner's counsel wants it stated:
+6. **Lawful basis** (GDPR Art. 13), if the owner's counsel wants it stated:
    legitimate interest for update checks and security logs; the person's
    own request for problem reports.
-6. **Planned claims:** keep, reword or drop each **planned** row above
+7. **Planned claims:** keep, reword or drop each **planned** row above
    depending on what ships in the Gate 3 build.
-7. **Children, transfers and changes to this policy:** whatever the rest of
+8. **Children, transfers and changes to this policy:** whatever the rest of
    the page says, so the desktop section doesn't need its own.

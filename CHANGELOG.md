@@ -26,10 +26,11 @@ since the previous tag.
 - **Opening a document no longer contacts the server.** `share.info`
   asked `/api/info` each time a document window opened, so with sharing on
   every Local document would have reached the server. It now answers from
-  main with no request (plan Goal 1). The server is asked when the person
-  presses Share, opens a join link or resets a link. If Share finds sharing
-  off on the server, the Share button turns off with its reason. The reply
-  no longer carries `maxDocBytes`; nothing read it.
+  main with no request (plan Goal 1). Only Share asks `/api/info`. If
+  Share finds sharing off on the server, the reason shows beside the button,
+  which stays pressable: each press asks again, so Share recovers once the
+  server's switch is back on, with no restart. The reply no longer carries
+  `maxDocBytes`; nothing read it.
 
 #### Fixed
 

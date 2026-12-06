@@ -22,7 +22,6 @@ need a part that isn't built, or a setting that isn't made, name it:
 | Release notes script and the bundled What's New | P3.4 (Q14), #239 | built (`scripts/desktop-release-notes.ts`, `desktop/whats-new/`) |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | not built. Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
 | Live sharing on by default (Share and Join, through production) | P4.4, #469 | release builds share by default; see [Live sharing](#live-sharing) |
-| Live sharing on by default (Share and Join, through production) | P4.4, #469 | release builds share by default; see [Live sharing](#live-sharing) |
 
 **Exit criterion (plan P3.4):** this runbook has been followed once on a beta.
 Still open: no beta has been tagged. Record that run in [Dry runs](#dry-runs)
@@ -102,6 +101,11 @@ change.
      truth:** the release job builds with
      `-c.extraMetadata.version=<version>` from `desktop-v<version>` (#230).
    - Merge it through the queue like any PR.
+   - **Blocking while desktop sharing is on (#469):** the desktop privacy
+     text describes sharing (`privacy-desktop-draft.md` open item 5,
+     published on `/privacy`). Until it does, it says "Nothing from your
+     documents" reaches a server, which a build that shares makes false:
+     don't tag.
 3. **Tag** the merged commit on `main`:
    `git tag -a desktop-v<version> -m "TinyDocy <version>" <sha> && git push origin desktop-v<version>`.
 4. **Approve the release job** in the `desktop-release` environment (P3.1).
@@ -153,11 +157,13 @@ naming `tiny.docs.plus` never send their tokens elsewhere.
 
 **Nothing reaches the server until someone shares.** Opening a Local
 document sends no request: `share.info` answers from main without asking
-the server. The app asks `/api/info` when the person presses Share, opens a
-join link or resets a link, and a live document syncs with the server as
-before. If Share finds sharing off on the server, the Share button turns off
-with "Sharing is turned off on the server right now. You can still send a
-copy."
+the server. The app asks `/api/info` only when the person presses Share;
+joining a link, resetting a link and a live document reach the server as
+before. If Share finds sharing off on the server, the reason shows beside
+the button ("Sharing is turned off on the server right now. You can still
+send a copy."), which stays pressable: each press asks the server again, so
+Share works again once the server's `HOCUS_SHARES` is back on, with no
+restart.
 
 **The server side, in `ecosystem.config.cjs`:**
 
