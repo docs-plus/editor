@@ -40,6 +40,17 @@ since the previous tag.
   it), say what is built. How a tester finds a dump (Copy Diagnostics,
   P2.9a) is still to come.
 
+#### Fixed
+
+- **Desktop (macOS): after a normal quit, nothing of the app is left
+  running.** The exit watcher (#430) now ends its whole process group when
+  main exits. Before, it ended only itself, and its `sleep` ran out the 5 s
+  delay. On macOS a child process inherits main's crash handler port, so
+  that `sleep` kept Crashpad's handler, and the stderr it inherited, alive
+  for those 5 s. Playwright's `app.close()` waited for them, and the #106
+  quit spec failed on the macOS runner. `exit-watcher.test.ts` now checks
+  that the watcher's group is gone after a healthy exit.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
