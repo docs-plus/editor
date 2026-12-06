@@ -668,9 +668,10 @@ export type VerifyOptions = {
  * at once even while nobody types. Then the session falls back to what it
  * did before #434 for the rest of the connection: it holds nothing and
  * acknowledges by the provider's count, and doesn't pause. The count is
- * kept only on a socket the session was attached to before it opened (an
- * earlier session of the document could be owed acknowledgements on a
- * socket it joined open, #494 review). The slower sign stays as a
+ * kept only on a socket the session's provider was attached to as it opened
+ * (an earlier session of the document could be owed acknowledgements on a
+ * socket it joined open, #494 review), so after a Hocus-only rollback only
+ * sessions attached across the reconnect get the fast sign. The slower sign stays as a
  * backstop, for when the count is unknown: every check waits
  * for its echo, held or not, so such a connection re-syncs too, and when
  * the server has answered all {@link HOLD_RESYNCS} re-syncs and no check
@@ -721,7 +722,8 @@ export function verifyOnSync(
   const overtake = canHold ? new CheckOvertake() : null;
   /**
    * No socket open (the session starts, or its socket closed; a refusal's
-   * close leaves it open): the next one is counted from its first frame.
+   * close leaves it open): the next one is counted from its first frame, if
+   * the provider is attached as it opens.
    */
   const awaitSocket = () => {
     if (websocketOf(provider)?.webSocket?.readyState !== SOCKET_OPEN)
@@ -1027,11 +1029,15 @@ export function verifyOnSync(
     unflushed = true;
     sent?.opened();
     const socket = websocketOf(provider);
-    overtake?.opened(socket?.webSocket, () =>
-      queuedAnswers(
-        (socket as { messageQueue?: unknown } | undefined)?.messageQueue,
-        provider.effectiveName,
-      ),
+    overtake?.opened(
+      socket?.webSocket,
+      () =>
+        queuedAnswers(
+          (socket as { messageQueue?: unknown } | undefined)?.messageQueue,
+          provider.effectiveName,
+        ),
+      // False while `attach()` joins a socket already open (#494 review).
+      provider.isAttached,
     );
   };
   /** Every frame the provider hands to the socket, for {@link overtake}. */

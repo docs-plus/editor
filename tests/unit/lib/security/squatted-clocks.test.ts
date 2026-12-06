@@ -2956,8 +2956,15 @@ function liveTab(
           item.kind === "stateless" ? parseSyncCheck(item.payload) : null;
         return nonce ? [nonce] : [];
       }),
-    /** A detach and attach on an open socket: it opens, with no close. */
-    reattach: () => emit("open", {}),
+    /**
+     * A detach and attach on an open socket: it opens, with no close. The
+     * provider marks itself attached only after that `open`.
+     */
+    reattach: () => {
+      provider.isAttached = false;
+      emit("open", {});
+      provider.isAttached = true;
+    },
     /** The server answers the session's sync step 1 (after a `reattach`). */
     answerStep1,
     disconnect: () => close(""),

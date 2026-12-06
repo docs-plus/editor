@@ -274,59 +274,79 @@ const paragraphOf = (doc: Y.Doc, value: string) => {
   doc.getXmlFragment("default").insert(0, [paragraph]);
 };
 
+/** When session B sets up `verifyOnSync`: at its attach, or before the socket opened. */
+const SETUPS = [
+  { label: "set up as it attaches", early: false },
+  // The #494 re-check: set up while the socket connects, as `collab-session`
+  // does while the device copy hydrates, and attached after it opened.
+  { label: "set up before the socket opened", early: true },
+];
+
 describe("a document reopened on the shared socket (#494 review)", () => {
-  for (const staleAck of [false, true])
-    it(
-      `${staleAck ? "an acknowledgement still owed to the previous session" : "nothing owed to the previous session"}: a current Hocus is never taken for one that ignores checks`,
-      async () => {
-        hocus = await spawnHocus();
-        const socket = new HocuspocusProviderWebsocket({
-          url: withClientVersion(hocus.url),
-        });
-        cleanups.push(() => socket.destroy());
-        const name = crypto.randomUUID();
-        // Session A: synced, then an edit whose acknowledgement is still on
-        // its way when A is released (its provider's count can read 0 early).
-        const docA = new Y.Doc();
-        const a = new HocuspocusProvider({
-          websocketProvider: socket,
-          name,
-          document: docA,
-        });
-        a.attach();
-        await waitFor(() => a.isSynced && !a.hasUnsyncedChanges, "A synced");
-        await Bun.sleep(200);
-        const release = holdIncoming(socket as never);
-        if (staleAck) paragraphOf(docA, "from A");
-        a.destroy();
-        // The server handles A's edit (its acknowledgement is held on the
-        // way back) and A's close, so B's frames reach a new connection.
-        await Bun.sleep(300);
-        // Session B for the same document on the same open socket.
-        const docB = new Y.Doc();
-        const b = new HocuspocusProvider({
-          websocketProvider: socket,
-          name,
-          document: docB,
-        });
-        const stop = verifyOnSync(b, docB, new Map());
-        cleanups.push(() => {
-          stop();
-          b.destroy();
-        });
-        const sent = countSyncs(b);
-        b.attach();
-        // Its auth and sync step 1 go out; then the person types.
-        await Bun.sleep(50);
-        paragraphOf(docB, "from B");
-        await Bun.sleep(300);
-        // The downlink catches up, frame by frame, in order.
-        await release();
-        await waitFor(() => b.isSynced && !b.hasUnsyncedChanges, "B synced");
-        // Long enough for a fallback's sync to go out.
-        await Bun.sleep(300);
-        expect(sent.syncs).toBe(1);
-      },
-      TIMEOUT_MS,
-    );
+  for (const { label, early } of SETUPS)
+    for (const staleAck of [false, true])
+      it(
+        `${label}, ${staleAck ? "an acknowledgement still owed to the previous session" : "nothing owed to the previous session"}: a current Hocus is never taken for one that ignores checks`,
+        async () => {
+          hocus = await spawnHocus();
+          const socket = new HocuspocusProviderWebsocket({
+            url: withClientVersion(hocus.url),
+          });
+          cleanups.push(() => socket.destroy());
+          const name = crypto.randomUUID();
+          const docB = new Y.Doc();
+          let b: Provider | null = null;
+          const setUp = () => {
+            b = new HocuspocusProvider({
+              websocketProvider: socket,
+              name,
+              document: docB,
+            });
+            const own = b;
+            const stop = verifyOnSync(own, docB, new Map());
+            cleanups.push(() => {
+              stop();
+              own.destroy();
+            });
+            return own;
+          };
+          if (early) setUp();
+          // Session A: synced, then an edit whose acknowledgement is still
+          // on its way when A is released (its provider's count can read 0
+          // early).
+          const docA = new Y.Doc();
+          const a = new HocuspocusProvider({
+            websocketProvider: socket,
+            name,
+            document: docA,
+          });
+          a.attach();
+          await waitFor(() => a.isSynced && !a.hasUnsyncedChanges, "A synced");
+          await Bun.sleep(200);
+          const release = holdIncoming(socket as never);
+          if (staleAck) paragraphOf(docA, "from A");
+          a.destroy();
+          // The server handles A's edit (its acknowledgement is held on the
+          // way back) and A's close, so B's frames reach a new connection.
+          await Bun.sleep(300);
+          // Session B for the same document joins the open socket.
+          const session = b ?? setUp();
+          const sent = countSyncs(session);
+          session.attach();
+          // Its auth and sync step 1 go out; then the person types.
+          await Bun.sleep(50);
+          paragraphOf(docB, "from B");
+          await Bun.sleep(300);
+          // The downlink catches up, frame by frame, in order.
+          await release();
+          await waitFor(
+            () => session.isSynced && !session.hasUnsyncedChanges,
+            "B synced",
+          );
+          // Long enough for a fallback's sync to go out.
+          await Bun.sleep(300);
+          expect(sent.syncs).toBe(1);
+        },
+        TIMEOUT_MS,
+      );
 });

@@ -92,7 +92,7 @@ describe("CheckOvertake (#464)", () => {
     const socket = {};
     const overtake = new CheckOvertake();
     overtake.awaitSocket();
-    overtake.opened(socket, () => queued);
+    overtake.opened(socket, () => queued, true);
     return Object.assign(overtake, { home: socket });
   };
 
@@ -141,7 +141,7 @@ describe("CheckOvertake (#464)", () => {
   it("a re-attach on the same socket keeps the count; a new socket starts from its queue", () => {
     const overtake = opened();
     overtake.sent(encoderOf(UPDATE), NAME);
-    overtake.opened(overtake.home, () => 0);
+    overtake.opened(overtake.home, () => 0, true);
     overtake.watch("n");
     overtake.sent(encoderOf(UPDATE), NAME);
     // The old connection's acknowledgement, then the new one's.
@@ -150,7 +150,7 @@ describe("CheckOvertake (#464)", () => {
     overtake.sent(encoderOf(UPDATE), NAME);
     // The socket closed while the session was attached.
     overtake.awaitSocket();
-    overtake.opened({}, () => 0);
+    overtake.opened({}, () => 0, true);
     overtake.watch("m");
     overtake.sent(encoderOf(UPDATE), NAME);
     expect(overtake.acknowledged()).toBe(true);
@@ -159,7 +159,7 @@ describe("CheckOvertake (#464)", () => {
   it("an open ends the watch", () => {
     const overtake = opened();
     overtake.watch("n");
-    overtake.opened(overtake.home, () => 0);
+    overtake.opened(overtake.home, () => 0, true);
     overtake.sent(encoderOf(UPDATE), NAME);
     expect(overtake.acknowledged()).toBe(false);
   });
@@ -171,7 +171,7 @@ describe("CheckOvertake (#464)", () => {
     overtake.sent(encoderOf(UPDATE), NAME);
     expect(overtake.acknowledged()).toBe(false);
     overtake.awaitSocket();
-    overtake.opened({}, () => 0);
+    overtake.opened({}, () => 0, true);
     expect(overtake.watch("n")).toBe(true);
   });
 
@@ -180,21 +180,30 @@ describe("CheckOvertake (#464)", () => {
     // there, and the provider hands them to whichever session holds the name.
     const joined = new CheckOvertake();
     const live = {};
-    joined.opened(live, () => 0);
+    joined.opened(live, () => 0, false);
     expect(joined.watch("n")).toBe(false);
     // Detached and attached again on it: still unknown.
-    joined.opened(live, () => 0);
+    joined.opened(live, () => 0, false);
     expect(joined.watch("n")).toBe(false);
     // Once that socket closes while it is attached, the next one counts.
     joined.awaitSocket();
-    joined.opened({}, () => 0);
+    joined.opened({}, () => 0, true);
     expect(joined.watch("n")).toBe(true);
+  });
+
+  it("set up before the socket opened, but attached after: doesn't count on it (#494 re-check)", () => {
+    // The `open` came from `attach()` on a socket already open: an earlier
+    // provider of the document may have been attached there meanwhile.
+    const late = new CheckOvertake();
+    late.awaitSocket();
+    late.opened({}, () => 0, false);
+    expect(late.watch("n")).toBe(false);
   });
 
   it("watches nothing without a socket or a readable queue", () => {
     const none = new CheckOvertake();
     none.awaitSocket();
-    none.opened(undefined, () => 0);
+    none.opened(undefined, () => 0, true);
     expect(none.watch("n")).toBe(false);
     expect(opened(null).watch("n")).toBe(false);
   });

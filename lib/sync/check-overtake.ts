@@ -38,14 +38,18 @@ import { parseSyncCheck } from "@/lib/sync/sync-check";
  *   so one meant for an earlier session of the same document on the same
  *   socket (released with acknowledgements still on their way, then opened
  *   again) reaches the new one (#494 review). So a session counts only on
- *   a socket it was waiting for: attached before that socket opened (when
- *   the session started, or since it saw the previous socket close). Then
+ *   a socket it was waiting for: the session was set up and its provider
+ *   attached before that socket opened (when the session started, or
+ *   since it saw the previous socket close), and the `open` came from the
+ *   socket opening, not from an attach to a socket already open. Then
  *   it was the document's provider from the socket's first frame, and any
  *   earlier session's frames for the document were still in the socket's
  *   queue, which it counts. A session that joins a socket already open
- *   doesn't count on it at all: the slow sign applies there. A Hocus
- *   rolled back alone drops every socket, so every session gets the fast
- *   sign on its reconnect.
+ *   doesn't count on it at all, even if it was set up before that socket
+ *   opened: the slow sign applies there. A Hocus rolled back alone drops
+ *   every socket, so only sessions attached across that reconnect get the
+ *   fast sign; every document opened later on that socket waits for the
+ *   slow one.
  * - A detach and attach of the same session on the same socket keeps its
  *   count: its old connection's acknowledgements can still arrive after
  *   the new `open`, and they are for frames it counted. The old socket
@@ -161,21 +165,29 @@ export class CheckOvertake {
   /** The watched check, and how many acknowledgements were owed before it. */
   private watched: { nonce: string; before: number } | null = null;
 
-  /** The session is attached and no socket is open: it waits for the next. */
+  /** The session is set up and no socket is open: it waits for the next. */
   awaitSocket(): void {
     this.waiting = true;
   }
 
   /**
    * A connection opened on `socket` (undefined when the provider has none to
-   * read). A socket the session waited for starts from what its queue holds
-   * (`queued`); one it joined already open is unknown.
+   * read). `attached`: the provider was attached as the socket opened; false
+   * when the `open` comes from attaching to a socket already open
+   * (HocuspocusProvider's `attach()` hands it the socket's `open` before it
+   * marks itself attached). A socket the session waited for, with its
+   * provider attached, starts from what its queue holds (`queued`); one it
+   * joined already open is unknown.
    */
-  opened(socket: unknown, queued: () => number | null): void {
+  opened(
+    socket: unknown,
+    queued: () => number | null,
+    attached: boolean,
+  ): void {
     this.watched = null;
-    if (socket !== undefined && socket === this.socket) return;
+    if (socket != null && socket === this.socket) return;
     this.socket = socket;
-    this.owed = socket != null && this.waiting ? queued() : null;
+    this.owed = socket != null && this.waiting && attached ? queued() : null;
     this.waiting = false;
   }
 
