@@ -432,14 +432,23 @@ Search logs for these JSON event names:
       When that acknowledgement comes first (usually the empty update's,
       one round trip after the check), the server read the check and
       ignored it: the session falls back at once (#464). It counts only
-      on a socket it was attached to before that socket opened (when it
-      started, or since it saw the previous socket close): the provider
-      hands acknowledgements to whichever session holds the document's
-      name, so on a socket it joined already open, an earlier session of
-      the same document (released with acknowledgements still on their
-      way, then opened again) could hand it one that isn't its own (#494
-      review). A Hocus rolled back alone drops every socket, so every
-      session counts on its reconnect. When it can't count (it joined the
+      on a socket its provider was attached to as that socket opened (set
+      up when it started, or since it saw the previous socket close or
+      disconnect, and the `open` came from the socket, not from `attach()`
+      on a socket already open): the provider hands acknowledgements to
+      whichever session holds the document's name, so on a socket it
+      joined already open, an earlier session of the same document
+      (released with acknowledgements still on their way, then opened
+      again) could hand it one that isn't its own (#494 review and
+      re-check). A Hocus rolled back alone drops every socket, so the
+      sessions attached across that reconnect count and get the fast
+      sign. Every document opened after it on that socket can't count
+      and waits for the slow backstop below (about 2.5 minutes): on a
+      fresh page load that includes the first editor document once the
+      tab list has opened the socket, and any sandbox session whose
+      device copy takes longer to load than the socket takes to open.
+      So during a Hocus-only rollback most newly opened documents take
+      the slow path. When it can't count (it joined the
       socket open, no socket to read, more acknowledgements than frames,
       or a check sent before the connection opened still queued on the
       socket, which would count against the new connection's rate limit),
@@ -455,8 +464,8 @@ Search logs for these JSON event names:
       frame it applied (Redis and direct connections send none), so a
       peer can't add one. The session counts its frames from the
       provider's `outgoingMessage` event and the socket's queue, and only
-      on a socket it was waiting for, where no earlier session of the
-      document can be owed anything, so the count of acknowledgements
+      on a socket its provider was attached to as it opened, where no
+      earlier session of the document can be owed anything, so the count of acknowledgements
       still owed can run high (the fallback waits for the backstop) but
       never low. The first check on a connection is never past the rate limit,
       and a malformed check is never the session's, so a current Hocus

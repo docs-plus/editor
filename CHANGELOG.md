@@ -23,12 +23,15 @@ since the previous tag.
   first echo, so on a Hocus older than #434 they fall back one round trip
   after reconnecting instead of after about 2.5 minutes of re-syncs (10,
   20, 40 and 80 s), each of which cost the server a sync step 2 over the
-  whole document. A session counts only on a socket it was attached to
-  before that socket opened, so an acknowledgement left over from an
-  earlier session of the same document on a shared socket can't be taken
-  for its own (#494 review); a document opened on a socket that was
-  already open, or a count that can't be trusted, falls back on the slow
-  path, which stays as the backstop. A current Hocus, however slow its
+  whole document. A session counts only on a socket its provider was
+  attached to as that socket opened, so an acknowledgement left over from
+  an earlier session of the same document on a shared socket can't be
+  taken for its own (#494 review). So after a Hocus-only rollback only
+  the sessions attached across the reconnect get the fast fallback: every
+  document opened later on that socket, including the first editor
+  document of a fresh page load once the tab list has opened it, still
+  takes the slow path (about 2.5 minutes), which stays as the backstop,
+  as does any count that can't be trusted. A current Hocus, however slow its
   echo, never falls back. The abuse runbook's sync-check section explains
   why nobody else can trigger the fallback.
 
