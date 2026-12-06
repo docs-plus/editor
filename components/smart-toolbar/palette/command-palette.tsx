@@ -78,9 +78,11 @@ export interface CommandPaletteProps {
   onClose: () => void;
   /**
    * What the writer typed while this chunk loaded (#476): the search (or
-   * the Save view's name) starts with it. Read once, on mount.
+   * the Save view's name) starts with it. Taken once, when the field can
+   * take keys itself: that ends the host's hold, which until then keeps
+   * every key typed meanwhile, Enter included.
    */
-  readTypedAhead: () => string;
+  takeTypedAhead: () => string;
   /**
    * Opens "Remove a format ▸" (the Save view's link at the cap); true when
    * a listener took it. From the host, so this chunk imports no UI intents.
@@ -316,36 +318,38 @@ function PaletteRow({
 /**
  * Puts what was typed while the chunk loaded in the search (#476), as a
  * keystroke would: the input's value, then an `input` event, so cmdk
- * filters and highlights the best match itself. Fired in the frame's
+ * filters and highlights the best match itself. Taken in the frame's
  * animation callbacks, outside React's commit (where cmdk would pick its
  * highlight before the list is filtered) and still before the palette is
- * first painted. The search stays uncontrolled: a controlled one filters
- * a render later, and an Enter typed right after a query then ran the row
- * highlighted before it.
+ * first painted; the host holds every key until then, so the text comes
+ * first and anything already in the field follows it. The search stays
+ * uncontrolled: a controlled one filters a render later, and an Enter
+ * typed right after a query then ran the row highlighted before it.
  */
 function TypedAhead({
-  text,
+  take,
   input,
   onDone,
 }: {
-  text: string;
+  take: () => string;
   input: RefObject<HTMLInputElement | null>;
   onDone: () => void;
 }) {
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
+      const text = take();
       const field = input.current;
-      if (field) {
+      if (field && text) {
         Object.getOwnPropertyDescriptor(
           HTMLInputElement.prototype,
           "value",
-        )?.set?.call(field, text);
+        )?.set?.call(field, text + field.value);
         field.dispatchEvent(new Event("input", { bubbles: true }));
       }
       onDone();
     });
     return () => cancelAnimationFrame(frame);
-  }, [text, input, onDone]);
+  }, [take, input, onDone]);
   return null;
 }
 
@@ -359,17 +363,14 @@ export function CommandPalette({
   editor,
   mode,
   onClose,
-  readTypedAhead,
+  takeTypedAhead,
   onRemoveFormat,
 }: CommandPaletteProps) {
   const [view, setView] = useState<PaletteMode>(mode);
-  const [typedAhead] = useState(readTypedAhead);
   // The list's search only once: never again on the way back from Save.
-  const [typedSearch, setTypedSearch] = useState(
-    mode === "actions" ? typedAhead : "",
-  );
+  const [typedSearch, setTypedSearch] = useState(mode === "actions");
   const searchInput = useRef<HTMLInputElement>(null);
-  const typedSearchDone = useCallback(() => setTypedSearch(""), []);
+  const typedSearchDone = useCallback(() => setTypedSearch(false), []);
   const [notice, setNotice] = useState("");
   const mac = useMemo(() => isMac(), []);
   const engineReady = useEngineReady();
@@ -473,7 +474,9 @@ export function CommandPalette({
           <Suspense fallback={<div className="h-80" />}>
             <SaveFormatForm
               editor={editor}
-              initialName={mode === "save-format" ? typedAhead : ""}
+              takeTypedAhead={
+                mode === "save-format" ? takeTypedAhead : undefined
+              }
               onClose={close}
               onSave={save}
               onRemoveFormat={onRemoveFormat}
@@ -516,7 +519,7 @@ export function CommandPalette({
             </CommandList>
             {typedSearch ? (
               <TypedAhead
-                text={typedSearch}
+                take={takeTypedAhead}
                 input={searchInput}
                 onDone={typedSearchDone}
               />

@@ -14,14 +14,20 @@ since the previous tag.
 #### Fixed
 
 - **A slow first Alt+/ no longer splits keystrokes** (#476): while the
-  palette's chunks load, what the writer types (and Backspace) is kept
-  for its search, never put in the document, and the best match is
-  highlighted once it opens; Enter typed before then is dropped, so
-  nothing runs unseen. Esc drops the open, and so does any other local
-  input, which does what it normally does: a caret move, a shortcut, a
-  click, a paste, IME input, an undo or redo, or a mark toggled at the
-  caret. The palette never lands later and takes focus mid-word. A
-  collaborator's edit keeps the open.
+  palette's chunks load, what the writer types (Option and AltGr
+  characters too, and a plain Backspace) is kept for its search, never
+  put in the document, and the best match is highlighted once it opens.
+  Keys are kept until the palette's first frame has put them in the
+  search, so none typed while it lands is lost; a plain Enter typed
+  before then is dropped, so nothing runs unseen. Esc drops the open and
+  what it kept. Any other local input drops the open, puts what was kept
+  back in the document at the caret (a cancel never loses a character),
+  and does what it normally does: a caret move, a shortcut, a modified
+  Enter or Backspace, a dead key or IME input, a click, a paste or
+  dictation, an undo or redo, a mark toggled at the caret, or focus
+  moving into another text field. A failed load puts it back too. The
+  palette never lands later and takes focus mid-word. A collaborator's
+  edit keeps the open. A wait past 400 ms says "Opening actions…" once.
 - **Editor chunk ledger:** +357 B gz with production's flags, +352 B in the
   default build (`EDITOR_CHUNK_LEDGER_BYTES` 26,091,
   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,221); the library chunk +3 B
