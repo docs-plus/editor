@@ -18,8 +18,6 @@ export type {
   RemoteImageAccessGetter,
 } from "./remote-media-gate";
 
-import { createXLinkCardView } from "./x-link-card";
-
 /**
  * Kit extensions whose plugin view's `destroy` tears the media controls
  * down: `MediaResizeControls` hides the active gripper and toolbar,
@@ -82,10 +80,11 @@ const MediaKit = BaseHyperMultimediaKit.extend({
       }
       if (process.env.NEXT_PUBLIC_APP_TARGET === "desktop") {
         if (extension.name === "x") {
-          // Loaded here, not by the card module: a static stylesheet import
-          // survives tree shaking and would ship the card's CSS to the web.
-          void import("./x-link-card.scss");
-          return extension.extend({ addNodeView: () => createXLinkCardView });
+          // Required here, never imported: My documents' kit imports the
+          // card, and a static import would then ship it to the sandbox.
+          const { withXLinkCard } =
+            require("./x-link-card") as typeof import("./x-link-card");
+          return withXLinkCard(extension);
         }
         if (REMOTE_MEDIA_NODES.has(extension.name)) {
           void import("./remote-media.scss");

@@ -54,6 +54,14 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // The desktop-only X link card is required inside the folded
+    // `NEXT_PUBLIC_APP_TARGET` branch: a static import would ship the card
+    // to the sandbox's editor chunk (+1,064 B gz), the require adds 5 B
+    // (#474). My documents' asset kit imports it statically.
+    files: ["extensions/hyper-multimedia/hyper-multimedia-kit.ts"],
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
+  {
     // Satori (next/og) draws <img>; next/image doesn't exist there.
     files: ["components/brand/**"],
     rules: { "@next/next/no-img-element": "off" },

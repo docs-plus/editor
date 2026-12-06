@@ -2,7 +2,7 @@ import {
   isSafeMediaSrc,
   isValidXUrl,
 } from "@docs.plus/extension-hypermultimedia";
-import type { NodeViewRenderer } from "@tiptap/core";
+import type { AnyExtension, Node, NodeViewRenderer } from "@tiptap/core";
 
 import { t } from "@/lib/i18n/t-core";
 
@@ -107,10 +107,10 @@ function renderCard(frame: HTMLElement, src: unknown): void {
 }
 
 /**
- * Desktop view for the kit's `x` node: a static card built from the stored
- * URL alone. It never calls X's oEmbed endpoint or loads widgets.js (no X
- * script may run in the desktop app), and the node, its attributes and its
- * HTML stay the kit's, so a web client still shows the full embed.
+ * View for the kit's `x` node where no X script may run: a static card
+ * built from the stored URL alone. It never calls X's oEmbed endpoint or
+ * loads widgets.js, and the node, its attributes and its HTML stay the
+ * kit's, so the sandbox still shows the full embed.
  */
 export const createXLinkCardView: NodeViewRenderer = ({ node }) => {
   // The host takes the kit's layout (its inline `display` and `width`); the
@@ -143,3 +143,14 @@ export const createXLinkCardView: NodeViewRenderer = ({ node }) => {
     ignoreMutation: () => true,
   };
 };
+
+/**
+ * The kit's `x` node drawn as the card: in the desktop app (no X script
+ * may run there) and in My documents (its CSP blocks widgets.js, web
+ * library §5.5). The stylesheet loads only when this runs: a static import
+ * survives tree shaking and would ship the card's CSS to the sandbox.
+ */
+export function withXLinkCard(x: AnyExtension): Node {
+  void import("./x-link-card.scss");
+  return (x as Node).extend({ addNodeView: () => createXLinkCardView });
+}
