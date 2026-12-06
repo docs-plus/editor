@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Selection } from "@tiptap/pm/state";
 
+import { taskItemPosAt, toggleTask } from "@/extensions/task-item/toggle-task";
 import type { AnyAction, Ctx, IconComponent } from "@/lib/editor-actions/types";
 import { computeContext } from "@/lib/editor-context/snapshot";
 import {
@@ -28,6 +29,7 @@ import {
   ListTodoIcon,
   PilcrowLeftIcon,
   PilcrowRightIcon,
+  SquareCheckIcon,
 } from "@/lib/icons";
 import { canToggleList, toggleList } from "@/lib/list-commands";
 import {
@@ -291,6 +293,28 @@ function listAction(
   };
 }
 
+/**
+ * Ticks or clears the task the caret is in (#503): the keyboard's way to a
+ * box, which is out of the Tab order. Bound by `KeyboardTaskItem`.
+ */
+const toggleTaskAction: AnyAction = {
+  id: "list.toggleTask",
+  label: "Toggle task",
+  group: "list",
+  contexts: ["list"],
+  keywords: ["check", "tick", "done", "complete", "checkbox"],
+  icon: SquareCheckIcon,
+  shortcut: "Mod-Alt-Enter",
+  enabled: (ctx) =>
+    taskItemPosAt(ctx.state.selection.$from) === null
+      ? { reason: "Put the caret in a task." }
+      : true,
+  run: (editor) => {
+    editor.commands.focus();
+    return toggleTask(editor);
+  },
+};
+
 // --- Alignment -----------------------------------------------------------
 
 export type TextAlign = "left" | "center" | "right" | "justify";
@@ -505,6 +529,7 @@ export const blockActions: readonly AnyAction[] = [
     ListTodoIcon,
     "[ ] ",
   ),
+  toggleTaskAction,
   alignAction("left", "Align left", "Mod-Shift-l", AlignLeftIcon),
   alignAction("center", "Align center", "Mod-Shift-e", AlignCenterIcon),
   alignAction("right", "Align right", "Mod-Shift-r", AlignRightIcon),

@@ -5,6 +5,7 @@ import * as Y from "yjs";
 import { cleanText } from "@/lib/clean-text";
 import { isSystemDocumentId } from "@/lib/security/doc-id-validator";
 import { CLOSED_RETENTION_DAYS } from "@/lib/security/guardrail-config";
+import { EMPTY_KEEP } from "@/lib/security/purge-keep";
 import { isValidTabEntry, MAX_TAB_TITLE_LENGTH } from "@/lib/tab-entry";
 
 /**
@@ -217,6 +218,7 @@ function listedChecker(
 export function findClosedDocumentsToPurge(
   db: Database,
   cutoffMs: number,
+  keep: ReadonlySet<string> = EMPTY_KEEP,
 ): string[] {
   const isListed = listedChecker(db);
   const rows = db
@@ -229,7 +231,9 @@ export function findClosedDocumentsToPurge(
   return rows
     .filter(
       ({ name, tabs_doc: tabsDoc }) =>
-        !isSystemDocumentId(name) && !isListed(tabsDoc, name),
+        !isSystemDocumentId(name) &&
+        !keep.has(name) &&
+        !isListed(tabsDoc, name),
     )
     .map(({ name }) => name);
 }
@@ -246,6 +250,7 @@ export function purgeClosedDocuments(
   cutoffMs: number,
   batchSize: number = DEFAULT_PURGE_BATCH_SIZE,
   nowMs: number = Date.now(),
+  keep: ReadonlySet<string> = EMPTY_KEEP,
 ): { deletedCount: number; deletedNames: string[] } {
   const deletedNames: string[] = [];
   // Keyset pages: kept (listed) closures stay, so the next page starts
@@ -280,8 +285,10 @@ export function purgeClosedDocuments(
       // Read inside this transaction, so the decision uses the current list.
       const isListed = listedChecker(db);
       for (const { name, tabs_doc: tabsDoc } of batch) {
-        // A system name never gets a closure through the API; never delete one.
-        if (isSystemDocumentId(name)) {
+        // A system name never gets a closure through the API; never delete
+        // one. A kept name (PURGE_KEEP_DOCUMENTS) loses only its stale
+        // closure: the document stays, and listing it again needs no restore.
+        if (isSystemDocumentId(name) || keep.has(name)) {
           deleteClosure.run(name);
           continue;
         }

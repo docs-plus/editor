@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 
 import { isSystemDocumentId } from "@/lib/security/doc-id-validator";
+import { EMPTY_KEEP } from "@/lib/security/purge-keep";
 import { isShareNamespace } from "@/lib/sharing/share-name";
 
 const DEFAULT_BATCH_SIZE = 100;
@@ -121,15 +122,20 @@ export function documentExists(db: Database, name: string): boolean {
   );
 }
 
+/** `keep` as a JSON array, for `json_each(?)` in a query. */
+const keepJson = (keep: ReadonlySet<string>) => JSON.stringify([...keep]);
+
 /**
  * Names of the documents `purgeStaleDocuments` would delete with the same
  * arguments: the oldest `batchSize` idle since before `cutoffMs`, minus
- * system documents. Read-only.
+ * system documents and the names in `keep` (`PURGE_KEEP_DOCUMENTS`, left
+ * out in the query so they never take a batch's place). Read-only.
  */
 export function findStaleDocuments(
   db: Database,
   cutoffMs: number,
   batchSize: number = DEFAULT_BATCH_SIZE,
+  keep: ReadonlySet<string> = EMPTY_KEEP,
 ): string[] {
   const staleRows = db
     .prepare(
@@ -137,11 +143,12 @@ export function findStaleDocuments(
       SELECT a.name
       FROM document_activity a
       WHERE a.last_persisted_at < ?
+        AND a.name NOT IN (SELECT value FROM json_each(?))
       ORDER BY a.last_persisted_at ASC
       LIMIT ?
     `,
     )
-    .all(cutoffMs, batchSize) as Array<{ name: string }>;
+    .all(cutoffMs, keepJson(keep), batchSize) as Array<{ name: string }>;
 
   return staleRows
     .map((row) => row.name)
@@ -153,15 +160,40 @@ export function findStaleDocuments(
  * documents: the whole backlog, of which a purge deletes one batch. Streams
  * the rows instead of loading them. Read-only.
  */
-export function countStaleDocuments(db: Database, cutoffMs: number): number {
+export function countStaleDocuments(
+  db: Database,
+  cutoffMs: number,
+  keep: ReadonlySet<string> = EMPTY_KEEP,
+): number {
   const rows = db
     .prepare("SELECT name FROM document_activity WHERE last_persisted_at < ?")
     .iterate(cutoffMs) as IterableIterator<{ name: string }>;
   let count = 0;
   for (const row of rows) {
-    if (!isSystemDocumentId(row.name)) count++;
+    if (!isSystemDocumentId(row.name) && !keep.has(row.name)) count++;
   }
   return count;
+}
+
+/**
+ * The names in `keep` idle since before `cutoffMs`: what the purge would
+ * delete if they weren't kept. Read-only.
+ */
+export function findKeptStaleDocuments(
+  db: Database,
+  cutoffMs: number,
+  keep: ReadonlySet<string>,
+): string[] {
+  if (keep.size === 0) return [];
+  const rows = db
+    .prepare(
+      `SELECT name FROM document_activity
+       WHERE last_persisted_at < ?
+         AND name IN (SELECT value FROM json_each(?))
+       ORDER BY name`,
+    )
+    .all(cutoffMs, keepJson(keep)) as Array<{ name: string }>;
+  return rows.map((row) => row.name);
 }
 
 export function purgeStaleDocuments(
@@ -169,8 +201,9 @@ export function purgeStaleDocuments(
   cutoffMs: number,
   batchSize: number = DEFAULT_BATCH_SIZE,
   nowMs: number = Date.now(),
+  keep: ReadonlySet<string> = EMPTY_KEEP,
 ): { deletedCount: number; deletedNames: string[] } {
-  const candidates = findStaleDocuments(db, cutoffMs, batchSize);
+  const candidates = findStaleDocuments(db, cutoffMs, batchSize, keep);
 
   if (candidates.length === 0) {
     return { deletedCount: 0, deletedNames: [] };

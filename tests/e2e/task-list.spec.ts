@@ -374,3 +374,171 @@ for (const look of ["new", "classic"] as const) {
     await context.close();
   });
 }
+
+// #506: the open box's border is what shows it is a control (WCAG 1.4.11).
+for (const look of ["new", "classic"] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`the open box has a 3:1 border (${look} look, ${theme})`, async ({
+      page,
+    }) => {
+      await page.addInitScript((value) => {
+        localStorage.setItem("tinydocy-theme", value);
+      }, theme);
+      await page.emulateMedia({ contrast: "no-preference" });
+      await openTasks(page, look);
+      const html = page.locator("html");
+      await expect(html).not.toHaveAttribute("data-contrast", "more");
+      if (theme === "dark") await expect(html).toHaveClass(/\bdark\b/);
+      else await expect(html).not.toHaveClass(/\bdark\b/);
+      for (const value of ["Open task", "Nested task"]) {
+        expect(
+          await borderContrast(item(page, value)),
+          `${value}: border against the page`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+}
+
+test("an open box prints with the done box's outline", async ({ page }) => {
+  await openTasks(page);
+  await page.emulateMedia({ media: "print" });
+  const border = (value: string) =>
+    item(page, value).evaluate(
+      (li) =>
+        getComputedStyle(
+          li.querySelector(":scope > label") as Element,
+          "::before",
+        ).borderTopColor,
+    );
+  // Polled: the border's colour change is a short transition.
+  await expect.poll(() => border("Open task")).toBe(await border("Done task"));
+  expect(await borderContrast(item(page, "Open task"))).toBeGreaterThanOrEqual(
+    3,
+  );
+});
+
+// #503: keyboard access to the boxes.
+
+/** The document, to show that a key changed nothing. */
+const docJSON = (page: Page) =>
+  page.evaluate(() => window.__tiptap_editor?.getJSON());
+
+/** Focuses a task's box as the keyboard would (`:focus-visible`). */
+async function focusBox(task: Locator): Promise<Locator> {
+  const box = task.getByRole("checkbox").first();
+  await task.page().keyboard.press("Shift");
+  await box.focus();
+  await expect(box).toBeFocused();
+  return box;
+}
+
+/** Puts the caret at the end of a task's own first line. */
+async function caretInText(task: Locator): Promise<void> {
+  await task.locator(":scope > div > p").first().click();
+  await task.page().keyboard.press("End");
+}
+
+/** Where the caret is: its text block's text and offset. */
+const caret = (page: Page) =>
+  page.evaluate(() => {
+    const selection = window.__tiptap_editor?.state.selection;
+    return {
+      empty: selection?.empty,
+      text: selection?.$from.parent.textContent,
+      offset: selection?.$from.parentOffset,
+    };
+  });
+
+test("the boxes are out of the Tab order", async ({ page }) => {
+  await openTasks(page);
+  for (const box of await page.locator(".tiptap li > label > input").all())
+    await expect(box).toHaveAttribute("tabindex", "-1");
+});
+
+for (const key of ["Tab", "Shift+Tab"] as const) {
+  test(`${key} on a focused box moves focus and never edits`, async ({
+    page,
+  }) => {
+    await openTasks(page);
+    // The hidden caret sits where the key would indent (sink) or outdent
+    // (lift) a task: before the fix the box passed the key to the editor.
+    await caretInText(item(page, key === "Tab" ? "Open task" : "Nested task"));
+    const box = await focusBox(item(page, "Open task"));
+    const before = await docJSON(page);
+    await page.keyboard.press(key);
+    await expect(box).not.toBeFocused();
+    // Not onto another box either: a long list is no run of Tab stops.
+    expect(
+      await page.evaluate(
+        () =>
+          (document.activeElement as HTMLInputElement | null)?.type ===
+          "checkbox",
+      ),
+    ).toBe(false);
+    await page.waitForTimeout(100);
+    expect(await docJSON(page)).toEqual(before);
+  });
+}
+
+test("Space on a focused box toggles it and keeps focus there", async ({
+  page,
+}) => {
+  await openTasks(page);
+  const open = item(page, "Open task");
+  const box = await focusBox(open);
+  await page.keyboard.press("Space");
+  await expect(open).toHaveAttribute("data-checked", "true");
+  await expect(item(page, "Nested task")).toHaveAttribute(
+    "data-checked",
+    "false",
+  );
+  // A frame for Tiptap's change handler, which would focus the editor.
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(open).toHaveAttribute("data-checked", "false");
+  await expect(box).toBeFocused();
+});
+
+test("Escape on a focused box puts the caret at the end of its task", async ({
+  page,
+}) => {
+  await openTasks(page);
+  const open = item(page, "Open task");
+  await focusBox(open);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".tiptap")).toBeFocused();
+  await expect
+    .poll(() => caret(page))
+    .toEqual({ empty: true, text: "Open task", offset: "Open task".length });
+  await expect(open).toHaveAttribute("data-checked", "false");
+  // The caret is really there: typing lands at the end of the task.
+  await page.keyboard.type("!");
+  await expect(item(page, "Open task!")).toHaveCount(1);
+});
+
+test("Mod+Alt+Enter in a task's text toggles that task as one undo step", async ({
+  page,
+}) => {
+  await openTasks(page);
+  await caretInText(item(page, "Nested task"));
+  // Typing just before, which the toggle must not take into its undo step.
+  await page.keyboard.type(" now");
+  const nested = item(page, "Nested task now");
+  const line = nested.locator(":scope > div > p").first();
+  await page.keyboard.press("ControlOrMeta+Alt+Enter");
+  await expect(nested).toHaveAttribute("data-checked", "true");
+  // Only the innermost task, and no line break went in.
+  await expect(item(page, "Open task")).toHaveAttribute(
+    "data-checked",
+    "false",
+  );
+  await expect(line).toHaveText("Nested task now");
+  await expect(line.locator("br")).toHaveCount(0);
+  await expect(page.locator(".tiptap")).toBeFocused();
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(nested).toHaveAttribute("data-checked", "false");
+  await expect(line).toHaveText("Nested task now");
+});

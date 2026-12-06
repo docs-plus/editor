@@ -225,6 +225,17 @@ says what a run may do:
 | `on` | backs the database up, then deletes, then ends expired shares, then sweeps share images | `retention_purge_backup_written`, then `retention_purge_completed` (`_retry` after a busy first try), then `share_expiry_completed`, then `share_asset_sweep_completed` |
 | `on`, a step failing | a failed backup stops the run before anything is deleted or ended; any later step that fails is logged, the steps after it still run, and the run exits 1 | `retention_purge_backup_failed`, `retention_purge_failed`, `share_expiry_failed`, `share_asset_sweep_failed` |
 
+**Kept documents.** `PURGE_KEEP_DOCUMENTS` in the `editor-purge` env lists
+exact document names (comma-separated, at most 64) the purge never deletes
+or tombstones, idle or closed. Production lists the showcase's eight ids
+(`docs/operations/showcase-seed.md`, "Retention"). Each run logs the kept
+documents it skipped as `keptCount` and `keptNames` (in the dry run and in
+`retention_purge_completed`); entries that aren't valid document names, or
+past the 64th, are left out and logged as `retention_purge_keep_ignored`.
+Only exact names count, so no visitor can pick a name that escapes
+retention. A change reaches the app on the next deploy (`startOrRestart
+--update-env`).
+
 `share_expiry_completed` lists the shares ended (`endedIds`) and the ones
 skipped because the write lock stayed taken (`busyIds`, ended by the next
 run or connection). The sweep's `skippedDeletes` counts the same for images.

@@ -160,6 +160,20 @@ module.exports = {
         // each listed the same 2 idle documents. Set dry-run or off here to
         // stop purging.
         PURGE_MODE: "on",
+        // Exact document names the purge never deletes or tombstones: the
+        // showcase (docs/operations/showcase-seed.md "Retention"), which
+        // nobody edits. Print another namespace's line with
+        // `bun run seed:showcase --print-ids --namespace <name>`.
+        PURGE_KEEP_DOCUMENTS: [
+          "505b43f2-9a90-8a55-ba68-7bcb62f78cd0", // launch-plan
+          "799a0dc3-6242-8afa-8d5e-e59dcf78325c", // product-spec
+          "139833d0-c00c-85c3-89ed-7b09ff8a3d35", // field-research
+          "3f913e55-1eab-8995-90c9-42d78800f3dc", // sync-design
+          "e7b2db64-adba-8be3-a20c-9645288adb6b", // weekly-sync
+          "8c472447-3990-8a7e-a2cb-dc4a87c398b2", // roadmap
+          "c1173ee7-e96e-8080-b175-63253df7ed0a", // field-guide-fa
+          "9887afc1-2b7f-87af-9879-6db81c651713", // retrospective
+        ].join(","),
       },
       cron_restart: "17 3 * * *",
       autorestart: false,
