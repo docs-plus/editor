@@ -162,11 +162,13 @@ export function RecentlyClosedMenu({
           <>
             <DropdownMenuSeparator />
             <p className="px-1.5 py-1 text-xs text-muted-foreground">
-              {t(
-                "tabs.closed.retention",
-                "Closed tabs are kept for {days} days. Anyone using this sandbox can see and restore them.",
-                { days: state.list.retentionDays },
-              )}
+              <bdi>
+                {t(
+                  "tabs.closed.retention",
+                  "Closed tabs are kept for {days} days. Anyone using this sandbox can see and restore them.",
+                  { days: state.list.retentionDays },
+                )}
+              </bdi>
             </p>
           </>
         ) : null}

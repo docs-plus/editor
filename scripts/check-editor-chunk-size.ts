@@ -538,8 +538,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   builds on `main` at 92cbe06: default +33,802 B (411,690 B gz),
  *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
  *   24,018 + 1,716 = 25,734. From here CI measures both builds.
+ * - English interface text isolated in RTL (#468): +32 B (+29 B in the
+ *   default build). `isolateText` (one `<bdi>` per run of text) in the
+ *   eager tooltip and button primitives, and the presence count's `<bdi>`.
+ *   Clean builds, `main` at 1207a20 then the branch: production's flags
+ *   418,906 → 418,938 B gz, default 411,690 → 411,719 B gz.
+ *   25,734 + 32 = 25,766.
+ * - The placeholder's isolate marks kept out of the accessibility tree
+ *   (#495 review): +8 B in both builds (CSS alternative text). CI's builds
+ *   of 323e1f3 on `main` at 80fec89: production's flags 418,938 → 418,946
+ *   B gz, default 411,719 → 411,727 B gz. 25,766 + 8 = 25,774.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 25_734;
+export const EDITOR_CHUNK_LEDGER_BYTES = 25_774;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -553,14 +563,15 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * the default build's fence is the fence above less these bytes. Clean
  * builds on `main` at 92cbe06: +41,018 − +33,802 = 7,216 B (the library as
  * the editor's second importer, comments, touch organise, phone keyboards
- * and the rest of `deploy/production.env`).
+ * and the rest of `deploy/production.env`). #468: +32 − +29 = 3 B, so
+ * 7,219 B.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_216;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_219;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

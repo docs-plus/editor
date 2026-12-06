@@ -6,6 +6,8 @@ import * as React from "react";
 import { useKeyboardInsetVars } from "@/lib/keyboard-inset";
 import { cn } from "@/lib/utils";
 
+import { isolateText } from "./isolate-text";
+
 /**
  * A bottom sheet (shadcn `Sheet`, on Base UI `Dialog` like `dialog.tsx`):
  * modal (`aria-modal`), focus-trapped, Esc and backdrop close it, focus
@@ -236,18 +238,25 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
+function SheetTitle({
+  className,
+  children,
+  ...props
+}: SheetPrimitive.Title.Props) {
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
       className={cn("text-base leading-none font-medium", className)}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </SheetPrimitive.Title>
   );
 }
 
 function SheetDescription({
   className,
+  children,
   ...props
 }: SheetPrimitive.Description.Props) {
   return (
@@ -255,7 +264,9 @@ function SheetDescription({
       data-slot="sheet-description"
       className={cn("text-sm text-muted-foreground", className)}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </SheetPrimitive.Description>
   );
 }
 

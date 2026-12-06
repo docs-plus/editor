@@ -123,9 +123,9 @@ export function ConnectionStatus({
           aria-hidden="true"
         />
       )}
-      <span className="tabular-nums whitespace-nowrap">
+      <bdi className="tabular-nums whitespace-nowrap">
         {connectionLabel(state, count, unsynced)}
-      </span>
+      </bdi>
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}
       </span>

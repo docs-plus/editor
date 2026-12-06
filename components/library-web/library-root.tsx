@@ -1591,11 +1591,15 @@ function FirstRun({
     <section className="lw-first-run" aria-labelledby="lw-first-run-title">
       <h1 id="lw-first-run-title">My documents</h1>
       <p>
-        Documents you create here are saved in this browser on this device. They
-        aren’t shared and aren’t sent to our server.
+        <bdi>
+          Documents you create here are saved in this browser on this device.
+          They aren’t shared and aren’t sent to our server.
+        </bdi>
       </p>
       <p className="lw-muted">
-        Had documents here before? Your browser may have removed them.
+        <bdi>
+          Had documents here before? Your browser may have removed them.
+        </bdi>
       </p>
       {card}
       <div className="lw-actions">

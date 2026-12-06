@@ -9,6 +9,49 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: punctuation on the wrong side of English text in right-to-left menus (#495)
+
+#### Fixed
+
+- **English interface text keeps its punctuation at its end in a
+  right-to-left interface** (#468, languages design §4.6): "Page…" no
+  longer reads "…Page", nor "Already the last block." ".Already the last
+  block". The shared primitives put each run of text in its own `<bdi>`
+  (`isolateText`, `components/ui/isolate-text.tsx`): menu items, submenu
+  triggers, checkbox and radio items, group labels and reason lines,
+  tooltips, buttons, and dialog, sheet and popover titles and
+  descriptions. The text takes its direction from its first letter and
+  still starts at the interface's start, so a translated label reads right
+  to left. The registry's menu labels, the palette's rows, Recently
+  closed's note, the presence count ("1 user online"), the Page popover's
+  hints and My documents' first run do the same. Labels from the registry
+  now start at the row's right in RTL, like every other item, instead of
+  next to the shortcut.
+- **Placeholders**: the editor's hint renders inside FSI…PDI, and an
+  input's hint in RTL takes its own direction (`unicode-bidi: plaintext`,
+  Chromium and WebKit; Firefox ignores it there), so "Search actions…"
+  keeps its "…" at its end.
+- **Shortcuts and Markdown hints read left to right**: the palette's
+  shortcuts ("⌘B", was "B⌘") and the tooltips' Markdown syntax.
+- A disabled menu item whose label is plain text (Recently closed's
+  "Nothing closed recently") now dims like the others: its text is an
+  element, which the dimming rule reaches.
+
+#### Changed
+
+- **Bundle ledgers**, clean builds against `main` at 1207a20: the editor
+  chunk group grows 40 B gz with production's flags and 37 B in the
+  default build (`isolateText` in the eager tooltip and button
+  primitives, and the placeholder's alternative text, 8 B), so
+  `EDITOR_CHUNK_LEDGER_BYTES` is 25,774 and
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,219 (details spec §1 rule 5);
+  the library chunk group grows 97 B, so `LIBRARY_CHUNK_LEDGER_BYTES` is
+  101,752.
+
+#### Deploy
+
+Nothing to do.
+
 ### Changed: a Hocus that ignores sync checks is told in one round trip (#494)
 
 #### Changed
