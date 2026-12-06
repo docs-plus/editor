@@ -85,6 +85,36 @@ since the previous tag.
   y-tiptap's `recoverSelectionEndpoint` replaces it when the caret's
   offset in its block changed. `main` does the same.
 
+### Docs: status pages brought up to date with `main` (2026-12-06)
+
+Documentation only; no app or server change.
+
+- **Docs:** the Phase 2 status page gives every row's state on `main` at
+  `dd1bf8f`: wave 3 (#321, #340), wave 4 (#379, #385, #388), wave 5
+  (#403, #406), batches C and D (#416, #420) and the single PRs to #451. It
+  covers Phase 3, live sharing and comments, the web library, links,
+  onboarding, phones, languages and the sync guard. Its "Still open
+  (2026-12-06)" lists the work in progress (#431, #442–#446, #450), the
+  engineering left (W2's exit, W10, M25, Linux spelling languages, P2.5b,
+  awareness spoofing, T22, the comments typing gate, the phone undo
+  handler, the iPad O8b spike, the phone Help page, Q4, Q10, HTML, Notion
+  and TextBundle import, the web per-document width, and the B4 and B5
+  legal pages) and the owner's items.
+- **Docs:** the desktop release runbook's status table says signing is
+  built and waits on credentials, and the update feed waits on its host.
+  It also says the `desktop-release` environment and the tag ruleset don't
+  exist yet, and that no beta has been tagged, so its exit criterion is
+  still open.
+- **Docs:** the web library design's status line names what is built
+  (W3–W9, W11–W13), what W2 still needs, and W10.
+- **Docs:** the `#TBD` references now name #203, #216 and #218. The desktop
+  UX spec's P2.9a notes list the menus as built: a Document menu (Save as
+  Template…, Reset Playground…), no Format menu, and File's and Help's
+  newer items.
+- **Docs:** every spec and `tests/TESTING.md` is under 88% of
+  `MARKDOWN_PASTE_MAX_COST` (the architecture spec is at 85%), so none
+  needed splitting.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed

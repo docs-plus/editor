@@ -9,7 +9,11 @@
 > **Plan v8 (2026-11-16):** **D36** phones and tablets are fully supported in v1 ([phones and tablets design](2026-11-16-phones-tablets-design.md), M18–M28). **D39** comments work in library documents, as on desktop. **D40** the seams: the page generates share secrets and derives the tokens itself (S1, §8.1), the `/join` fragment uses the S1b grammar, the export zip writes `TINYDOC2` only (S8, §6.1), `library.json` gains `link_key`, `kind`, `sort_key` and tag names (S8b), and only a backup-zip or `library.json` restore keeps ids (S8c). The phones review adds: W-D7 takes a host flag; the "deleting the Home Screen app deletes these documents" copy ships only after M18 verifies it.
 
 
-- **Status:** Draft for owner review (2026-11-16). **W2 is in progress, not done.** Its storage engine is built (2026-11-22, dark behind `NEXT_PUBLIC_LIBRARY`): `IdbDocStore`, the schema, opening and versions, the quota path, the `persist()` and `estimate()` rules and the kill switch, verified on `fake-indexeddb` only. W2 is done when the rest of its §11 row exists: `IdbDocumentIndex`, the contract suite in three browsers, and the `perf` comparison (owners in §2.2 "Still open for W2").
+- **Status:** Draft for owner review (2026-11-16). Checked against `main` at `dd1bf8f` (2026-12-06):
+  - **Built, dark behind `NEXT_PUBLIC_LIBRARY`:** W3 to W9, W11 and W12 (each row's "As built" note). Production holds the flag at `0` until the library has its own origin (D11, `deploy/production.env`).
+  - **W13** (the web Settings dialog) is built and on in production (`NEXT_PUBLIC_WEB_SETTINGS=1`).
+  - **W2 is not done.** The storage engine and `IdbDocumentIndex` are built, verified on `fake-indexeddb`. Still open (§2.2 "Still open for W2"): the `DocStore` contract suite in three browsers, and the strict-commit `perf` comparison.
+  - **W10** (web sharing) is not built.
 - **Decision it implements:** D3 (plan §13): the web app gets a personal document library stored in the browser, as well as the public sandbox. D6 (one combined release) means it ships in v1 together with sharing.
 - **Parent documents:**
   - [Plan v7](2026-11-15-desktop-local-first-design.md): releases, PRs and gates
