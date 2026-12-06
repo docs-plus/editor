@@ -5,6 +5,8 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
 
+import { isolateText } from "./isolate-text";
+
 const buttonVariants = cva(
   "group/button relative inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring aria-pressed:after:pointer-events-none aria-pressed:after:absolute aria-pressed:after:bottom-[3px] aria-pressed:after:left-1/2 aria-pressed:after:h-0.5 aria-pressed:after:w-3 aria-pressed:after:-translate-x-1/2 aria-pressed:after:rounded-[2px] aria-pressed:after:bg-pressed-bar aria-pressed:after:content-[''] active:translate-y-px aria-disabled:opacity-50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
@@ -46,6 +48,7 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  children,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
   return (
@@ -53,7 +56,9 @@ function Button({
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </ButtonPrimitive>
   );
 }
 

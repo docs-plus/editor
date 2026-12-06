@@ -80,8 +80,9 @@ export function BubbleActionButton({
   const label = actionLabel(action);
   const tooltip = action.markdownHint ? (
     <span className="flex items-center gap-1.5">
-      {label}
-      <span className="font-mono text-muted-foreground">
+      <bdi>{label}</bdi>
+      {/* Markdown syntax reads left to right in every script (#468). */}
+      <span dir="ltr" className="font-mono text-muted-foreground">
         {action.markdownHint.trim()}
       </span>
     </span>

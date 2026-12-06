@@ -202,7 +202,7 @@ function Field({
       {children}
       {hint ? (
         <p id={hintId} className="page-hint">
-          {hint}
+          <bdi>{hint}</bdi>
         </p>
       ) : null}
     </div>
@@ -418,11 +418,17 @@ export function PagePanel({
         </>
       ) : null}
       <p id={ids.scope} className="page-hint page-scope">
-        {REMEMBER
-          ? (scope ?? (DESKTOP ? COMPUTER_SCOPE_LINE : SCOPE_LINE))
-          : NOT_SAVED_LINE}
+        <bdi>
+          {REMEMBER
+            ? (scope ?? (DESKTOP ? COMPUTER_SCOPE_LINE : SCOPE_LINE))
+            : NOT_SAVED_LINE}
+        </bdi>
       </p>
-      {classic ? <p className="page-classic">{CLASSIC_LINE}</p> : null}
+      {classic ? (
+        <p className="page-classic">
+          <bdi>{CLASSIC_LINE}</bdi>
+        </p>
+      ) : null}
 
       <Field labelId={ids.style} label="Style">
         <div ref={stylesRef} className="page-styles">
@@ -460,7 +466,7 @@ export function PagePanel({
         </div>
         {classic ? null : (
           <p className="page-hint">
-            {STYLE_COPY[page.style as PageStyleId].hint}
+            <bdi>{STYLE_COPY[page.style as PageStyleId].hint}</bdi>
           </p>
         )}
       </Field>

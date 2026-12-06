@@ -88,6 +88,8 @@ export default defineConfig({
         "**/library-download-images.spec.ts",
         "**/web-import-engine.spec.ts",
         "**/line-boundary-keys.spec.ts",
+        // Checkbox hit-testing and caret differ by engine (#500).
+        "**/task-list.spec.ts",
       ],
       testIgnore: ["**/toolbar-perf.spec.ts"],
       use: {

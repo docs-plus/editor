@@ -7,10 +7,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import { withClientVersion } from "@/lib/schema-version";
 import { SYNC_CHECKS_PER_MINUTE } from "@/lib/security/hocus-document-guard";
+import { EMPTY_UPDATE } from "@/lib/sync/check-overtake";
 import {
   encodeSyncCheck,
   encodeSyncChecked,
@@ -107,6 +109,46 @@ describe("sync checks against a real Hocus (#428)", () => {
       expect(text(reader.document)?.toString()).toBe(
         text(writer.document)?.toString(),
       );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "the echo comes before the acknowledgement of any frame sent after the check, an empty update included (#464)",
+    async () => {
+      server = await spawnHocus();
+      const name = crypto.randomUUID();
+      const writer = await connect(name);
+      // A peer: the server flushes broadcasts to it before the echo (#472).
+      await connect(name);
+      const paragraph = new Y.XmlElement("paragraph");
+      const inside = new Y.XmlText();
+      paragraph.insert(0, [inside]);
+      writer.document.getXmlFragment("default").insert(0, [paragraph]);
+      // A large frame keeps the check waiting its turn.
+      inside.insert(0, "x".repeat(200_000));
+      const nonce = syncCheckNonce();
+      writer.provider.sendStateless(encodeSyncCheck(nonce));
+      // Right behind it: typing, presence and an empty update.
+      for (let i = 0; i < 5; i++) inside.insert(0, "a");
+      writer.provider.setAwarenessField("user", { name: "w" });
+      const empty = encoding.createEncoder();
+      encoding.writeVarString(empty, writer.provider.effectiveName);
+      encoding.writeVarUint(empty, 0); // Sync
+      encoding.writeVarUint(empty, 2); // update
+      encoding.writeVarUint8Array(empty, EMPTY_UPDATE);
+      writer.provider.configuration.websocketProvider.send(
+        encoding.toUint8Array(empty),
+      );
+      const acks = () => writer.received.filter((kind) => kind === "ack");
+      await waitFor(() => acks().length === 8, "every frame acknowledged");
+      const echo = writer.received.indexOf(encodeSyncChecked(nonce));
+      expect(echo).toBeGreaterThan(-1);
+      // The two frames before the check, then the echo, then the rest.
+      expect(
+        writer.received.slice(0, echo).filter((kind) => kind === "ack"),
+      ).toHaveLength(2);
+      expect(writer.closes).toEqual([]);
     },
     TIMEOUT_MS,
   );
