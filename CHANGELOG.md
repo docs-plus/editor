@@ -22,51 +22,68 @@ since the previous tag.
   text" on both sides).
   - Each session now keeps a synchronous record in `localStorage` of the
     highest clock of each client id it handed to an open socket, per
-    document (`lib/offline/sent-record.ts`): its own id and every id the
-    device copy names, whoever owns it. Another tab that restores the copy
-    can send this tab's offline text first, so every sender records it, not
-    only the owner. The copy's own save is debounced and can't hold this:
-    frames flushed at a reconnect go out after it, and another tab can
-    save or send a copy holding this tab's text before this tab saves. A
-    record behind what landed would re-issue that text and undo a peer's
-    delete of it.
-  - The session's own id is written on every transaction sent while
-    connected, before the provider sends it, and only when it changed.
-    Every id is written when the socket flushes (`connect`, before the
-    sync step 2 that carries a restored copy's text) and as each copy save
-    captures the document (which also keeps the keys from expiring). The
-    current id is 0 before anything was sent, so a load that never
+    document (`lib/offline/sent-record.ts`). The copy's own save is
+    debounced and can't hold this: frames flushed at a reconnect go out
+    after it, and another tab can save or send a copy holding this tab's
+    text before this tab saves. A record behind what landed would re-issue
+    that text and undo a peer's delete of it; one ahead of it would hide a
+    plant from the owner's check.
+  - The ids a session owns: its own id on every transaction sent while
+    connected (before the provider sends it, only when it changed), and
+    every owned id when the socket flushes (`connect`) and as each copy
+    save captures the document (which also keeps the keys from expiring).
+    The current id is 0 before anything was sent, so a load that never
     connected is bounded too. The typing budget is unchanged (`perf`
     project, 10 and 50 headings, 500-heading toolbar).
+  - Another tab's id whose offline text this tab relays from the copy in
+    its sync step 2: recorded only once the server echoes the check after
+    that step 2, only when the server held nothing past the device's
+    record of the id (past it someone else wrote, such as a plant at the
+    owner's offline clocks), and only if no frame with other items at
+    those clocks reached this tab first (a plant landing while the step 2
+    was on its way; the server's broadcast of the relay itself matches).
   - An id taken in from the device copy starts from the highest any
     session recorded, so offline clocks no session sent are re-issued at
     the first sync, as within one page load. Every sync also counts what
     other tabs recorded sending of this session's ids, so text another tab
-    relayed is never re-issued (this closes #457's "honest relay" gap).
-    Without a record (copies saved before this change, storage blocked or
-    full) an id falls back to the re-send's check, as before.
+    relayed and had echoed is not re-issued (this closes #457's "honest
+    relay" gap). Without a record (copies saved before this change, or
+    storage blocked) an id has no bound and falls back to the re-send's
+    check, as before.
   - Each session writes keys of its own,
     `tinydocy-sent/<client>/<writer>/<document>`, and only ever raises
-    them, so two tabs never race on a key. A session holds a Web Lock while
-    it lives; a page load that takes ids in folds the keys of sessions that
-    are gone into its own, so a document keeps about one key per id and
-    open session. Nothing is written without Web Locks, where no load
-    takes an id in.
+    them, so two tabs never race on a key. It holds a Web Lock while it
+    lives and writes nothing until that lock is granted; a page load that
+    takes ids in folds the keys of sessions that are gone into its own, so
+    a document keeps about one key per id and open session. Nothing is
+    written without Web Locks, where no load takes an id in. A sync reads
+    the records once.
   - An id's record is never partly removed, which could leave a lower
-    writer's standing: a write that fails removes every writer's key for
-    that id (a missing record is safe), and an id expires once its newest
-    key is 14 days old. Records go with the copies: a closed or swept
-    document's, "Delete offline copies", `NEXT_PUBLIC_OFFLINE_CACHE=0`, and
-    ids the copy no longer names.
+    writer's standing. A write that fails (storage full) removes every
+    writer's key for that id and leaves a tombstone: the id reads as
+    unrecorded (no bound, the re-send's check) and no session writes it
+    again until the tombstone is 14 days old, when any copy that could
+    name it is gone. An id expires once its newest key is 14 days old.
+    Records go with the copies: a closed or swept document's, "Delete
+    offline copies", `NEXT_PUBLIC_OFFLINE_CACHE=0`, and ids the copy no
+    longer names.
 
 #### Known gaps
 
 - Frames in flight when the socket dropped are still only covered by the
   re-send's check (#428); browsers without Web Locks take no ids in, as
   before.
-- `localStorage` reaches disk asynchronously: a whole-browser crash or a
-  power loss right after a frame goes out can lose its record, and the
-  next load re-issues that text (undoing a peer's delete of it).
+- A relaying tab that closes or loses its socket after sending another
+  tab's offline text and before the server's echo records nothing, so that
+  text's record stays at the owner's lower value. The owner's reconnect, or
+  a later page load taking the id in, then re-issues the text that landed,
+  undoing a peer's delete of it made in between. Chosen over recording at
+  send, which would let a plant landing while the relay is on its way hide
+  from the owner's check (engineering lead's call, open to the owner).
+- `localStorage` reaches disk asynchronously: after a whole-browser crash
+  or a power loss right after a frame goes out, the record can come back
+  at an older, lower value that survived on disk, and the next load
+  re-issues that text (undoing a peer's delete of it).
 
 #### Deploy
 
@@ -128,7 +145,8 @@ since the previous tag.
   device copy and upload this tab's offline text while this tab is still
   offline. This tab then re-issued that text on its reconnect, and a peer's
   delete of it made in between was undone. Closed by the entry above where
-  the browser has Web Locks.
+  the browser has Web Locks and the server echoed the relaying tab's sync
+  step 2 (a tab that closes before that echo still leaves it open).
 - A re-issue starts at the last acknowledged clock, so it also moves this
   session's text that landed without an acknowledgement. The text is kept,
   but it can move relative to a peer's text written next to it (Bob's

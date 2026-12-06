@@ -394,30 +394,33 @@ Search logs for these JSON event names:
     predates it.
   - Sent-clock records (#442, `lib/offline/sent-record.ts`): every session
     also writes, synchronously to `localStorage`, the highest clock it
-    handed to an open socket for its own id and every id the device copy
-    names, under keys of its own
+    handed to an open socket, under keys of its own
     (`tinydocy-sent/<client>/<writer>/<document>` = `<clock>:<written at>`):
-    its own id on every send while connected, every id when the socket
-    flushes and as each copy save captures the document. A page load that
+    its own id on every send while connected; every id it owns when the
+    socket flushes and as each copy save captures the document; and
+    another tab's id whose offline text it relayed from the copy in its
+    sync step 2, once the server echoed the check after it, and only when
+    the server held nothing past the device's record of that id and no
+    frame with other items at those clocks came in first. A page load that
     takes an id in from the copy starts it from the highest any session
     recorded, so a reload or a discarded tab is covered too, and every sync
-    counts what other tabs recorded sending of the session's ids, so
-    another tab that restored the copy and uploaded this tab's offline text
-    (an honest relay) isn't re-issued. Without a record (copies saved
-    before it, storage blocked or full) an id falls back to the re-send's
-    check. Browsers without Web Locks write none (no load takes an id in
-    there). Each session holds a Web Lock while it lives, and a page load
-    that takes ids in folds the keys of sessions that are gone into its
-    own, so a document keeps about one key per id and open session; an id
-    goes once its newest key is 14 days old, or with its copy.
+    counts what other tabs recorded sending of the session's ids, so an
+    honest relay that was echoed isn't re-issued (one whose tab closed
+    before the echo is: see below). With no record (copies saved before
+    it, storage blocked) an id has no bound and falls back to the re-send's
+    check. A write that fails (storage full) drops that id's whole record
+    and leaves a tombstone (writer 0): the id has no bound, and no session
+    records it again, until the tombstone is 14 days old. Browsers without
+    Web Locks write none (no load takes an id in there). Each session holds
+    a Web Lock while it lives and writes nothing until it has it; a page
+    load that takes ids in folds the keys of sessions that are gone into
+    its own, so a document keeps about one key per id and open session; an
+    id goes once its newest key is 14 days old, or with its copy.
   - Not caught yet:
     - a plant with the person's exact placement and deleted content over
       frames that were in flight when the socket dropped (they were sent),
       or at the offline clocks of a device-copy id with no sent-clock
-      record (`localStorage` reaches disk asynchronously, so a whole-browser
-      crash or power loss right after a frame goes out can lose its record:
-      the next load then re-issues that text, undoing a peer's delete of
-      it). The re-send passes as a repeat and the held deletes apply,
+      record. The re-send passes as a repeat and the held deletes apply,
       as in the honest lost-acknowledgement case. Only an authenticated
       client id (#428's per-device secret proposal, an owner decision)
       tells them apart;
@@ -430,6 +433,18 @@ Search logs for these JSON event names:
       pauses after five refusals until a reload;
     - with `HOCUS_REDIS` across several instances, see the writer
       tracking above; and the desktop app, which has no reconnect re-send.
+  - Honest text re-issued (a peer's delete of it undone), the cost of the
+    sent-clock records erring toward catching plants:
+    - a tab that relayed another tab's offline text from the copy and
+      closed or lost its socket before the server echoed it records
+      nothing, so the owner's reconnect, or a later load taking the id in,
+      re-issues that text (the engineering lead's choice over recording at
+      send, which a plant landing while the relay is on its way would
+      hide behind; open to the owner);
+    - `localStorage` reaches disk asynchronously: after a whole-browser
+      crash or a power loss right after a frame goes out, the record can
+      come back at an older, lower value that survived on disk, and the
+      next load re-issues that text.
   - Order of checks: the schema check and, with `HOCUS_ROOT_ALLOWLIST=on`,
     the root check come first, so an update that also names a disallowed
     node or root closes with `schema_rejected` instead.
