@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: W10's retry test and the first share's backup reminder (#486)
+
+#### Added
+
+- **The first share makes the backup reminder due at once** (web library
+  §8.2): a share's secrets never go into a backup, so its content should.
+  The library records its first live share once (`first_shared_at`), and
+  the pill shows until the next Export all; only a snooze chosen after the
+  share postpones it.
+- **`SHARE_FAILED_TOKENS_WINDOW_MS`** (Hocus, default 60000): the window
+  both failed-token limits count over. Under `NODE_ENV=production` it is
+  floored at 60000, so it can only make throttling stricter.
+- **Retry exit test** (`tests/e2e/library-share-retry.spec.ts`): a share
+  over its failed-token limit refuses a joined browser as
+  `share_unavailable`; it shows Paused, never Ended, keeps its link and
+  reconnects by itself once the window passes. The sharing chip carries
+  `data-connection` for it.
+
+#### Deploy
+
+Nothing to do: the window keeps its one-minute default. When sharing
+turns on (`NEXT_PUBLIC_LIBRARY_SHARING=1`), the library chunk group
+measures 122,035 B gz with comments on, 1,385 B over the library fence,
+which CI measures with sharing off: the PR that turns it on adds that
+ledger line and raises
+`LIBRARY_CHUNK_LEDGER_BYTES` by the same amount.
+
 ### Added: add a live share to My documents (#478)
 
 #### Added

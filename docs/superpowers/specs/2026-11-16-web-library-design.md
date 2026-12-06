@@ -702,6 +702,11 @@ Documents/<folder path>/<clean title>-<short id>.md        (front matter: tags, 
 - **Edges.** `takeJoinFragment` clears the fragment on every join address, also in a build without sharing (which reads nothing). If sharing didn't load (its chunk failed, or no sync server), the page says so and asks for a reload. The handoff button needs `NEXT_PUBLIC_LIBRARY=1` too.
 - **Exit test.** `tests/e2e/library-share.spec.ts` (share, join in a second browser, edit both ways, stop sharing; the guest ends with its copy). It runs in the `chromium` project, because the `library` project is a Bun harness without Next.js or Hocus; CI's e2e build sets `NEXT_PUBLIC_LIBRARY_SHARING=1`.
 
+**As built (W10, part 4: exit criteria, 2026-12-06):**
+- **Backup reminder.** The first live share records `meta.first_shared_at` once (`recordFirstShare`); `reminderState` makes the pill due at once while that share is newer than the last full export, and only a snooze chosen after it counts. The tab fires `tinydocy-backup-reminder-changed`, so the pill shows without waiting for focus.
+- **Retry contract, end to end.** `tests/e2e/library-share-retry.spec.ts` runs Hocus with `SHARE_FAILED_TOKENS_PER_SHARE=2` and `SHARE_FAILED_TOKENS_WINDOW_MS=8000` (new, default 60000, floored at 60000 in production): wrong tokens pause the share, a joined browser reloads and is refused as `share_unavailable` (Paused, never Ended, link kept), and it is `live` and `online` again only after the window. The chip's `data-connection` tells Live from Live-but-dialling.
+- **Not yet: "This document was shared before…"** (§8.3). A backup carries nothing about sharing (D5 keeps `remotes` out), so a re-imported document can't know. It needs a `library.json` v1 doc field (say `shared: true`, written when a `remotes` row exists; older readers drop unknown keys), a web docs field set on import, the banner with [Keep as Local], and an export → wipe → import e2e. Owner question: may a backup record that a document was shared (no secret, no share id)?
+
 ### 8.1 Flow
 
 - **The same as desktop plan §5.4.** The difference: the consent dialog is a `components/ui` `Dialog` in the page, because there's no main process.
