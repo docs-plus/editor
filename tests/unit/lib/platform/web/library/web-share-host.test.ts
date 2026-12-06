@@ -537,10 +537,12 @@ describe("web share host (W10)", () => {
       heard.push(payload);
     });
     // A stray message about a share this library still holds: nothing.
+    // A read queued after the post resolves only after the listener's own
+    // read, so the checks below see its answer however slow the runner.
     liar.post({ docId: id, shareId });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    const row = await secrets.getRemote(id);
     expect(heard).toEqual([]);
-    expect((await secrets.getRemote(id))?.status).toBe("live");
+    expect(row?.status).toBe("live");
 
     // Once the row is gone, the same message takes the tab to Local.
     await secrets.deleteRemote({ docId: id, shareId });
@@ -551,7 +553,7 @@ describe("web share host (W10)", () => {
     // A closed library listens no more.
     writer.dispose();
     liar.post({ docId: id, shareId });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await secrets.getRemote(id);
     expect(heard).toHaveLength(1);
   });
 
