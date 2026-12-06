@@ -99,18 +99,35 @@ block is one both documents hold, it starts from the changed block next to
 it. Upstream's recovery still wins when it finds the block outside the
 run (a moved block).
 
+Upstream's recovery matches a block by its text and that text's
+occurrence, so with another paragraph holding the caret block's old text
+(`quickbrown` / `middle` / `quickbrown`), it finds that paragraph once the
+caret's block is split or joined, and the caret jumps there. A moved
+block is always a new node (its Yjs type is new), so a block the recovery
+finds outside the run that is the same node object in both documents (the
+old document's top-level block at the same index, or shifted by the number
+of blocks the change added) is only a duplicate. That match is dropped
+(`unchangedElsewhere`), and the edit mapping decides.
+
 A remote keystroke in the caret's own block keeps its neighbours. It costs
 four neighbour lookups and nothing more. A split or join reads both runs'
 tokens once. It shares the selection's table budget (`MAX_EDIT_CELLS`) and
 caps a run at 256 blocks and 2^20 tokens; past those limits, upstream's
-recovery decides.
+recovery decides. A change that, once the runs' common start and end are
+stripped, only adds or only removes tokens (a paste or a deletion of any
+size) costs no table: its cost is the sum of those tokens.
+
+A lost position is looked for at its old number in the new document. After
+a large deletion before it, that can land far after the old block; the runs
+from there stop at 256 blocks each, and upstream's recovery decides.
 
 ## Results
 
 The judge fuzz in TinyDocy (`judgeBlocksCase` in
 `tests/unit/lib/y-remote-caret-judge.test.ts`) sets up 2 or 3 paragraphs,
 some with a break or chip, some edited first so their Yjs texts are split.
-It places a caret or a range and makes one remote change. The change is a
+In a third of the documents, one paragraph's text is copied into another
+paragraph. It places a caret or a range and makes one remote change. The change is a
 split, a join, a paste of 2–3 paragraphs or a deletion into a later block,
 sometimes two of these, plus up to two text edits. Each end of the
 selection is judged against ProseMirror's mapping of the collaborator's
@@ -118,19 +135,22 @@ steps. At 2,000 seeds per alphabet:
 
 | Letters | Cases | 3.3.1 wrong | Patch before wrong | After wrong | Fixed | Worse | Worse, outside every reading |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `a` | 2,000 | 933 | 925 | 582 | 370 | 27 | 14 |
-| `ab` | 2,000 | 831 | 828 | 333 | 527 | 32 | 24 |
-| `aab` | 2,000 | 854 | 841 | 377 | 489 | 25 | 14 |
-| space | 2,000 | 992 | 989 | 633 | 378 | 22 | 11 |
-| `quickbrown` | 2,000 | 792 | 764 | 128 | 649 | 13 | 9 |
-| **Total** | **10,000** | **4,402** | **4,347** | **2,053** | **2,413** | **119** | **72** |
+| `a` | 2,000 | 924 | 919 | 559 | 392 | 32 | 16 |
+| `ab` | 2,000 | 816 | 811 | 333 | 511 | 33 | 22 |
+| `aab` | 2,000 | 811 | 803 | 337 | 489 | 23 | 9 |
+| space | 2,000 | 955 | 951 | 573 | 403 | 25 | 15 |
+| `quickbrown` | 2,000 | 805 | 785 | 151 | 648 | 14 | 11 |
+| **Total** | **10,000** | **4,311** | **4,269** | **1,953** | **2,443** | **127** | **73** |
 
 "Patch before" is TinyDocy's patch without this hunk. Fixed and Worse
-compare against it. Against 3.3.1 itself, 2,472 cases are fixed and 123
+compare against it. Against 3.3.1 itself, 2,488 cases are fixed and 130
 are worse (76 of them outside every reading). 3.3.1's answer is outside
-every reading of the change in 3,427 cases, the earlier patch's in 3,365,
-and this hunk's in 703. The in-block judge (10,000 cases) is unchanged:
-one case is fixed (a range end that Yjs lost) and none are worse.
+every reading of the change in 3,408 cases, the earlier patch's in 3,356,
+and this hunk's in 671. Of the 3,107 documents with a copied paragraph,
+the earlier patch is wrong in 1,339 and this hunk in 650; without the
+duplicate check it was wrong in 816. The in-block judge (10,000 cases) is
+unchanged: one case is fixed (a range end that Yjs lost) and none are
+worse.
 
 ## Limits
 
@@ -145,6 +165,16 @@ one case is fixed (a range end that Yjs lost) and none are worse.
 - **An Enter exactly at the caret** keeps the caret on whichever side Yjs
   put it, usually at the end of the first half. Either side is a reading
   of the change.
+- **A paste at the start of the selection's block** that begins with
+  that block's first letter reads as before or after that letter alike:
+  with the caret after `a` in `abc`, a paste of `aX` / `Y` at the block's
+  start gives `a!X` / `Yabc`, not `aX` / `Ya!bc`. Yjs's anchor letter
+  survives, and Yjs's answer was the collaborator's, but the text's own
+  reading (`textReading`) is tried first and wins the tie.
+- **Two paragraphs with the same text** where y-tiptap's diff rewrote the
+  caret's block into another block's text and kept the copy unchanged in
+  the caret's place: the unchanged copy is dropped as a duplicate, so the
+  edit mapping can pick the rewritten block (1 case in the 3,107 above).
 - **Cost.** In a 50,000-character paragraph, a split or join costs about
   0.3 ms more per remote change (two linear passes over both runs). A
   remote keystroke costs the same as before.
