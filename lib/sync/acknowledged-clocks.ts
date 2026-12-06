@@ -9,7 +9,6 @@ import {
 import {
   absorbSentClocks,
   forgetSentClocks,
-  readSentClock,
   readSentClocks,
   sentClockWriters,
   writeSentClock,
@@ -289,6 +288,8 @@ export function deviceClocks(
       );
       // A lock manager that rejected the claims: the no-locks rule.
       if (!locks.supported) return;
+      // What earlier page loads sent, read once for every id.
+      const recorded = readSentClocks(document).all;
       fresh.forEach(([client, clock], index) => {
         if (!claimed[index]) {
           side.elsewhere.add(client);
@@ -297,9 +298,9 @@ export function deviceClocks(
         clocks.set(client, clock);
         side.restored.add(client);
         // What the earlier page load sent under it, when it recorded that.
-        const recorded = readSentClock(document, client);
-        if (recorded !== null && clock !== GIVEN_UP)
-          sentClocksOf(clocks)?.seed(client, recorded);
+        const sentUnder = recorded.get(client);
+        if (sentUnder !== undefined && clock !== GIVEN_UP)
+          sentClocksOf(clocks)?.seed(client, sentUnder);
       });
       // Ids the copy no longer names are never taken in again.
       forgetSentClocks(

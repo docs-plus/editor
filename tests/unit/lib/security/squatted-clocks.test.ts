@@ -118,6 +118,27 @@ async function hub(
   const viewer = new Y.Doc();
   Y.applyUpdate(viewer, encodeStateWithoutPending(server));
   server.on("update", (update: Uint8Array) => Y.applyUpdate(viewer, update));
+  /**
+   * The sessions' broadcasts, as Hocus sends them (`BROADCAST_FLUSH_OPTIONS`):
+   * merged at the end of the turn, or at once by `flush()` (the guard's
+   * answer to a sync check), while stateless frames go out at once.
+   */
+  const listeners = new Set<(update: Uint8Array) => void>();
+  let queued: Uint8Array[] = [];
+  let turn: ReturnType<typeof setImmediate> | null = null;
+  const flush = () => {
+    if (turn) clearImmediate(turn);
+    turn = null;
+    if (queued.length === 0) return;
+    const update = Y.mergeUpdates(queued);
+    queued = [];
+    for (const listener of [...listeners]) listener(update);
+  };
+  server.on("update", (update: Uint8Array) => {
+    queued.push(update);
+    turn ??= setImmediate(flush);
+  });
+  Object.assign(server, { flush });
   const hints: OverlapHint[] = [];
   /**
    * A connection of its own; `send` makes a fresh one unless given one.
@@ -205,6 +226,13 @@ async function hub(
     reconnect,
     hints,
     logged,
+    /** Ends the turn: the queued broadcasts go out. */
+    endTurn: flush,
+    /** Gets every broadcast; the returned function stops it. */
+    onBroadcast(listener: (update: Uint8Array) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     done: () => warn.mockRestore(),
   };
 }
@@ -2607,7 +2635,7 @@ function liveTab(
   const broadcast = (update: Uint8Array) => {
     if (connection) provider.onMessage({ data: hocusSync(2, update) });
   };
-  h.server.on("update", broadcast);
+  const unsubscribe = h.onBroadcast(broadcast);
   const stop = verifyOnSync(provider as never, doc, acknowledged, {
     onStuck: () => emit("stuck", null),
   });
@@ -2705,7 +2733,7 @@ function liveTab(
     },
     stop() {
       stop();
-      h.server.off("update", broadcast);
+      unsubscribe();
       provider.awareness.destroy();
     },
   };
@@ -3393,6 +3421,7 @@ describe("clocks the session never sent (#442)", () => {
           captured(attacker, () => paragraphText(attacker).insert(10, "ZZ")),
         ),
       ).toBe("ok");
+      h.endTurn();
       expect(bob.clientID).not.toBe(BOB);
       expect(Y.getState(bob.store, BOB)).toBe(3);
       tab.disconnect();
@@ -3443,11 +3472,12 @@ describe("a reload or a discarded tab while offline (#442)", () => {
     store: LocalDocStore,
     device: LocksLike,
     doc: Y.Doc,
+    { readOnly = false } = {},
   ) {
     const acknowledged: AcknowledgedClocks = new Map();
     const locks = tabLocks(device);
     // `verifyOnSync` first, then the copy: as `acquireCollabSession` does.
-    const tab = liveTab(h, doc, acknowledged, { queue: true });
+    const tab = liveTab(h, doc, acknowledged, { queue: true, readOnly });
     const binding = bindLocalCopy(doc, FUZZ_DOCUMENT, store, {
       clientClocks: deviceClocks(doc, acknowledged, locks),
     });
@@ -3648,8 +3678,9 @@ describe("a reload or a discarded tab while offline (#442)", () => {
    * peer deletes "bc" once it landed. Then Bob's tab reconnects.
    */
   async function relayed(
-    plant: "before" | "racing" | null,
+    plant: "before" | "racing" | "after" | null,
     peerDeletes = false,
+    readOnly = false,
   ) {
     const h = await hub();
     const device = new FakeLocks();
@@ -3658,11 +3689,14 @@ describe("a reload or a discarded tab while offline (#442)", () => {
     if (plant === "before") expect(await h.send(plantAt1())).toBe("ok");
     const second = new Y.Doc();
     second.clientID = LATE;
-    const relay = await pageLoad(h, store, device, second);
+    const relay = await pageLoad(h, store, device, second, { readOnly });
     await relay.tab.connect();
     if (plant === "racing") expect(await h.send(plantAt1())).toBe("ok");
     expect(await relay.tab.flush()).toBe("ok");
-    expect(text(h.server)).toBe(plant ? "some texta" : "some textabc");
+    expect(text(h.server)).toBe(
+      plant || readOnly ? "some texta" : "some textabc",
+    );
+    if (plant === "after") expect(await h.send(plantAt1())).toBe("ok");
     if (peerDeletes) {
       const peer = clientOf(NOBODY, Y.encodeStateAsUpdate(h.server));
       expect(
@@ -3697,6 +3731,16 @@ describe("a reload or a discarded tab while offline (#442)", () => {
 
   it("a plant racing the relay's sync step 2 reaches the relaying tab before the echo: it records nothing, and the owner re-issues", async () => {
     const run = await relayed("racing");
+    try {
+      expect(run.owner.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
+      for (const each of run.docs) expect(text(each)).toBe("some textabc");
+    } finally {
+      run.done();
+    }
+  });
+
+  it("a relay the server refused (a read-only connection) is never recorded, though its check is echoed: a later plant is re-issued", async () => {
+    const run = await relayed("after", false, true);
     try {
       expect(run.owner.tab.acknowledged.get(BOB)).toBe(GIVEN_UP);
       for (const each of run.docs) expect(text(each)).toBe("some textabc");
@@ -4036,14 +4080,21 @@ describe("sync checks (#428)", () => {
       maxAwarenessStateBytes: 4096,
       now: () => now,
     });
-    const server = new Y.Doc();
+    /** What the server sent, in order: echoes, and its broadcasts' flushes. */
+    const sent: string[] = [];
+    const server = Object.assign(new Y.Doc(), {
+      flush: () => sent.push("flush"),
+    });
     /** A connection, and the stateless payloads the server sends it. */
     const connect = () => {
       const got: string[] = [];
       return {
         got,
         request: { headers: new Headers() },
-        sendStateless: (payload: string) => got.push(payload),
+        sendStateless: (payload: string) => {
+          sent.push(payload);
+          got.push(payload);
+        },
       };
     };
     const frame = (
@@ -4058,6 +4109,7 @@ describe("sync checks (#428)", () => {
         connection,
       } as never);
     return {
+      sent,
       connect,
       check: (payload: string, connection: ReturnType<typeof connect>) =>
         frame(hocusStateless(payload), connection),
@@ -4070,6 +4122,20 @@ describe("sync checks (#428)", () => {
       done: () => warn.mockRestore(),
     };
   }
+
+  it("flushes the document's pending broadcasts before each echo, never for a check it refuses (#442)", async () => {
+    const c = checker();
+    try {
+      const sender = c.connect();
+      const nonce = syncCheckNonce();
+      await c.check(encodeSyncCheck(nonce), sender);
+      expect(c.sent).toEqual(["flush", encodeSyncChecked(nonce)]);
+      await c.check("tinydocy:sync_check:!", sender);
+      expect(c.sent).toHaveLength(2);
+    } finally {
+      c.done();
+    }
+  });
 
   it("echoes a check to the connection that sent it, and to no other", async () => {
     const c = checker();
