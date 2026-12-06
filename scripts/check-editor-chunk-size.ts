@@ -539,17 +539,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
  *   24,018 + 1,716 = 25,734. From here CI measures both builds.
  * - Typing while a slow palette open loads (#476,
- *   `t3/fix-palette-slow-load-focus`): +357 B. `CommandPaletteHost`
- *   (eager) renders a Suspense fallback that, while the palette's chunks
- *   load, keeps what the writer types for the palette's search (never the
- *   document), and drops the open on Esc, a caret move or any other local
- *   input (an undo or redo, a mark toggled at the caret), so the palette
- *   never lands later and takes keys meant for the text. Clean builds on
- *   `main` at 1207a20: production's flags +41,018 → +41,375 B (418,906 →
- *   419,263 B gz), P = 357; default +33,802 → +34,154 B (411,690 →
- *   412,042 B gz), D = 352. 25,734 + 357 = 26,091.
+ *   `t3/fix-palette-slow-load-focus`): +837 B. `CommandPaletteHost`
+ *   (eager) holds what the writer types after Alt+/ while the palette's
+ *   chunks load, until the palette's first frame puts it in the search
+ *   (never the document). Esc drops the open; any other local input (a
+ *   caret move, a modified key, IME, a paste, an undo or redo, a mark
+ *   toggled at the caret, focus moving to another field) or a failed load
+ *   drops it and puts what was held back in the document at the caret.
+ *   Clean builds on `main` at 80fec89: production's flags +41,018 →
+ *   +41,855 B (418,906 → 419,743 B gz), P = 837; default +33,802 →
+ *   +34,657 B (411,690 → 412,545 B gz), D = 855. 25,734 + 837 = 26,571.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 26_091;
+export const EDITOR_CHUNK_LEDGER_BYTES = 26_571;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -568,10 +569,10 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
- * all P. Since: #476's typed-ahead palette search, 357 − 352 = +5 B
- * (7,221).
+ * all P. Since: #476's typed-ahead palette search, 837 − 855 = −18 B
+ * (7,198).
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_221;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_198;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {
