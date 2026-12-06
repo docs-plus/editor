@@ -169,12 +169,12 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   `deploy/production.env`. Clean builds on `main` at 92cbe06: the library
  *   and comments on 122,720 B (the budget), production's flags 122,799 B.
  *   From here CI measures this fence with production's flags.
- * - #493 (a collaborator's hard break keeps your caret's text offset): +1 B.
- *   The y-tiptap patch's sync plugin is shared with the library's editor.
- *   CI's production-flags build on `main` at 1207a20 plus #493: 122,799 →
- *   122,800 B.
+ * - #493 (a collaborator's hard break keeps your caret's text offset): no
+ *   line. The y-tiptap patch's sync plugin is shared with the library's
+ *   editor; an earlier take measured +1 B, the final one −2 B (clean
+ *   production-flags builds on `main` at 1207a20: 122,799 → 122,797 B).
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_656;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
