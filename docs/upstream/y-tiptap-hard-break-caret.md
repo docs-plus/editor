@@ -5,7 +5,10 @@ involved are identical on `ueberdosis/tiptap` `main` as of 2026-12-04,
 `packages/y-tiptap`). Not filed yet. TinyDocy carries the fix in its
 y-tiptap patch (`patches/@tiptap%2Fy-tiptap@3.3.1.patch`,
 `mapThroughEdit`, #470, #496); drop that hunk when a release fixes it
-(`tests/unit/ci/tiptap-patches.test.ts` names its markers).
+(`tests/unit/ci/tiptap-patches.test.ts` names its markers). A companion
+report covers a collaborator's Enter or paste of paragraphs before the
+caret, which the same mapping fixes across blocks (#523):
+`docs/upstream/y-tiptap-block-split-caret.md`.
 
 ---
 
