@@ -31,6 +31,8 @@ import {
   type StopWithKeyOutcome,
 } from "./share-copy";
 
+/** How long the key file's blob URL lives after Download key file. */
+const KEY_URL_LIFETIME_MS = 30_000;
 export function ShareConsentDialog({
   details,
   safariTab,
@@ -165,7 +167,9 @@ export function SaveStopKeyDialog({
     link.download = STOP_KEY_FILE_NAME;
     link.rel = "noopener";
     link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    // Safari starts the download after click() returns: revoking at once
+    // can cancel it, and Safari's users need this key most (§8.3).
+    setTimeout(() => URL.revokeObjectURL(url), KEY_URL_LIFETIME_MS);
     onSaved();
   };
 
