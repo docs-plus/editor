@@ -389,17 +389,24 @@ Search logs for these JSON event names:
     is a fresh client id for that person and the server's deletes over the
     squatted clocks. An honest relay (another tab restoring the device copy
     and uploading this tab's offline text while this tab is still offline)
-    is re-issued too; the text is kept, and a peer's delete of it made in
-    between is undone.
+    is re-issued too, and a peer's delete of it made in between is undone.
+    A re-issue starts at the last acknowledged clock, so text of the
+    person's that landed without an acknowledgement moves too: it is kept,
+    but can move relative to a peer's text written next to it. After a
+    re-issue the session syncs again, since the server's first answer
+    predates it.
   - Not caught yet:
     - a plant with the person's exact placement and deleted content over
       frames that were in flight when the socket dropped (they were sent),
       or at the offline clocks of an id a page load took in from the
-      device copy (a reload or a discarded tab offline: the earlier load's
-      sends aren't stored). The re-send passes as a repeat and the held
-      deletes apply, as in the honest lost-acknowledgement case. Only an
+      device copy (a reload or a discarded tab offline: nothing records
+      what the earlier load sent; the copy's debounced save can't, since
+      frames flushed at a reconnect go out after it). The re-send passes
+      as a repeat and the held deletes apply, as in the honest
+      lost-acknowledgement case. Only an
       authenticated client id (#428's per-device secret proposal, an owner
-      decision), or for the reload a stored sent clock, tells them apart;
+      decision), or for the reload a synchronous sent-clock record, tells
+      them apart;
     - a long squat or collected plant under an id from an earlier page
       load when the copy was saved before #422, the id fell out of the 32
       kept, or the browser has no Web Locks (there, two tabs restoring one

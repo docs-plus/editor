@@ -25,9 +25,10 @@ since the previous tag.
   - A session now records, per client id, the highest clock it handed to
     an open socket (`lib/sync/sent-clocks.ts`). It takes a snapshot when
     each connection opens, before HocuspocusProvider flushes the frames it
-    queued offline (it flushes them on the socket's first message, after
-    the session's sync step 1 went out, and Hocus handles a connection's
-    frames in order).
+    queued offline. The socket flushes them on its first message, which
+    can be another document's, and emits `connect` right before; that
+    comes after the session's sync step 1 went out, and Hocus handles a
+    connection's frames in order.
   - When the server's sync step 1 holds an id's clocks past that snapshot,
     no peer could have seen them, so someone else wrote there. The session
     re-issues that id from its last acknowledged clock before answering
@@ -36,9 +37,14 @@ since the previous tag.
     them then hit only the given-up id. A frame lost in flight under the
     same squat moves too, since a squat starts where the server's copy of
     the id ended.
+  - The server's sync step 2 answers the state vector sent before the
+    re-issue, so text others anchored on the given-up clocks would stay
+    pending on the person's side for the rest of the connection. The
+    session syncs again once the re-issue is out.
   - Everything counts as sent as soon as it might be: the document's own
     id after every transaction while the socket is open, and the whole
-    document once a connection gets its first frame. An under-count would
+    document when the socket flushes its queue (`connect`), even when the
+    socket drops before this document gets a frame. An under-count would
     re-issue an honest person's landed text. An over-count only leaves a
     squat to the re-send's check, as before.
   - Deleted text planted at a person's offline clocks in a paragraph of the
@@ -49,15 +55,22 @@ since the previous tag.
 #### Known gaps
 
 - Frames in flight when the socket dropped were sent, so a plant with the
-  person's exact placement over only those still passes as a repeat. Ids a
-  page load takes in from the device copy have no record of what the
-  earlier load sent, so a reload (or a discarded tab) offline still relies
-  on the re-send's check. Both need an authenticated client id or a stored
-  sent clock (#428).
+  person's exact placement over only those still passes as a repeat. Only
+  an authenticated client id closes that (#428).
+- A reload or a discarded tab while offline is still exploitable: the new
+  page load takes the earlier load's id in from the device copy with no
+  record of what that load sent, so it still relies on the re-send's check.
+  The device copy's debounced save can't hold that record (frames flushed
+  at a reconnect go out after the last save); it needs a synchronous record
+  written when the socket flushes and merged by max (follow-up).
 - An honest relay is re-issued needlessly. Another tab can restore the
   device copy and upload this tab's offline text while this tab is still
   offline. This tab then re-issues that text on its reconnect, and a peer's
-  delete of it made in between is undone. The text itself is kept.
+  delete of it made in between is undone.
+- A re-issue starts at the last acknowledged clock, so it also moves this
+  session's text that landed without an acknowledgement. The text is kept,
+  but it can move relative to a peer's text written next to it (Bob's
+  "Hello" and a peer's " world" after it can end up as " worldHello").
 
 #### Deploy
 
