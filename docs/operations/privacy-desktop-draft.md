@@ -112,7 +112,7 @@ sharing ships, Gate 4.)*
 | Help pages built in | P2.9b bundled Help | **planned**; today Help opens the README on GitHub, which *does* go online when chosen |
 | The app sends no crash reports | nothing calls `crashReporter`, so the app collects and sends nothing; if it's added, it starts with `uploadToServer: false` (strategy §4.6). The OS's own crash reporting (Apple, Windows Error Reporting, distribution tools) is outside the app | built |
 | Report a Problem | `desktop/main/report-problem.ts`: a `mailto:` with versions only, or the GitHub form (#239) | built |
-| No sharing yet | **No longer true from the release that turns sharing on (#PR):** release builds share by default through `wss://ws.tiny.docs.plus`. Nothing reaches the server until the person presses Share, opens a join link or resets a link; a live document's content then syncs with the server. The Sharing paragraph must become the `#shared-documents` link before that build (open item 5) | **changes** |
+| No sharing yet | **No longer true from the release that turns sharing on (#469):** release builds share by default through `wss://ws.tiny.docs.plus`. Nothing reaches the server until the person presses Share, opens a join link or resets a link; a live document's content then syncs with the server. The Sharing paragraph must become the `#shared-documents` link before that build (open item 5) | **changes** |
 
 ## Open items for the owner
 
@@ -124,7 +124,7 @@ sharing ships, Gate 4.)*
    long feedback emails are kept.
 4. **The update host:** who operates it (plan §8.3, the owner-controlled
    host), and whether its provider is a processor to name.
-5. **Shared documents:** desktop sharing is on in release builds (#PR), so
+5. **Shared documents:** desktop sharing is on in release builds (#469), so
    the "Sharing" paragraph and the "Nothing from your documents" summary
    cell are wrong for a build with it. Write the `#shared-documents`
    section (what a live document sends, who can read it, retention and the

@@ -21,7 +21,8 @@ need a part that isn't built, or a setting that isn't made, name it:
 | Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6 | **planned, not scheduled:** nothing starts it, so the app writes no minidumps |
 | Release notes script and the bundled What's New | P3.4 (Q14), #239 | built (`scripts/desktop-release-notes.ts`, `desktop/whats-new/`) |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | not built. Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
-| Live sharing on by default (Share and Join, through production) | P4.4, #PR | release builds share by default; see [Live sharing](#live-sharing) |
+| Live sharing on by default (Share and Join, through production) | P4.4, #469 | release builds share by default; see [Live sharing](#live-sharing) |
+| Live sharing on by default (Share and Join, through production) | P4.4, #469 | release builds share by default; see [Live sharing](#live-sharing) |
 
 **Exit criterion (plan P3.4):** this runbook has been followed once on a beta.
 Still open: no beta has been tagged. Record that run in [Dry runs](#dry-runs)
@@ -137,7 +138,7 @@ gh attestation verify <file> --repo docs-plus/editor \
 
 ## Live sharing
 
-Release builds share by default (P4.4, #PR): Share, Join, Copy link and
+Release builds share by default (P4.4, #469): Share, Join, Copy link and
 Manage sharing are on, through the one production pair, the sync server
 `wss://ws.tiny.docs.plus` with links that name `tiny.docs.plus`
 (`KNOWN_SHARE_ENDPOINTS` in `desktop/main/share-endpoint.ts`). The release

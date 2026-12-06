@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Changed: desktop sharing on by default in release builds (#PR)
+### Changed: desktop sharing on by default in release builds (#469)
 
 #### Changed
 
