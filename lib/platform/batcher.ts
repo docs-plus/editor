@@ -193,6 +193,17 @@ export class Batcher {
     return done;
   }
 
+  /**
+   * Every update pushed and not yet acked (queued or in flight), merged into
+   * one, or null when all are acked. The web library writes it to its
+   * unload journal in `pagehide`, where an append in flight can't finish.
+   */
+  unsaved(): Uint8Array | null {
+    const parts = this.queue.flatMap((batch) => batch.parts);
+    if (parts.length === 0) return null;
+    return parts.length === 1 ? parts[0] : Y.mergeUpdates(parts);
+  }
+
   /** True while stopped at the size cap (`document_too_large`). */
   get isHalted(): boolean {
     return this.halted;

@@ -98,6 +98,10 @@ import {
 } from "@/lib/platform/web/library/receive-copy";
 import { detectEngine } from "@/lib/platform/web/library/storage-health";
 import {
+  browserJournalStorage,
+  createUnloadJournal,
+} from "@/lib/platform/web/library/unload-journal";
+import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
@@ -406,6 +410,8 @@ function useLibraryConnection() {
           setTitle: setTitleText,
           onStoredState: recountStoredStates(blobs),
           onHealth,
+          // An append the unload cuts off is kept and stored next time (#479).
+          journal: createUnloadJournal(browserJournalStorage()),
         });
         checkMarker(db.evictionSentinel);
         index = await IdbDocumentIndex.open({

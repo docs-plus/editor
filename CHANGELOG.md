@@ -9,6 +9,24 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a rename in My documents survives an immediate reload (#479)
+
+#### Fixed
+
+- **A renamed document could come back with its old title:** renaming a
+  document in the My documents sidebar and reloading at once could show
+  the previous title again. The rename shows at once, but its save to
+  IndexedDB was still in flight, and the browser aborts that save when the
+  page unloads. On a production build the `library-route` rename test
+  failed in about 1 run in 10.
+  - The tab now writes what it hasn't saved yet to `localStorage` in
+    `pagehide`, which finishes before the page goes. The next tab to edit
+    the document applies it and saves what IndexedDB lacks, then removes it
+    (`lib/platform/web/library/unload-journal.ts`). This covers the last
+    second of typing before a reload, too.
+  - Bounded: one entry per document, at most 256 KiB, dropped after 14
+    days unopened; **Delete my library** removes them all.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.

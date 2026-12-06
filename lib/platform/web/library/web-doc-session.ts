@@ -22,6 +22,11 @@
  *   again if it is free, or mirrors.
  * - **No Web Locks**: every tab is a writer and storage stays correct
  *   (W-D3); the first document a tab opens says so once.
+ * - **Unload journal** (#479): an append in flight when the page unloads
+ *   is lost (the browser aborts it), so `pagehide` writes each writer's
+ *   unsaved updates to `unload-journal`; the next writer of the document
+ *   applies them and appends what storage lacks, as a promoted mirror's
+ *   rescue.
  *
  * Storage correctness never depends on any of this: `IdbDocStore`'s
  * compaction is safe with any number of writers (W-D3, §2.5).
@@ -72,6 +77,7 @@ import {
   docChannelName,
   parseDocChannelMessage,
 } from "./doc-channel";
+import type { UnloadJournal } from "./unload-journal";
 import { docLockName, queueLock, stealLock } from "./web-lease";
 
 /** Edit here waits this long for the writer before offering a steal (§4.2). */
@@ -192,6 +198,12 @@ export type WebDocSessionOptions = {
   onStoredState?: LocalSessionOptions["onStoredState"];
   /** Renames the open document (a `rename` from another tab's sidebar). */
   setTitle?: (doc: Y.Doc, title: string) => void;
+  /**
+   * Keeps unsaved updates across an unload (#479): written in `pagehide`,
+   * taken back when this tab next writes the document. None: an unload
+   * loses the append in flight.
+   */
+  journal?: UnloadJournal;
   handoffTimeoutMs?: number;
   testHooks?: WebDocSessionTestHooks;
 };
@@ -298,6 +310,18 @@ export function rescueDiff(doc: Y.Doc, loaded: LoadedDoc): Uint8Array | null {
     return changed ? diff : null;
   } finally {
     stored.destroy();
+  }
+}
+
+/**
+ * Applies an unload journal entry as hydrate (never appended as such: the
+ * rescue appends what storage lacks). An unreadable entry is ignored.
+ */
+function applyJournal(doc: Y.Doc, update: Uint8Array): void {
+  try {
+    Y.applyUpdate(doc, update, HYDRATE_ORIGIN);
+  } catch {
+    // Corrupt or foreign: storage stays as it is.
   }
 }
 
@@ -478,9 +502,10 @@ export function createWebDocSession(
       return;
     }
     // Content this tab had before the load (a mirror's live updates, a
-    // stolen tab's `final`) may be missing from storage: append it.
-    const rescue =
-      entry.doc.store.clients.size > 0 ? rescueDiff(entry.doc, loaded) : null;
+    // stolen tab's `final`) or the last page's unload journal may be
+    // missing from storage: append it.
+    const hadContent = entry.doc.store.clients.size > 0;
+    const journaled = options.journal?.read(entry.docId) ?? null;
     try {
       applyLoaded(entry.doc, loaded);
     } catch (error) {
@@ -492,6 +517,9 @@ export function createWebDocSession(
       if (entry.held === held) entry.held = null;
       return;
     }
+    if (journaled) applyJournal(entry.doc, journaled.update);
+    const rescue =
+      hadContent || journaled ? rescueDiff(entry.doc, loaded) : null;
     entry.loaded = true;
     // The hydrated document is the stored state (the rescue only adds).
     void runStoredStep(options.onStoredState?.(entry.docId, entry.doc));
@@ -509,6 +537,12 @@ export function createWebDocSession(
       onCompactDue: () => scheduleIdle(() => void compact(entry)),
     });
     if (rescue) entry.batcher.push("local", rescue);
+    if (journaled) {
+      // Stored once the rescue is acked (at once when storage had it all).
+      const clear = () => options.journal?.clear(entry.docId, journaled.raw);
+      if (rescue) void entry.batcher.flush().then(clear, () => {});
+      else clear();
+    }
     clearHandoffTimer(entry);
     setLease(entry, { role: held ? "writer" : "solo", notice });
     setState(entry, { ready: true, authoritative: true, readOnlyReason: null });
@@ -721,8 +755,18 @@ export function createWebDocSession(
     closing.set(entry.docId, done);
   }
 
-  /** `pagehide`: a held lock keeps the page out of bfcache (§4.3). */
+  /**
+   * `pagehide`: journals what each writer hasn't saved, synchronously,
+   * since the appends in flight die with the page (#479). Then releases:
+   * a held lock keeps the page out of bfcache (§4.3).
+   */
   function onPageHide(): void {
+    for (const entry of entries.values()) {
+      const batcher = entry.batcher;
+      const unsaved =
+        isWriter(entry) && !batcher?.isHalted && batcher?.unsaved();
+      if (unsaved) options.journal?.write(entry.docId, unsaved);
+    }
     for (const entry of entries.values()) {
       abortQueue(entry);
       const held = entry.held;

@@ -13,12 +13,17 @@ import type { DocHandle } from "@/lib/platform/doc-session";
 import type { DocStore } from "@/lib/platform/doc-store";
 import type { IdbDocStore } from "@/lib/platform/web/library/idb-doc-store";
 import {
+  createUnloadJournal,
+  type UnloadJournal,
+} from "@/lib/platform/web/library/unload-journal";
+import {
   createWebDocSession,
   type WebDocSession,
   type WebDocSessionTestHooks,
 } from "@/lib/platform/web/library/web-doc-session";
 import { docLockName } from "@/lib/platform/web/library/web-lease";
 import { createFakeLibrary } from "@/tests/helpers/fake-idb";
+import { memoryStorage } from "@/tests/helpers/memory-storage";
 import {
   FakeChannelHub,
   FakeLifecycle,
@@ -68,7 +73,12 @@ afterEach(async () => {
 
 function openTab(
   browser: Browser,
-  options: { locks?: boolean; visible?: boolean } = {},
+  options: {
+    locks?: boolean;
+    visible?: boolean;
+    journal?: UnloadJournal;
+    setTitle?: (doc: Y.Doc, title: string) => void;
+  } = {},
 ): Tab {
   const lifecycle = new FakeLifecycle();
   lifecycle.visible = options.visible ?? true;
@@ -93,6 +103,8 @@ function openTab(
     handoffTimeoutMs: 40,
     scheduleIdle: (fn) => setTimeout(fn, 0),
     testHooks: hooks,
+    journal: options.journal,
+    setTitle: options.setTitle,
   });
   sessions.push(session);
   return {
@@ -431,6 +443,91 @@ describe("web doc session: rename (G4)", () => {
       () => handle.doc.getText("title").toString() === "From the sidebar",
       "writer renamed",
     );
+  });
+});
+
+describe("web doc session: unload journal (#479)", () => {
+  const title = (handle: DocHandle) => handle.doc.getText("title").toString();
+  const setTitle = (doc: Y.Doc, value: string) => {
+    const text = doc.getText("title");
+    text.delete(0, text.length);
+    text.insert(0, value);
+  };
+
+  /** What storage holds of the "title" text. */
+  async function storedTitle(browser: Browser): Promise<string> {
+    const reader = browser.library.connect() as IdbDocStore;
+    const loaded = await reader.load("doc");
+    await reader.close("doc");
+    const doc = new Y.Doc();
+    if (loaded.snapshot) Y.applyUpdate(doc, loaded.snapshot);
+    for (const update of loaded.updates) Y.applyUpdate(doc, update);
+    return doc.getText("title").toString();
+  }
+
+  it("keeps a rename whose append the unloading page cut off", async () => {
+    const browser = await browserWithCleanup();
+    const storage = memoryStorage();
+    const page = () =>
+      openTab(browser, { journal: createUnloadJournal(storage), setTitle });
+    const a = page();
+    const editor = a.open();
+    await until(() => editor.getState().ready);
+    setTitle(editor.doc, "Draft");
+    await editor.flush();
+
+    // The sidebar renames; the page reloads before the append commits.
+    a.blockWrites();
+    void a.session.rename("doc", "Final");
+    await until(() => title(editor) === "Final", "renamed");
+    a.lifecycle.pageHide();
+    expect(await storedTitle(browser)).toBe("Draft");
+
+    // The reloaded page.
+    const b = page();
+    const reloaded = b.open();
+    await until(
+      () => reloaded.getState().ready && role(b) === "writer",
+      "writer",
+    );
+    expect(title(reloaded)).toBe("Final");
+    await reloaded.flush();
+    expect(await storedTitle(browser)).toBe("Final");
+    await until(() => storage.values.size === 0, "journal cleared");
+  });
+
+  it("journals nothing when every edit is saved", async () => {
+    const browser = await browserWithCleanup();
+    const storage = memoryStorage();
+    const a = openTab(browser, { journal: createUnloadJournal(storage) });
+    const handle = a.open();
+    await until(() => handle.getState().ready);
+    type(handle, "saved");
+    await handle.flush();
+    a.lifecycle.pageHide();
+    expect(storage.values.size).toBe(0);
+  });
+
+  it("drops an entry storage already has, and appends nothing", async () => {
+    const browser = await browserWithCleanup();
+    const storage = memoryStorage();
+    const a = openTab(browser, { journal: createUnloadJournal(storage) });
+    const first = a.open();
+    await until(() => first.getState().ready);
+    type(first, "x");
+    a.lifecycle.pageHide();
+    // The append committed after all.
+    await until(() => !a.session.hasUnsaved(), "saved");
+    expect(storage.values.size).toBe(1);
+    const rows = (await a.store.load("doc")).updates.length;
+
+    const b = openTab(browser, { journal: createUnloadJournal(storage) });
+    const second = b.open();
+    await until(() => second.getState().ready && role(b) === "writer");
+    expect(text(second)).toBe("x");
+    expect(storage.values.size).toBe(0);
+    await second.flush();
+    expect((await b.store.load("doc")).updates.length).toBe(rows);
   });
 });
 
