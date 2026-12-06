@@ -303,7 +303,8 @@ function bodyBlocks(doc: ProseMirrorNode) {
  * One remote change across the body's blocks: a split (Enter), a join
  * (Backspace at a block's start), a paste of two or three paragraphs, or a
  * deletion from one block into a later one (#523), with up to two text
- * edits, shuffled.
+ * edits, shuffled. A third of the documents hold two blocks with the same
+ * text.
  */
 function judgeBlocksCase(alphabet: string, seed: number): Judged {
   const rng = seededRng(seed * 11 + ALPHABETS.indexOf(alphabet as never));
@@ -315,6 +316,14 @@ function judgeBlocksCase(alphabet: string, seed: number): Judged {
       text = `${text.slice(0, at)}${randInt(rng, 0, 1) ? "|" : "@"}${text.slice(at)}`;
     }
     blocks.push(text);
+  }
+  // A third of the cases copy a block's text into another block (#527's
+  // review): upstream's recovery matches a block by its text. Its own
+  // generator, so the other cases stay as they were.
+  const copies = seededRng(seed * 13 + ALPHABETS.indexOf(alphabet as never));
+  if (randInt(copies, 0, 2) === 0) {
+    const copy = blocks[randInt(copies, 0, blocks.length - 1)];
+    blocks.splice(randInt(copies, 0, blocks.length), 0, copy);
   }
   const { a, b } = twoWindows(blocks.map(paragraph));
   if (randInt(rng, 0, 2) === 0) {
@@ -449,20 +458,20 @@ function judgeBlocksCase(alphabet: string, seed: number): Judged {
 /**
  * Misses at the default 60 seeds per alphabet for `judgeBlocksCase`, and
  * those outside every reading: a ratchet, as `MISSES`. Before #523 the
- * patch missed 26/16, 24/20, 29/22, 25/18 and 25/22. At 2,000 seeds per
- * alphabet (10,000 cases) #523 fixes 2,413 cases the patch missed before
- * and misses 119 it got right, 72 of them outside every reading: most where
- * the collaborator deleted a span holding the caret (Yjs's deletion point
- * was right; any letter's place in the span is as cheap) or repeated
- * letters let another place fit and Yjs's guess was right (Limits in the
- * upstream report).
+ * patch missed 27/19, 21/16, 28/23, 23/18 and 26/22. At 2,000 seeds per
+ * alphabet (10,000 cases, 3,107 with two blocks of the same text) #523
+ * fixes 2,443 cases the patch missed before and misses 127 it got right,
+ * 73 of them outside every reading: most where the collaborator deleted a
+ * span holding the caret (Yjs's deletion point was right; any letter's
+ * place in the span is as cheap) or repeated letters let another place fit
+ * and Yjs's guess was right (Limits in the upstream report).
  */
 const BLOCK_MISSES: Record<string, { misses: number; outside: number }> = {
-  a: { misses: 19, outside: 6 },
-  ab: { misses: 10, outside: 5 },
-  aab: { misses: 18, outside: 7 },
-  space: { misses: 12, outside: 4 },
-  quickbrown: { misses: 4, outside: 1 },
+  a: { misses: 18, outside: 7 },
+  ab: { misses: 13, outside: 5 },
+  aab: { misses: 14, outside: 5 },
+  space: { misses: 11, outside: 5 },
+  quickbrown: { misses: 5, outside: 1 },
 };
 
 describe("your caret through one remote change that splits or joins blocks", () => {
