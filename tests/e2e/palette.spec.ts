@@ -320,7 +320,7 @@ test.describe("action palette", () => {
    * `mounts()` counts the palette's DOM insertions (two per open under
    * `next dev`'s strict mode).
    */
-  async function slowOpen(page: Page) {
+  async function slowOpen(page: Page, before?: () => Promise<unknown>) {
     await page.addInitScript((selector: string) => {
       const w = window as Window & { __paletteMounts?: number };
       w.__paletteMounts = 0;
@@ -339,10 +339,11 @@ test.describe("action palette", () => {
     }, PALETTE);
     const palette = await holdChunk(page, CHUNK_MARKERS.palette);
     await openDoc(page);
-    const before = await html(page);
+    await before?.();
+    const start = await html(page);
     await page.keyboard.press("Alt+Slash");
     return {
-      before,
+      before: start,
       mounts: () =>
         page.evaluate(
           () =>
@@ -605,6 +606,138 @@ test.describe("action palette", () => {
     });
   }
 
+  /** Ends the Yjs undo step being typed, so the next edit is its own. */
+  const newUndoStep = (page: Page) =>
+    page.evaluate(() => {
+      const editor = (
+        window as unknown as {
+          __tiptap_editor?: {
+            state: {
+              plugins: {
+                key: string;
+                getState(state: unknown): {
+                  undoManager?: { stopCapturing(): void };
+                };
+              }[];
+            };
+          };
+        }
+      ).__tiptap_editor;
+      if (!editor) throw new Error("no editor");
+      const undo = editor.state.plugins.find((plugin) =>
+        plugin.key.startsWith("y-undo"),
+      );
+      undo?.getState(editor.state).undoManager?.stopCapturing();
+    });
+  /**
+   * An undo while a slow open holds "za": the undo rewrites the block, so
+   * the caret's old place is gone; "za" still goes back, at the restored
+   * caret, after the undo (from the keyboard too, so the same Mod+Z
+   * doesn't undo it again).
+   */
+  const UNDOES: { name: string; act: (page: Page) => Promise<unknown> }[] = [
+    {
+      name: "an undo from a command",
+      act: (page) =>
+        page.evaluate(() =>
+          (window as EditorCommands).__tiptap_editor?.commands.undo(),
+        ),
+    },
+    { name: "Mod+Z", act: (page) => page.keyboard.press("ControlOrMeta+z") },
+  ];
+  for (const { name, act } of UNDOES) {
+    test(`${name} gives what a slow open held back after undoing (#476)`, async ({
+      page,
+    }) => {
+      const open = await slowOpen(page, async () => {
+        await newUndoStep(page);
+        await page.keyboard.type(" more");
+        await newUndoStep(page);
+      });
+      await page.keyboard.type("za");
+      await act(page);
+      await expect.poll(() => html(page)).toMatch(/gamma deltaza</);
+      await open.land();
+      expect(await html(page)).not.toContain("more");
+      expect(await open.mounts()).toBe(0);
+    });
+  }
+
+  test("a cancel never replaces a selection with what was held (#476)", async ({
+    page,
+  }) => {
+    const open = await slowOpen(page, () => select(page, "beta"));
+    await page.keyboard.type("bo");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.type("X");
+    await open.land();
+    expect(await html(page)).toMatch(/alpha Xbetabo gamma delta</);
+    expect(await open.mounts()).toBe(0);
+  });
+
+  test("a failed load gives what was held back after a selection, kept (#476)", async ({
+    page,
+  }) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const restore = await interceptChunk(
+      page,
+      CHUNK_MARKERS.palette,
+      async (route) => {
+        await held;
+        await route.abort();
+      },
+    );
+    await openDoc(page);
+    await select(page, "beta");
+    const range = await selection(page);
+    await page.keyboard.press("Alt+Slash");
+    await page.keyboard.type("bo");
+    release();
+    await expect.poll(() => html(page)).toMatch(/alpha betabo gamma/);
+    // "beta" is still the selection, so a format applies to it as meant.
+    expect(await selection(page)).toEqual(range);
+    await restore();
+  });
+
+  test("↑, ↓, Page Up and Page Down wait for the list and keep the open (#476)", async ({
+    page,
+  }) => {
+    const search = page.getByPlaceholder("Search actions…");
+    const open = await slowOpen(page);
+    await page.keyboard.type("bol");
+    for (const key of ["ArrowDown", "ArrowUp", "PageDown", "PageUp"]) {
+      await page.keyboard.press(key);
+    }
+    await page.keyboard.type("d");
+    expect(await html(page)).toBe(open.before);
+    await open.land();
+    await expect(search).toHaveValue("bold", {
+      timeout: PALETTE_FIRST_OPEN_MS,
+    });
+    expect(await html(page)).toBe(open.before);
+  });
+
+  test("a tab switch gives what a slow open held back to the document left (#476)", async ({
+    page,
+  }) => {
+    const open = await slowOpen(page);
+    await page.keyboard.type("za");
+    await page
+      .locator('.tab-bar-tab-wrapper[data-tab-id="playground"]')
+      .click();
+    await open.land();
+    await page
+      .locator(
+        '.tab-bar-tab-wrapper[data-tab-id]:not([data-tab-id="playground"])',
+      )
+      .click();
+    await expect.poll(() => html(page)).toMatch(/gamma deltaza</);
+    expect(await open.mounts()).toBe(0);
+  });
+
   test("Esc drops a slow open with what it held (#476)", async ({ page }) => {
     const open = await slowOpen(page);
     await page.keyboard.type("za");
@@ -635,16 +768,37 @@ test.describe("action palette", () => {
     expect(await open.mounts()).toBe(0);
   });
 
+  /** Well under the pill's own 2.5 s: it goes because the wait ended. */
+  const PILL_GONE_MS = 1_000;
   test("a slow open says it is opening, once (#476)", async ({ page }) => {
     const open = await slowOpen(page);
     await page.keyboard.type("bo");
     await expect(
       page.getByRole("status").getByText("Opening actions…"),
     ).toBeAttached();
+    await expect(page.locator("[data-status-pill]")).toContainText(
+      "Opening actions…",
+    );
     await open.land();
     await expect(page.getByPlaceholder("Search actions…")).toHaveValue("bo", {
       timeout: PALETTE_FIRST_OPEN_MS,
     });
+    // Its moment has passed: the pill goes with the wait.
+    await expect(
+      page.locator("[data-status-pill]", { hasText: "Opening actions…" }),
+    ).toHaveCount(0, { timeout: PILL_GONE_MS });
+  });
+
+  test("Esc takes the opening pill with the open (#476)", async ({ page }) => {
+    const open = await slowOpen(page);
+    await expect(page.locator("[data-status-pill]")).toContainText(
+      "Opening actions…",
+    );
+    await page.keyboard.press("Escape");
+    await expect(
+      page.locator("[data-status-pill]", { hasText: "Opening actions…" }),
+    ).toHaveCount(0, { timeout: PILL_GONE_MS });
+    await open.land();
   });
 
   test("a failed slow open gives what it held back to the document (#476)", async ({
