@@ -14,12 +14,14 @@ since the previous tag.
 #### Changed
 
 - **Tests:** the first open of the "/" menu and the keyboard shortcut
-  sheet waits up to 15 s (`LAZY_CHUNK_TIMEOUT_MS` in
-  `tests/e2e/helpers/lazy-chunk.ts`) instead of Playwright's 5 s. `next
-  dev` compiles a lazy chunk on its first request; after batch 8's timings
-  moved these specs into another shard, that compile ran past 5 s on CI
-  and failed #526's merge queue run and #527, while the same tests had
-  passed in 9 to 10 s. A production build ships the chunks prebuilt.
+  sheet in a page waits up to 15 s (`LAZY_CHUNK_TIMEOUT_MS` in
+  `tests/e2e/helpers/lazy-chunk.ts`) instead of Playwright's 5 s. Under
+  `next dev` on CI every new page fetches the lazy chunk again from a dev
+  server busy with the other workers' pages; that open usually took 1.3 to
+  4.5 s and, after batch 8's timings re-packed the shards, ran past 5 s in
+  #526's merge queue run and #527's CI. The review found no product bug:
+  ⌘/ and "/" wait for the chunk and open when it lands, and production
+  serves it prebuilt.
   Nothing to deploy.
 
 ### Changed: batch 8 lands #520, #519 and #521 on batch 7

@@ -62,6 +62,10 @@ type EditorWindow = Window & {
 
 const menu = (page: Page) => page.locator(MENU);
 
+/** The menu is open: its lazy chunk may still be on its way (see the helper). */
+const expectMenuOpen = (page: Page) =>
+  expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+
 /** Waits for the menu's 100 ms fade (axe reads colours mid-fade). */
 const settled = (page: Page) =>
   page.evaluate(() => {
@@ -271,7 +275,7 @@ test.describe("slash menu", () => {
   }) => {
     await openDoc(page);
     await typeAtEnd(page, "/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await expect(options(page).first()).toHaveText(/^Text/);
     // Under the "/", left-aligned with it. ProseMirror's coordinates: a
     // collapsed DOM range measures 0×0 at the origin in WebKit.
@@ -315,7 +319,7 @@ test.describe("slash menu", () => {
   }) => {
     await openDoc(page);
     await typeAtEnd(page, "/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     // A bare "/" has no active row until an arrow.
     await expect(editorDom(page)).not.toHaveAttribute(
       "aria-activedescendant",
@@ -360,7 +364,7 @@ test.describe("slash menu", () => {
     test.skip(browserName !== "chromium", "CDP only (caret keys)");
     await openDoc(page);
     await typeAtEnd(page, "ab /");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     const count = await options(page).count();
     const caret = await caretBlock(page);
 
@@ -433,7 +437,7 @@ test.describe("slash menu", () => {
   }) => {
     await openDoc(page);
     await typeAtEnd(page, "/quo");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
     expect(await caretBlock(page)).toEqual({
@@ -575,7 +579,7 @@ test.describe("slash menu", () => {
     await typeAtEnd(page, "one two");
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
     await page.keyboard.type("/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await expect(ghost(page)).toBeHidden();
     await expect(footerTip(page)).toHaveText("Type to filter");
   });
@@ -620,7 +624,7 @@ test.describe("slash menu", () => {
       };
       ed.view.dispatch(tr.setSelection(Selection.create(tr.doc, from)));
     });
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await expect(ghost(page)).toBeHidden();
   });
 
@@ -629,7 +633,7 @@ test.describe("slash menu", () => {
   }) => {
     await openDoc(page);
     await typeAtEnd(page, "/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     expect((await menu(page).boundingBox())?.width).toBe(320);
     await expect(footerTip(page)).toHaveText("↑ ↓ to move · ↵ to insert");
     await page.keyboard.press("ArrowDown");
@@ -688,7 +692,7 @@ test.describe("slash menu", () => {
     // Each block takes its own direction (P2.13): Persian makes this one
     // right to left, whatever the interface's direction.
     await typeAtEnd(page, "سلام /");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     const caretX = await page.evaluate(() => {
       const view = window.__tiptap_editor?.view;
       return view ? view.coordsAtPos(view.state.selection.from - 1).left : null;
@@ -708,7 +712,7 @@ test.describe("slash menu", () => {
   }) => {
     await openDoc(page);
     await typeAtEnd(page, "and /");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.keyboard.press("Enter");
     await expect(menu(page)).toHaveCount(0);
     expect(await caretBlock(page)).toMatchObject({
@@ -732,7 +736,7 @@ test.describe("slash menu", () => {
     await typeAtEnd(page, "");
     for (const query of ["/b", " /c"]) {
       await page.keyboard.type(query);
-      await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+      await expectMenuOpen(page);
       const headings = await page
         .locator(`${MENU} [role="group"]`)
         .evaluateAll((groups) =>
@@ -817,7 +821,7 @@ test.describe("slash menu", () => {
 
     formatter.release();
     await formatter.restore();
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await expect(status).toHaveText(/^Block menu, \d+ options\.$/);
     expect(early).toEqual([]);
   });
@@ -852,7 +856,7 @@ test.describe("slash menu", () => {
   test("read-only while open closes the menu", async ({ page }) => {
     await openDoc(page);
     await typeAtEnd(page, "/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.evaluate(() =>
       (window as EditorWindow).__tiptap_editor?.setEditable(false),
     );
@@ -903,7 +907,7 @@ test.describe("slash menu", () => {
       wrapper.scrollTop -= pad - 40;
     });
     await page.keyboard.type(" /");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     const caret = await page.evaluate(() => {
       const rect = window.getSelection()?.getRangeAt(0).getBoundingClientRect();
       return rect ? { top: rect.top, bottom: rect.bottom } : null;
@@ -942,7 +946,7 @@ test.describe("slash menu", () => {
       await openDoc(pageA, docId);
       await openDoc(pageB, docId);
       await typeAtEnd(pageA, "/hea");
-      await expect(menu(pageA)).toBeVisible();
+      await expectMenuOpen(pageA);
       await expect(editorDom(pageB)).toContainText("/hea");
       // B selects the "/" and deletes it.
       await pageB.evaluate(() => {
@@ -988,7 +992,7 @@ test.describe("slash menu", () => {
       await setTheme(page, theme);
       await openDoc(page);
       await typeAtEnd(page, "/");
-      await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+      await expectMenuOpen(page);
       await expectMenuAxeClean(page);
       if (SCREENS) await shot(page, `${SCREENS}/open-1440-${theme}.png`);
       await page.keyboard.type("h");
@@ -1009,7 +1013,7 @@ test.describe("slash menu", () => {
     await page.emulateMedia({ forcedColors: "active" });
     await openDoc(page);
     await typeAtEnd(page, "/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.keyboard.press("ArrowDown");
     const active = options(page).first();
     await expect(active).toHaveAttribute("aria-selected", "true");
@@ -1115,7 +1119,7 @@ test.describe("the + on an empty line", () => {
     await expect(plus(page)).toBeVisible();
     const depth = await undoDepth(page);
     await plus(page).click();
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await expect(ghost(page)).toBeVisible();
     expect(await editorFocused(page)).toBe(true);
     expect(await caretBlock(page)).toMatchObject({ text: "/", offset: 1 });
@@ -1145,7 +1149,7 @@ test.describe("the + on an empty line", () => {
     await expect(plus(page)).toBeVisible();
     const depth = await undoDepth(page);
     await plus(page).click();
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
     await expect(footerTip(page)).toHaveText(/Heading 2/);
     await page.keyboard.press("Enter");
@@ -1184,7 +1188,7 @@ test.describe("the + on an empty line", () => {
     ).toBeLessThanOrEqual(1);
     // Onto the + itself: it stays, and a click opens the menu there.
     await plus(page).click();
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     expect(await caretBlock(page)).toMatchObject({ text: "/", offset: 1 });
   });
 
@@ -1228,7 +1232,7 @@ test.describe("the + on an empty line", () => {
     await page.waitForTimeout(600);
     const depth = await undoDepth(page);
     await page.keyboard.type("/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.keyboard.press("Escape");
     expect(await caretBlock(page)).toMatchObject({ text: "/", offset: 1 });
     await page.keyboard.press(`${getPlaywrightModifierKey()}+z`);
@@ -1251,7 +1255,7 @@ test.describe("the + on an empty line", () => {
       await expect(plus(pageA)).toBeVisible();
       const depth = await undoDepth(pageA);
       await plus(pageA).click();
-      await expect(menu(pageA)).toBeVisible();
+      await expectMenuOpen(pageA);
       await expect(editorDom(pageB)).toContainText("/");
       // B adds a paragraph right after the title, above A's line.
       await pageB.evaluate(() => {
@@ -1271,7 +1275,7 @@ test.describe("the + on an empty line", () => {
         });
       });
       await expect(editorDom(pageA)).toContainText("remote line");
-      await expect(menu(pageA)).toBeVisible();
+      await expectMenuOpen(pageA);
       await pageA.keyboard.press("Escape");
       await expect(menu(pageA)).toHaveCount(0);
       expect(await caretBlock(pageA)).toMatchObject({
@@ -1339,7 +1343,7 @@ test.describe("the + on an empty line", () => {
     await emptyLine(page);
     await expect(plus(page)).toBeVisible();
     await plus(page).click();
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.keyboard.type("h2");
     await expect(options(page).first()).toHaveText(/Heading 2/);
     await page.keyboard.press("Enter");
@@ -1358,7 +1362,7 @@ test.describe("the + on an empty line", () => {
     await expect(plus(page)).toBeVisible();
     const depth = await undoDepth(page);
     await plus(page).click();
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.keyboard.type("quo");
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
@@ -1424,7 +1428,7 @@ test.describe("slash menu on touch", () => {
         vv.dispatchEvent(new Event("resize"));
       });
       await typeAtEnd(page, "/");
-      await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+      await expectMenuOpen(page);
       const heights = await options(page).evaluateAll((rows) =>
         rows.map((row) => row.getBoundingClientRect().height),
       );
@@ -1519,7 +1523,7 @@ async function insertAndDiagramShots(page: Page, suffix: string) {
   await shotQuery(page, "/ta", `table-${suffix}`);
   await shotQuery(page, " /dia", `diagrams-${suffix}`);
   await page.keyboard.type(" /");
-  await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+  await expectMenuOpen(page);
   // ↑ from the first row wraps to the last: the list's end.
   await page.keyboard.press("ArrowUp");
   await shot(page, `${SCREENS}/list-end-${suffix}.png`);
@@ -1572,7 +1576,7 @@ test.describe("slash menu design-review screenshots", () => {
       await openDoc(page);
       await fillToBottom(page, 40);
       await page.keyboard.type(" /");
-      await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+      await expectMenuOpen(page);
       await shot(page, `${SCREENS}/edge-1440-${theme}.png`);
       await page.keyboard.type("zzz");
       await expect(menu(page).getByText("No matching blocks")).toBeVisible();
@@ -1612,7 +1616,7 @@ test.describe("slash menu design-review screenshots on touch", () => {
       await standInKeyboard(page);
       await fillToBottom(page, 30);
       await page.keyboard.type(" /");
-      await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+      await expectMenuOpen(page);
       await expectClearOfBar(page);
       await shot(page, `${SCREENS}/edge-375-${theme}.png`);
       await page.keyboard.type("zzz");
@@ -1647,7 +1651,7 @@ test.describe("RTL rows", () => {
       document.documentElement.setAttribute("dir", "rtl"),
     );
     await typeAtEnd(page, "/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     const row = options(page).filter({ hasText: "Heading 2" }).first();
     const boxes = await row.evaluate((el) => {
       // The key cap around the left-to-right hint text.
@@ -1689,7 +1693,7 @@ test.describe("slash budget", () => {
     await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.press("Enter");
     await page.keyboard.type("/");
-    await expect(menu(page)).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
+    await expectMenuOpen(page);
     await page.waitForLoadState("networkidle");
     await Promise.all(pending);
     // The chunk that renders the menu ("No matching blocks" survives

@@ -80,7 +80,9 @@ test.describe("Keyboard shortcut sheet", () => {
     await expect(input).toBeFocused(paletteFocus);
     await input.fill("keyboard shortcuts");
     await page.getByRole("option", { name: /Keyboard shortcuts/ }).click();
-    await expect(page.locator(SHEET)).toBeVisible();
+    await expect(page.locator(SHEET)).toBeVisible({
+      timeout: LAZY_CHUNK_TIMEOUT_MS,
+    });
   });
 
   test("dark, phone width and no serious axe findings", async ({ page }) => {
