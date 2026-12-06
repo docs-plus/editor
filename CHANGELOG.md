@@ -9,6 +9,43 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: task-list checkboxes show again (#501)
+
+#### Fixed
+
+- **Task-list checkboxes were invisible in every editor** (the sandbox, My
+  documents and desktop) since the Tiptap 3.33.0 update (2026-11-08), not
+  only since 3.35.1 as #500 first thought. Tiptap's task item now hides the
+  span inside the checkbox label with an inline style and keeps the
+  checkbox's accessible label text there. Our styles drew the box and tick
+  on that span, and the real input is invisible, so nothing showed.
+- The box and tick are now drawn on the label (`::before` and `::after`),
+  keyed on the item's `data-checked`, with the same size, colours, dark mode
+  and right-to-left side as before, centred on the task's first line at
+  every text size (the old offset sat the box about 5 px low in classic).
+  A read-only editor still never toggles a task, and shows no pointer.
+- Only the box takes a press. The invisible input lies over it, so Tiptap
+  cancels its mousedown: in Firefox, a press in a right-to-left task list
+  otherwise moved the selection and the click never reached the label. A
+  press in the gap before the text or above the box places the caret like
+  text instead of toggling (Firefox and WebKit also moved the caret
+  there). On touch the target grows to 24 px wide and up to 24 px tall,
+  never past one line.
+- Done tasks stay apart from open ones in forced colours (a Highlight box
+  with a HighlightText tick) and in print (the box's fill and tick print
+  without background graphics). Increased contrast gives the open box the
+  page's border colour (3:1 or better) and a 3 px focus ring.
+- `tests/e2e/task-list.spec.ts` checks each of these, plus the accessible
+  label and the focus ring, and passes in Chromium, Firefox and WebKit (now
+  in the hand-run `webkit` project too). The Linux Chromium visual
+  baselines were made while the boxes were missing; they now include them.
+- Editor chunk group +274 B gz in both builds and library group +1 B, both
+  recorded in the ledgers.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Changed: a Hocus that ignores sync checks is told in one round trip (#494)
 
 #### Changed
