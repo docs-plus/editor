@@ -8,6 +8,8 @@ import { t } from "@/lib/i18n/t-core";
 import { CloseIcon } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
+import { isolateText } from "./isolate-text";
+
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
@@ -117,18 +119,25 @@ function DialogFooter({
   );
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
+function DialogTitle({
+  className,
+  children,
+  ...props
+}: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn("text-base leading-none font-medium", className)}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </DialogPrimitive.Title>
   );
 }
 
 function DialogDescription({
   className,
+  children,
   ...props
 }: DialogPrimitive.Description.Props) {
   return (
@@ -139,7 +148,9 @@ function DialogDescription({
         className,
       )}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </DialogPrimitive.Description>
   );
 }
 

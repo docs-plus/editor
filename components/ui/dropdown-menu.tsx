@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { DropdownMenu, DropdownMenuTrigger } from "./dropdown-menu-trigger";
+import { isolateText } from "./isolate-text";
 
 function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
   return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />;
@@ -74,6 +75,7 @@ function DropdownMenuGroup({ ...props }: MenuPrimitive.Group.Props) {
 function DropdownMenuLabel({
   className,
   inset,
+  children,
   ...props
 }: MenuPrimitive.GroupLabel.Props & {
   inset?: boolean;
@@ -87,7 +89,9 @@ function DropdownMenuLabel({
         className,
       )}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </MenuPrimitive.GroupLabel>
   );
 }
 
@@ -95,6 +99,7 @@ function DropdownMenuItem({
   className,
   inset,
   variant = "default",
+  children,
   ...props
 }: MenuPrimitive.Item.Props & {
   inset?: boolean;
@@ -110,7 +115,9 @@ function DropdownMenuItem({
         className,
       )}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </MenuPrimitive.Item>
   );
 }
 
@@ -172,7 +179,7 @@ function DropdownMenuSubTrigger({
       )}
       {...props}
     >
-      {children}
+      {isolateText(children)}
       <ChevronRightIcon
         data-submenu-side={side}
         className={cn("ms-auto", side === "left" && "rotate-180")}
@@ -255,7 +262,7 @@ function DropdownMenuCheckboxItem({
           <CheckIcon />
         </MenuPrimitive.CheckboxItemIndicator>
       </span>
-      {children}
+      {isolateText(children)}
     </MenuPrimitive.CheckboxItem>
   );
 }
@@ -295,7 +302,7 @@ function DropdownMenuRadioItem({
           <CheckIcon />
         </MenuPrimitive.RadioItemIndicator>
       </span>
-      {children}
+      {isolateText(children)}
     </MenuPrimitive.RadioItem>
   );
 }
@@ -321,6 +328,7 @@ function DropdownMenuSeparator({
  */
 function DropdownMenuReason({
   className,
+  children,
   ...props
 }: React.ComponentProps<"span">) {
   return (
@@ -332,7 +340,9 @@ function DropdownMenuReason({
         className,
       )}
       {...props}
-    />
+    >
+      {isolateText(children)}
+    </span>
   );
 }
 
