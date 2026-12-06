@@ -169,8 +169,11 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   `deploy/production.env`. Clean builds on `main` at 92cbe06: the library
  *   and comments on 122,720 B (the budget), production's flags 122,799 B.
  *   From here CI measures this fence with production's flags.
+ * - Task-list checkboxes drawn on the label (#501): +2 B, the editor's list
+ *   CSS the library's group shares. Clean builds with production's flags on
+ *   `main` at 1207a20: 122,799 → 122,801 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_657;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
