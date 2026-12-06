@@ -9,6 +9,35 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: Hocus fills the ragged tables windows show, read from the editor's schema (#450)
+
+#### Fixed
+
+- **Hocus and windows could disagree about which tables a document
+  shows.** Hocus's load-time fill (#423) read tables with checks of its
+  own, not the editor's content rules. y-tiptap drops any node whose
+  children don't fit, with everything in it. On hand-written Yjs:
+  - **A table windows lock stayed locked.** A big table above was dropped
+    in every window (a cell holding only a `listItem`, a `hardBreak` or a
+    paragraph in a paragraph; the table in a top-level paragraph), so the
+    table below kept its spans, but Hocus counted the dropped table's spans
+    and never filled it. Empty texts in a table's rows stopped Hocus too.
+  - **Hocus filled a table windows show whole.** A cell windows drop made
+    the rows look short: 1,000 cells were added, an extra column of empty
+    cells once windows deleted the cell.
+  - An unknown element, or text with an unknown mark, now drops only
+    itself, as in windows, not its whole row or table.
+- Hocus now decides with the editor's schema (`lib/table-fill-shown.ts`):
+  one linear walk over each top-level block that holds a table. Only a
+  table windows show as Yjs holds it is filled; one they show in part
+  spends the span budget and is left to their schema repair.
+
+#### Deploy
+
+- Nothing to do. Hocus loads the editor's schema (about 12 MB of memory
+  and 20 ms) with the first loaded document that holds a table, only with
+  `HOCUS_TABLE_FILL_ON_LOAD` on.
+
 ### Fixed: a large ragged table no longer makes the editor read-only (#423)
 
 #### Fixed
