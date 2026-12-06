@@ -25,9 +25,9 @@ import * as offline from "@/lib/offline";
 import { forgetSentClocks } from "@/lib/offline/sent-record";
 import { withClientVersion } from "@/lib/schema-version";
 import { HOLD_TIMEOUT_MS } from "@/lib/sync/held-deletes";
-import { parseSyncChecked } from "@/lib/sync/sync-check";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { dropEchoes, dropIncoming } from "@/tests/helpers/socket-taps";
 import {
   createTempDbPath,
   type SpawnedHocus,
@@ -157,18 +157,6 @@ function holdIncoming(socket: {
   return () => {
     socket.emit = emit;
     for (const args of held.splice(0)) emit("message", ...args);
-  };
-}
-
-/** Drops what `socket` receives until the returned restore: frames lost with it. */
-function dropIncoming(socket: {
-  emit: (event: string, ...args: unknown[]) => unknown;
-}) {
-  const emit = socket.emit.bind(socket);
-  socket.emit = (event: string, ...args: unknown[]) =>
-    event === "message" ? undefined : emit(event, ...args);
-  return () => {
-    socket.emit = emit;
   };
 }
 
@@ -1436,35 +1424,6 @@ describe("held deletes against a real Hocus (#434 review)", () => {
     TIMEOUT_MS,
   );
 });
-
-/**
- * Drops the sync-check echoes `socket` receives, as from a Hocus older
- * than #428, which ignores checks. Returns the restore.
- */
-function dropEchoes(socket: {
-  emit: (event: string, ...args: unknown[]) => unknown;
-}) {
-  const emit = socket.emit.bind(socket);
-  const isEcho = (data: unknown) => {
-    try {
-      const decoder = decoding.createDecoder(
-        new Uint8Array(data as ArrayBuffer),
-      );
-      decoding.readVarString(decoder);
-      if (decoding.readVarUint(decoder) !== 5) return false;
-      return parseSyncChecked(decoding.readVarString(decoder)) !== null;
-    } catch {
-      return false;
-    }
-  };
-  socket.emit = (event: string, ...args: unknown[]) =>
-    event === "message" && isEcho((args[0] as MessageEvent).data)
-      ? undefined
-      : emit(event, ...args);
-  return () => {
-    socket.emit = emit;
-  };
-}
 
 /** The session's waits for an echo, `factor` times shorter. */
 function shortWaits(factor: number) {
