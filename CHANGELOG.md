@@ -9,6 +9,42 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: your caret follows a collaborator's edits on both sides of it (#496)
+
+#### Fixed
+
+- **A collaborator's change that edited text on both sides of your caret
+  and added or deleted a hard break or smart chip in your paragraph put
+  your next keystroke in the wrong place**: with your caret after `quick`
+  in `quickbrown`, one change (offline edits arriving together) that
+  typed `XY` at the start, a break after `qu` and `Z` before `wn` gave
+  `XYqu⏎!ickbroZwn`; it now gives `XYqu⏎ick!broZwn`. The y-tiptap patch
+  maps the caret's (and a selection's) offset through a diff of the
+  paragraph's letters and inline nodes before and after the change, in
+  as many places as the change edited, and keeps it where the edits that
+  add and remove the fewest letters put it (`mapThroughEdit`, replacing
+  #493's one-region `placeByTextOffset`).
+- **The cases #493 made worse than before are fixed**: a caret before a
+  break or chip whose Yjs anchor was rewritten, or at the start of a
+  rewritten text, read as lost and fell back to a worse guess. Every offset
+  is now checked against the change's cheapest readings first. On a 25,000-
+  case fuzz judged against where the collaborator really edited, 1,827
+  cases that #493 got wrong are right and 40 it got right are wrong: in
+  each, the collaborator typed and deleted the same letter around the caret
+  in one change, which no client can tell from the cheaper edit (pinned as
+  a known limit). Upstream has the same bug; the report is updated in
+  `docs/upstream/y-tiptap-hard-break-caret.md`.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 590 B gz with production's
+flags and 595 B in the default build (y-tiptap's sync plugin is eager),
+measured with clean builds on `main` at 646240c and recorded in the D23
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 27,963 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,894 → 7,889 B. The library chunk
+group grows 1 B with production's flags (123,273 → 123,274 B), so
+`LIBRARY_CHUNK_LEDGER_BYTES` is 102,129 → 102,130 B.
+
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 
 #### Changed

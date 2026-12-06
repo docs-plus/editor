@@ -4,8 +4,8 @@ Ready to file against `@tiptap/y-tiptap` (seen on 3.3.1; the three files
 involved are identical on `ueberdosis/tiptap` `main` as of 2026-12-04,
 `packages/y-tiptap`). Not filed yet. TinyDocy carries the fix in its
 y-tiptap patch (`patches/@tiptap%2Fy-tiptap@3.3.1.patch`,
-`placeByTextOffset`, #470); drop that hunk when a release fixes it
-(`tests/unit/ci/tiptap-patches.test.ts` names its marker).
+`mapThroughEdit`, #470, #496); drop that hunk when a release fixes it
+(`tests/unit/ci/tiptap-patches.test.ts` names its markers).
 
 ---
 
@@ -135,43 +135,59 @@ at 9 plus `XY` at 3 with the caret at the end gives `qui!XYckbrow|n`.
 ## Proposed fix
 
 Before the recovery, handle a position whose text block had inline nodes
-added or deleted:
+added, deleted or moved in its text:
 
-1. Map the position's offset in the block's **text** (inline nodes left
-   out) through the block's text edit, if there is one. Find the edit from
-   both ends, because repeated letters can put it anywhere between the two
-   readings. Keep Yjs's offset when one reading agrees with it and the
-   item its relative position is anchored to survived: the letter before
-   the position, else the inline node after it, else the first item ever
-   in its text (or its block, after a node at the block's end). Otherwise
-   use the offset every reading agrees on. Otherwise leave the position to
-   the recovery.
+1. Read the block before and after the change as tokens, one per
+   position: a letter, or an inline node by its type.
+2. Of all the ways to turn the old tokens into the new ones by adding and
+   removing tokens, count only the cheapest: the fewest letters, and among
+   those the fewest inline nodes (a letter weighs more than all the nodes
+   together). The edits can be in as many places as the change has, so a
+   collaborator's offline edits on both sides of the caret, arriving in
+   one update, are followed too. Each cheapest edit puts the position at
+   one offset in the new block.
+3. Repeated letters (`aaaa`, `abab`) can let an edit slide along them, so
+   several offsets can fit, and no client can tell which letter the
+   collaborator typed or deleted there. Of the offsets that fit, take the
+   first of:
+   - the text's own reading (inline nodes left out): the position keeps
+     its offset in the text when the text before it is unchanged, else
+     moves with the text's length when the text after it is unchanged
+     (Yjs's offset in the text first, while the item its relative position
+     is anchored to survived and it is one of those two); there it keeps
+     its side of the inline nodes, or Yjs's side where a node was added or
+     deleted at that offset;
+   - Yjs's offset, while its anchor survived;
+   - the recovery's result;
+   - Yjs's offset.
+
+   When none fits, keep the edits between the longest common start and
+   end of the tokens, and take the offset they give nearest the
+   recovery's (else Yjs's).
 
    The anchor check matters because writing the block can re-create the
    letter: a node added or deleted next to it can split, merge or empty
    its `Y.XmlText`. Yjs then resolves to the other side of the node, one
-   place off, and that offset can match the wrong reading. In
-   `aaaaaaaaaa` with the caret at 2, one change that adds a break at 3 and
-   appends `a` would otherwise give `aaa|!aaaaaaaa` instead of
-   `aa!a|aaaaaaaa`.
-2. Place the position at that text offset. Unless a node was added or
-   deleted at exactly that offset, keep it on the same side of the inline
-   nodes there, which for hard breaks is the line it is on. Where one was,
-   either side is acceptable, and Yjs's is kept.
-3. Do this only when the recovery finds no block, or finds the one Yjs
+   place off. The text's reading and the recovery come before Yjs's offset
+   because inside a run of one letter Yjs's offset follows the
+   collaborator's own diff (which puts typed letters at the end of the
+   common prefix), not where they typed.
+4. Do this only when the recovery finds no block, or finds the one Yjs
    resolved to. When it finds another block, nothing changes, so moved,
    split and retyped blocks keep upstream's handling.
 
-Two properties keep the change small:
+Three properties keep the change small and its cost bounded:
 
 - If the block is the same node, no remote change touched it. The function
   returns before doing any work, so the common case of remote edits
-  elsewhere allocates nothing.
-- Otherwise it makes two passes over the block's children and compares
-  the inline nodes with their text offsets. The mapping runs only when
-  they differ: a node was added or deleted, or text typed before a node
-  moved it in the text. A block with no inline nodes before or after the
-  change never gets past the compare.
+  elsewhere allocates nothing. A block with no inline nodes before or
+  after the change returns after a walk over its children.
+- Otherwise it builds the two token arrays and compares the inline nodes
+  with their text offsets. The mapping runs only when they differ: a node
+  was added or deleted, or text typed before a node moved it in the text.
+- Each comparison strips the common start and end first and fills a table
+  only for the span between, of at most 65,536 cells (`MAX_EDIT_CELLS`);
+  a larger changed span leaves the position to the recovery.
 
 The recovery's own result is computed at most once and passed to
 `isMisresolvedAfterStructuralChange` through an optional parameter.
@@ -179,92 +195,182 @@ The recovery's own result is computed at most once and passed to
 `src/lib/utils/positions/restoreRelativeSelection.ts`:
 
 ```ts
-/**
- * A text block's text (text nodes only), its other inline nodes as text
- * offset and type, and the offset of block position `offset` in its text.
- */
-const inlineLayout = (block: PModel.Node, offset: number) => {
+const NODE = 0x10000
+
+/** One token per position: a letter's code unit, or NODE plus a number per inline node type. */
+const inlineTokens = (block: PModel.Node, types: Map<PModel.NodeType, number>) => {
+  const tokens = new Int32Array(block.content.size)
   let pos = 0
-  let text = ''
-  let textOffset = 0
-  const nodes: string[] = []
+  let leaves = true
   block.forEach(child => {
-    if (pos < offset) {
-      textOffset = text.length + (child.isText ? Math.min(child.nodeSize, offset - pos) : 0)
-    }
     if (child.isText) {
-      text += child.text
+      for (let i = 0; i < child.text!.length; i++) tokens[pos + i] = child.text!.charCodeAt(i)
+    } else if (child.nodeSize === 1) {
+      let token = types.get(child.type)
+      if (token === undefined) types.set(child.type, (token = NODE + types.size))
+      tokens[pos] = token
     } else {
-      nodes.push(`${text.length}:${child.type.name}`)
+      leaves = false
     }
     pos += child.nodeSize
   })
-  return { text, textOffset, nodes: nodes.join(' ') }
+  return leaves ? tokens : null
 }
 
-/** The first and last block positions at `target` in a text block's text. */
-const positionsAtTextOffset = (block: PModel.Node, target: number) => {
-  let first = target === 0 ? 0 : -1
+const hasInlineNodes = (block: PModel.Node) => {
+  for (let i = 0; i < block.childCount; i++) if (!block.child(i).isText) return true
+  return false
+}
+
+/** The same inline nodes at the same offsets in the text. */
+const sameInlineNodes = (prev: Int32Array, next: Int32Array) => {
+  let i = 0
+  let j = 0
+  for (;;) {
+    while (i < prev.length && prev[i] < NODE) i++
+    while (j < next.length && next[j] < NODE) j++
+    if (i === prev.length || j === next.length) return i === prev.length && j === next.length
+    if (prev[i] !== next[j] || i !== j) return false
+    i++
+    j++
+  }
+}
+
+const MAX_EDIT_CELLS = 1 << 16
+
+/**
+ * The least cost of turning prev[from, to) into each next[nextFrom, j) (or,
+ * backward, into each next[j, nextTo)), indexed by j - nextFrom.
+ */
+const editCosts = (
+  prev: Int32Array, from: number, to: number,
+  next: Int32Array, nextFrom: number, nextTo: number,
+  weight: number, backward: boolean,
+) => {
+  const cols = nextTo - nextFrom
+  const cost = (token: number) => (token >= NODE ? 1 : weight)
+  const at = (j: number) => next[backward ? nextTo - 1 - j : nextFrom + j]
+  const row = new Float64Array(cols + 1)
+  for (let j = 1; j <= cols; j++) row[j] = row[j - 1] + cost(at(j - 1))
+  for (let i = 0; i < to - from; i++) {
+    const token = prev[backward ? to - 1 - i : from + i]
+    const removed = cost(token)
+    let diagonal = row[0]
+    row[0] += removed
+    for (let j = 1; j <= cols; j++) {
+      const above = row[j]
+      row[j] = Math.min(above + removed, row[j - 1] + cost(at(j - 1)), token === at(j - 1) ? diagonal : Infinity)
+      diagonal = above
+    }
+  }
+  return backward ? row.reverse() : row
+}
+
+/** The least cost of turning prev[from, to) into next[nextFrom, nextTo); Infinity when too large. */
+const editCost = (
+  prev: Int32Array, from: number, to: number,
+  next: Int32Array, nextFrom: number, nextTo: number, weight: number,
+) => {
+  while (from < to && nextFrom < nextTo && prev[from] === next[nextFrom]) { from++; nextFrom++ }
+  while (from < to && nextFrom < nextTo && prev[to - 1] === next[nextTo - 1]) { to--; nextTo-- }
+  if ((to - from + 1) * (nextTo - nextFrom + 1) > MAX_EDIT_CELLS) return Infinity
+  return editCosts(prev, from, to, next, nextFrom, nextTo, weight, false)[nextTo - nextFrom]
+}
+
+/** Letters shared from the start (or, back, the end), at most limit; inline nodes skipped. */
+const commonLetters = (prev: Int32Array, next: Int32Array, limit: number, back: boolean) => {
+  const step = back ? -1 : 1
+  let i = back ? prev.length - 1 : 0
+  let j = back ? next.length - 1 : 0
+  let count = 0
+  for (;;) {
+    while (prev[i] >= NODE) i += step
+    while (next[j] >= NODE) j += step
+    if (count === limit || prev[i] === undefined || prev[i] !== next[j]) return count
+    count++
+    i += step
+    j += step
+  }
+}
+
+/** The positions just after the t-th letter, and after the inline nodes there. */
+const afterLetters = (tokens: Int32Array, t: number) => {
+  let first = 0
+  for (let letters = 0; letters < t; first++) if (tokens[first] < NODE) letters++
   let last = first
-  let pos = 0
-  let text = 0
-  block.forEach(child => {
-    if (child.isText) {
-      if (text < target && target <= text + child.nodeSize) {
-        first = last = pos + target - text
-      }
-      text += child.nodeSize
-    }
-    pos += child.nodeSize
-    if (!child.isText && text === target && first !== -1) {
-      last = pos
-    }
-  })
+  while (last < tokens.length && tokens[last] >= NODE) last++
   return [first, last] as const
 }
 
-/**
- * The offset in the new text of offset `t` in the old text, given Yjs's
- * offset `y` (-1 when Yjs lost the position's letter). The texts differ by
- * at most one edit, found from either end: Yjs's offset when one placement
- * agrees with it, else the one every placement agrees on, else null.
- */
-const mapTextOffset = (oldText: string, newText: string, t: number, y: number) => {
-  if (oldText === newText) {
-    return t
-  }
-  const min = Math.min(oldText.length, newText.length)
-  const same = (i: number, j: number) => oldText.charCodeAt(i) === newText.charCodeAt(j)
-  const fromEnd = (i: number) => same(oldText.length - 1 - i, newText.length - 1 - i)
+/** The text's own reading (step 3's first item); -1 when the text changed on both sides. */
+const textReading = (prev: Int32Array, next: Int32Array, at: number, y: number, kept: boolean) => {
+  let letters = 0
+  let t = 0
+  for (let i = 0; i < prev.length; i++) if (prev[i] < NODE) { letters++; if (i < at) t++ }
+  let nextLetters = 0
+  let yt = 0
+  for (let j = 0; j < next.length; j++) if (next[j] < NODE) { nextLetters++; if (j < y) yt++ }
+  const min = Math.min(letters, nextLetters)
+  const shift = nextLetters - letters
+  const prefix = commonLetters(prev, next, min, false)
+  const suffix = commonLetters(prev, next, min, true)
+  const target =
+    prefix === letters && shift === 0 ? t
+    : kept && ((yt === t && t <= prefix) || (yt === t + shift && t >= letters - suffix)) ? yt
+    : t <= Math.min(prefix, min - suffix) ? t
+    : t >= letters - Math.min(suffix, min - prefix) ? t + shift
+    : -1
+  if (target < 0) return -1
+  const [oldFirst, oldLast] = afterLetters(prev, t)
+  const [first, last] = afterLetters(next, target)
+  if (yt === target && last - first !== oldLast - oldFirst) return y
+  return Math.min(first + at - oldFirst, last)
+}
+
+/** Where block offset `at` goes through the change (steps 2 and 3); -1 when too large to compare. */
+const mapThroughEdit = (
+  prev: Int32Array, next: Int32Array, at: number,
+  y: number, kept: boolean, recovered: number,
+) => {
+  const n = prev.length
+  const m = next.length
+  let weight = 1
+  for (let i = 0; i < n; i++) if (prev[i] >= NODE) weight++
+  for (let j = 0; j < m; j++) if (next[j] >= NODE) weight++
+  const least = editCost(prev, 0, n, next, 0, m, weight)
+  if (least === Infinity) return -1
+  const fits = (to: number) =>
+    to >= 0 && to <= m &&
+    editCost(prev, 0, at, next, 0, to, weight) + editCost(prev, at, n, next, to, m, weight) === least
+  const read = textReading(prev, next, at, y, kept)
+  if (fits(read)) return read
+  if (kept && fits(y)) return y
+  if (fits(recovered)) return recovered
+  if (fits(y)) return y
   let prefix = 0
-  while (prefix < min && same(prefix, prefix)) prefix++
-  let suffixAfterPrefix = 0
-  while (suffixAfterPrefix < min - prefix && fromEnd(suffixAfterPrefix)) suffixAfterPrefix++
+  while (prefix < n && prefix < m && prev[prefix] === next[prefix]) prefix++
   let suffix = 0
-  while (suffix < min && fromEnd(suffix)) suffix++
-  let prefixBeforeSuffix = 0
-  while (prefixBeforeSuffix < min - suffix && same(prefixBeforeSuffix, prefixBeforeSuffix)) {
-    prefixBeforeSuffix++
+  while (suffix < n - prefix && suffix < m - prefix && prev[n - 1 - suffix] === next[m - 1 - suffix]) suffix++
+  if (at < prefix) return at
+  if (at > n - suffix) return at + m - n
+  if ((n - prefix - suffix + 1) * (m - prefix - suffix + 1) > MAX_EDIT_CELLS) return -1
+  const before = editCosts(prev, prefix, at, next, prefix, m - suffix, weight, false)
+  const after = editCosts(prev, at, n - suffix, next, prefix, m - suffix, weight, true)
+  const guess = (recovered >= 0 ? recovered : y) - prefix
+  let found = 0
+  for (let j = 1; j < before.length; j++) {
+    const cost = before[j] + after[j]
+    const best = before[found] + after[found]
+    if (cost < best || (cost === best && Math.abs(j - guess) < Math.abs(found - guess))) found = j
   }
-  const shift = newText.length - oldText.length
-  if ((y === t && t <= prefix) || (y === t + shift && t >= oldText.length - suffix)) {
-    return y
-  }
-  if (t <= prefixBeforeSuffix) {
-    return t
-  }
-  if (t >= oldText.length - suffixAfterPrefix) {
-    return t + shift
-  }
-  return null
+  return prefix + found
 }
 
 /**
- * Whether the item a relative position is anchored to survived the change,
- * so that Yjs's offset is exact: the letter before the position, else the
- * inline node after it, else the first item ever in its text (or in its
- * block, after a node at the block's end). A deleted node or first item
- * reads as lost although Yjs may still be right (see Limits).
+ * Whether the item a relative position is anchored to survived the change:
+ * the letter before the position, else the inline node after it, else the
+ * first item ever in its text (or in its block, after a node at the block's
+ * end).
  */
 const relativePositionKept = (ydoc: Y.Doc, relPos: Y.RelativePosition) => {
   try {
@@ -282,44 +388,21 @@ const relativePositionKept = (ydoc: Y.Doc, relPos: Y.RelativePosition) => {
   }
 }
 
-/** The block's inline nodes changed or moved: its layouts and the mapped offset, else null. */
-const inlineNodesMoved = (
-  newDoc: PModel.Node,
-  oldDoc: PModel.Node,
-  oldAbs: number,
-  resolved: number,
-  kept: () => boolean,
-) => {
+const inlineNodesMoved = (newDoc: PModel.Node, oldDoc: PModel.Node, oldAbs: number, resolved: number) => {
   const $old = oldDoc.resolve(oldAbs)
   const $new = newDoc.resolve(resolved)
-  if ($old.parent === $new.parent || !$old.parent.isTextblock || !$new.parent.isTextblock) {
+  if (
+    $old.parent === $new.parent ||
+    !$old.parent.isTextblock ||
+    !$new.parent.isTextblock ||
+    (!hasInlineNodes($old.parent) && !hasInlineNodes($new.parent))
+  ) {
     return null
   }
-  const before = inlineLayout($old.parent, $old.parentOffset)
-  const after = inlineLayout($new.parent, $new.parentOffset)
-  if (before.nodes === after.nodes) {
-    return null
-  }
-  const target = mapTextOffset(
-    before.text,
-    after.text,
-    before.textOffset,
-    kept() ? after.textOffset : -1,
-  )
-  return target === null ? null : { $old, $new, before, after, target }
-}
-
-/** The mapped text offset, on the same side of the inline nodes there. */
-const placeByTextOffset = (
-  { $old, $new, before, after, target }: NonNullable<ReturnType<typeof inlineNodesMoved>>,
-  resolved: number,
-) => {
-  const [oldFirst, oldLast] = positionsAtTextOffset($old.parent, before.textOffset)
-  const [first, last] = positionsAtTextOffset($new.parent, target)
-  if (after.textOffset === target && last - first !== oldLast - oldFirst) {
-    return resolved
-  }
-  return $new.start() + Math.min(first + $old.parentOffset - oldFirst, last)
+  const types = new Map<PModel.NodeType, number>()
+  const prev = inlineTokens($old.parent, types)
+  const next = inlineTokens($new.parent, types)
+  return prev === null || next === null || sameInlineNodes(prev, next) ? null : { $old, $new, prev, next }
 }
 
 const recoverSelectionEndpoint = (
@@ -333,11 +416,16 @@ const recoverSelectionEndpoint = (
     return resolved
   }
   let expected: number | null | undefined
-  const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved, kept)
+  const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved)
   if (moved !== null) {
     expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs)
-    if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) {
-      return placeByTextOffset(moved, resolved!)
+    const $expected = expected === null ? null : newDoc.resolve(expected)
+    if ($expected === null || $expected.start() === moved.$new.start()) {
+      const offset = mapThroughEdit(
+        moved.prev, moved.next, moved.$old.parentOffset,
+        moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset,
+      )
+      if (offset >= 0) return moved.$new.start() + offset
     }
   }
   const misresolved =
@@ -376,19 +464,27 @@ call when it is given.
 
 Notes:
 
-- When a node is inserted exactly at the caret, the caret keeps its text
-  offset, and Yjs decides which side of the new node it lands on. That
-  matches what happens when a collaborator types at the caret.
-- The cost is two passes over the children of the caret's block whenever
-  a remote change touched that block, including a collaborator typing in
-  it. When the inline nodes changed or moved, it adds a text compare, a
-  Yjs item lookup and the existing
+- When a node is inserted exactly at the caret, either side fits, and the
+  text's reading keeps Yjs's side. That matches what happens when a
+  collaborator types at the caret.
+- Whatever the inputs, the result is the offset one of the cheapest edits
+  gives (checked against the full table on random token pairs), so a
+  caret never lands where no reading of the change puts it, except when a
+  collaborator's change is not one of its cheapest readings (see Limits).
+- The cost is a walk over the children of the caret's block whenever a
+  remote change touched that block, including a collaborator typing in
+  it; a block without inline nodes stops there. When the inline nodes
+  changed or moved, it builds two token arrays, reads the text (a few
+  passes over the tokens) and checks at most four offsets against the
+  least edit cost, each comparison filling a table only for the changed
+  span (one row for a typed letter), plus the existing
   `findAbsolutePositionAfterStructuralChange` call (made once now). A
   collapsed caret does this once, not once per end. On a 5,000-character
-  paragraph with 100 breaks, with a collaborator typing before the caret,
-  restoring a selection end takes 15–30 µs longer than on 3.3.1 (42–46 µs
-  there); typing after the caret adds about 7 µs, and a paragraph without
-  inline nodes nothing measurable.
+  paragraph with 100 breaks, the mapping takes about 20 µs per remote
+  keystroke typed before the caret. Applying that whole keystroke to the
+  window takes 150–170 µs (135–140 µs typed after the caret), against
+  95–130 µs with a mapping that follows only one text edit; a paragraph
+  without inline nodes costs the same as before (about 17 µs).
 - We ran `main`'s `undo-selection`, `nested-selection` and
   `concurrent-block-start` tests against 3.3.1 under Bun with happy-dom.
   Some of them fail on 3.3.1 itself in that setup. The same tests pass and
@@ -396,70 +492,59 @@ Notes:
 
 ## Limits
 
-These cases are left as upstream handles them:
-
-- **Separate text edits on both sides of the caret in the same change as
-  the node.** The caret falls inside the span between the edits, so no
-  single edit explains it. It goes to the recovery, which can still be
-  off. For example, a break at 2, `XY` at 0 and `Z` at 8, with the caret
-  at 5, gives `XYqu|!ickbroZwn` (3.3.1 gives the same). Mapping through a
-  real text diff would cover it. Tracked as docs-plus/editor#496.
-- **Text added at the caret's own text offset on the far side of a node
-  next to the caret, or text deleted between a node and the caret.** The
-  text can't tell the two sides apart, so Yjs decides, as it does for a
-  node added at the caret, while its anchor survived (see the next limit
-  when it didn't).
-- **An edit in a run of one letter, when Yjs lost the letter the caret
-  follows.** In `aaaa` an edit reads as before or after the caret alike,
-  and no client can tell which letter the collaborator changed. The
-  position goes to the recovery, which restores the old block offset.
-  With a node added before the caret, that can pick the reading the
-  collaborator didn't make. For example, `aaaaaaaaaa` with the caret at 6,
-  and one change that adds a break at 0 and deletes the `a` after the
-  caret, gives `|aaaaa^aaaa` (`^` the caret) instead of `|aaaaaa^aaa`.
-  3.3.1 gives the same. Where Yjs kept the letter, its offset breaks the
-  tie. That follows the collaborator's Yjs diff, which can place the edit
-  in another letter of the run than the one they typed at.
-- **Cases now worse than 3.3.1.** A small share: in an independent fuzz
-  of 25,000 single remote changes (five alphabets, some documents edited
-  first, some range selections), the patch fixes 8,754 cases 3.3.1 gets
-  wrong and breaks 122 it gets right, about 0.5%, 28 of them outside every
-  reading of the change. The anchor check reads Yjs's position as lost
-  where it is not, and the fallback is not always the recovery:
-  - A caret just before an inline node is anchored to that node, so
-    deleting the node reads as lost, although Yjs still resolves it right.
-  - A caret at a text's start checks the text's first item ever: an old
-    deleted letter, the letter after the caret deleted by the
-    collaborator's write of the block, or a text emptied in place all read
-    as lost.
-  - With Yjs's offset ignored, an insert at exactly the caret's text
-    offset always reads as after the caret (`t <= prefixBeforeSuffix`)
-    instead of going to the recovery, blind to the nodes.
-
-  Examples (one remote change; `^` the caret, 3.3.1 in brackets):
-  `|ba|b`, caret 1, the second break deleted and `aa` typed at 0 gives
-  `^aa|bab` (`aa|^bab`); `ba@|aabba`, caret 3, the break deleted and `ab`
-  typed at 2 gives `ba^ab@aabba` (`baab@^aabba`); `|aaab|aa`, caret 1, the
-  second break deleted and `ab` typed at 0 gives `^ab|aaabaa`
-  (`ab|^aaabaa`). Telling "moved by the write" from "deleted" needs the
-  caret's neighbouring item IDs taken when the selection is stored, or the
-  transaction's delete set. Tracked as docs-plus/editor#496.
+- **A collaborator who retypes a letter around the caret.** When one
+  change both adds and deletes the same letter next to the caret (two
+  `a`s deleted after it and one typed before it), what they did is not
+  one of the change's cheapest readings, and the caret follows one of
+  those. For example, `aa@aaa` with the caret at 4, and one change that
+  deletes the chip, the two `a`s after the caret and types an `a` at the
+  start, gives `aa^aa` (`^` the caret) instead of `aaaa^`. Upstream's
+  recovery (the old block offset) happens to get some of these right.
+- **Repeated letters or nodes.** In `aaaa` an edit reads as before or
+  after the caret alike (as does deleting one of two chips around a
+  letter, or typing `w` next to a `w`), and no client can tell which one
+  the collaborator changed. The caret takes the text's reading, then
+  Yjs's (while its anchor survived), then the recovery's, so it can land
+  on the reading the collaborator didn't make. For example, `aaaaaaaaaa` with the
+  caret at 6, and one change that adds a break at 0 and deletes the `a`
+  after the caret, gives `|aaaaa^aaaa` instead of `|aaaaaa^aaa`. 3.3.1
+  gives the same.
+- **A changed span over 65,536 cells** (`MAX_EDIT_CELLS`, about 256
+  characters changed on both sides of a longer span) is left to the
+  recovery, as upstream does.
 
 ## Downstream
 
 TinyDocy (docs.plus) ships this as part of its `bun patch` of 3.3.1, with
 two-editor unit tests that cover hard breaks and an inline atom node, the
 caret before and after the node, deletes, several nodes, text edited in
-the same change, ties in a run of one letter, a range selection, nested
-blocks, a moved block, and the three cases above as known limits. A
-200-seed fuzz checks that the caret keeps its
-offset in the text and its side of the nodes there. A second fuzz runs one
-remote change (a node added or deleted, plus text added or deleted
-anywhere) over the letters `a`, `ab` and `quickbrown`. Wherever the text
-places the caret, that fuzz checks the caret against every reading of the
-change. A Playwright test covers two browser windows.
+the same change on one or both sides of the caret, ties in a run of one
+letter, a range selection, nested blocks, a moved block, and the first
+limit above. A 200-seed fuzz checks that the caret keeps its offset in
+the text and its side of the nodes there. A judge fuzz runs one remote
+change (0–2 nodes added or deleted, plus text added or deleted in up to
+three places, some documents edited first so their Yjs texts are split
+or emptied, carets and ranges) over the letters `a`, `ab`, `aab`, a space
+and `quickbrown`, and checks each end against where the collaborator
+really edited. A Playwright test covers two browser windows.
 
-At 3,000 seeds per alphabet, 3.3.1 misplaces the caret in about a third of
-these cases. The patch fixes nearly all of them. That fuzz starts from
-fresh documents and skips ties, and finds nothing worse than 3.3.1; the
-wider fuzz above finds 122 of 25,000 (the last limit).
+Over 5,000 seeds per alphabet, judged against where the collaborator
+really edited (ProseMirror's mapping of their steps, either side of an
+insert at the caret):
+
+| Letters | Cases | 3.3.1 wrong | Patch wrong | Fixed | Worse | Worse, outside every reading of the edits |
+|---|---:|---:|---:|---:|---:|---:|
+| `a` | 5,000 | 2,911 | 1,516 | 1,470 | 75 | 7 |
+| `ab` | 5,000 | 2,140 | 658 | 1,520 | 38 | 6 |
+| `aab` | 5,000 | 2,196 | 694 | 1,545 | 43 | 4 |
+| space | 5,000 | 2,843 | 1,519 | 1,399 | 75 | 12 |
+| `quickbrown` | 5,000 | 2,167 | 240 | 1,937 | 10 | 0 |
+| **Total** | **25,000** | **12,257** | **4,627** | **7,871** | **241** | **29** |
+
+3.3.1's answer is outside every reading of the collaborator's edits in
+8,598 cases; the patch's in 535. Most of the patch's remaining misses
+are ties (in `aaaa`, which `a` was typed is unknowable), where it is
+always one of the cheapest readings. Of the 427 selection ends in the
+241 worse cases, 219 are such ties where 3.3.1's old offset happened to
+pick the one the collaborator made, and 208 are the retyped letters of
+the first limit.
