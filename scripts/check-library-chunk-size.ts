@@ -117,8 +117,14 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   library on: base `integrate/wave4-f1` at 056e507 and batch F part 2
  *   (#349, #354, #376, #381's click fix) both measure 119,697 B. No PR
  *   in the batch records a line; the ledger stays 98,562 B.
+ * - Comments in My documents: +117 B. `OpenDocument` passes the document's
+ *   lineage (`IdbDocumentIndex.lineageOf`) as `{ kind: "library", role:
+ *   "owner" }` comments; the mount itself is the editor chunk's, already
+ *   built with `NEXT_PUBLIC_COMMENTS=on`. Clean builds with the library and
+ *   comments on: `main` at dd1bf8f 119,927 B (already 221 B over the
+ *   budget, from PRs with no line), this branch 120,044 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 98_562;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 98_679;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
