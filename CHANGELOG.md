@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: typing before a slow palette load stays in the document (#476)
+### Fixed: typing before a slow palette load stays in the document (#492)
 
 #### Fixed
 
