@@ -472,8 +472,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   is Hocus's, not in the group. Clean builds, no flags, on `main` at
  *   99531a3 (after #436): +30,413 → +32,320 B (408,301 → 410,208 B gz).
  *   16,453 + 1,907 = 18,360.
+ * - Linear table map (#431, `t3/table-findwidth-linear`): +21 B.
+ *   `patches/prosemirror-tables@1.8.5.patch` (prosemirror-tables is eager:
+ *   the table extension) makes `findWidth` keep a running sum of the
+ *   columns rowspans carry into each row instead of rescanning every
+ *   earlier row: an edit inside a table under a 14,000-row rowspan took
+ *   about 1 s. Clean builds, no flags, on `main` at dd1bf8f: +32,320 →
+ *   +32,341 B (410,208 → 410,229 B gz). 18,360 + 21 = 18,381.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 18_360;
+export const EDITOR_CHUNK_LEDGER_BYTES = 18_381;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
