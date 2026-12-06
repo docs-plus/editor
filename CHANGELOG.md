@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: X posts in My documents show as link cards (#PR)
+### Fixed: X posts in My documents show as link cards (#474)
 
 #### Fixed
 
