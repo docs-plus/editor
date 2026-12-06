@@ -78,6 +78,9 @@ since the previous tag.
   host change. The first deploy turns My documents on for every visitor.
 - Icons already on iOS Home Screens won't update: people who added the
   sandbox keep the amber icon until they remove it and add it again.
+- Returning visitors may see the amber tab icon for a while: Next links
+  `favicon.ico` under the amber file's content hash, so a browser that
+  cached it under that URL keeps it until it revalidates.
 - `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus` already covers this origin.
 
 ### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)

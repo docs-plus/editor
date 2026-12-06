@@ -62,8 +62,9 @@ export default function PrivacyPage() {
         <p>
           <a href={LIBRARY_HREF}>My documents</a> is different: the documents,
           folders, tags and images you keep there are stored only in this
-          browser, on this device (IndexedDB). They are not sent to our server
-          or to anyone else. My documents opens no connection to our server, and
+          browser, on this device (IndexedDB). My documents never sends them to
+          our server or to anyone else: it only loads its own pages and code
+          from our server, which logs those requests like any other visit.
           Google Analytics never loads there. Images and media embedded from
           other websites still load from those websites (see Embedded media
           below).
@@ -82,8 +83,11 @@ export default function PrivacyPage() {
         </p>
         <p>
           For now My documents is served from the same address as the sandbox,
-          tiny.docs.plus. It will move to an address of its own; documents a
-          browser keeps for one address are not visible at another.
+          tiny.docs.plus. Until it moves to an address of its own, scripts on
+          the sandbox&apos;s pages at this address (including Google Analytics,
+          if you allow it, and embedded posts) could technically read what it
+          stores in this browser; we don&apos;t use them to. Documents a browser
+          keeps for one address are not visible at another.
         </p>
 
         <h2 id="shared-documents">Shared documents</h2>
@@ -106,16 +110,17 @@ export default function PrivacyPage() {
           and colour you chose (never checked against anything), when you wrote
           it and the text it is about. Your browser keeps a random key so your
           comments in one document carry the same author id, which is different
-          in every document. You can delete your own comments.
+          in every document. You can delete your own comments; a deleted reply
+          leaves a marker with its author and time.
         </p>
         <p>
           A shared document ends when the person who shared it stops sharing, or{" "}
           {PRIVACY_RETENTION.shareExpiryDays} days after its last edit. When it
           ends, its link stops working and its text and comments are deleted
-          from the server, and its images within two days. An expired document
-          is deleted the next time anyone uses its link. Our server&apos;s
-          database, shared documents included, is backed up daily and backups
-          are kept for {PRIVACY_RETENTION.backupDays} days.
+          from the server, and its images within three days. An expired document
+          stays on the server until someone next uses its link, which deletes
+          it. Our server&apos;s database, shared documents included, is backed
+          up daily and backups are kept for {PRIVACY_RETENTION.backupDays} days.
         </p>
         <p>
           When a document is shared, the server keeps a keyed hash of the
