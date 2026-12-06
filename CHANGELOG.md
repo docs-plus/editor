@@ -123,6 +123,136 @@ since the previous tag.
     is purged or isn't in the library; **Delete my library** removes them
     all.
 
+### Fixed: the daily purge ends expired shares (#471)
+
+#### Fixed
+
+- **An expired share stayed on the server until its link was next used.**
+  Only a connection ended a share past its expiry, so one nobody opened
+  again kept its document and comments for good. The daily `editor-purge`
+  run (`PURGE_MODE=on`) now ends every expired share after the retention
+  purge and before the asset sweep (`endExpiredShares` in
+  `lib/sharing/share-store.ts`): it deletes the document, tombstones its
+  name and unlinks its images, exactly as a connection would, with reason
+  `expired`. Hocus closes any open connection within
+  `SHARE_ENDED_POLL_SECONDS`.
+- Each share ends in its own `IMMEDIATE` transaction whose `UPDATE`
+  re-checks the expiry against the row as it is then, so a share edited or
+  first saved after the run listed it is never ended. A share that finds
+  the write lock taken is retried (`withBusyRetry`, as the asset sweep
+  does); one that stays busy is skipped (`busyIds`) and the rest still end.
+- A failed document purge no longer stops the run: it logs
+  `retention_purge_failed`, then share expiry and the asset sweep still run,
+  and the run exits 1. A failed backup still stops everything.
+- The privacy page now says a shared document is deleted 30 days after its
+  last edit "(within a day)".
+
+#### Deploy
+
+- No host change. The first `on` run after this deploy ends every share
+  already past its expiry and logs them as `share_expiry_completed`
+  (`endedCount`, `endedIds`, `busyCount`, `busyIds`); a dry run lists them
+  under `shareExpiry`. `share_expiry_failed` or `retention_purge_failed`
+  means the run exits 1; the next run retries. The deploy runbook's
+  `PURGE_MODE` table lists every event.
+
+### Deploy: My documents on in production, on tiny.docs.plus (#460)
+
+#### Added
+
+- **My documents is on in production** (`NEXT_PUBLIC_LIBRARY=1` in
+  `deploy/production.env`; owner decision, 2026-12-06): the personal
+  library stored in this browser, at `https://tiny.docs.plus/library`,
+  with the sandbox's Public chip and My documents link. It is served on
+  the sandbox's own origin until `LIBRARY_HOST` (D11) exists: the owner
+  accepted the shared-origin risk of web library design W-D8 (§5.5), so
+  the file also sets `LIBRARY_ALLOW_SHARED_ORIGIN=1`, which `next build`
+  needs to allow a library without `LIBRARY_HOST`. Share images stay
+  read-only (`HOCUS_ASSETS=readonly`).
+- **The sandbox's grey icons and "TinyDocy Sandbox" name** ship with the
+  flag (brand design §2.3, v8). With `NEXT_PUBLIC_LIBRARY=1` the web build
+  rewrites `/favicon.ico` and `/icon.svg` to grey icons drawn at build time
+  (`app/tab-icons/[id]`), the Apple touch icon and the sandbox manifest's
+  icons draw the grey plate, and the sandbox manifest and Home Screen title
+  are "TinyDocy Sandbox", with the `short_name` "Sandbox" (Android cuts
+  longer labels; the manifest `id` stays `/`). My documents keeps
+  amber: its page links `/tab-icons/amber.*` and an amber Apple touch icon,
+  and its manifest uses new `library-*` icon ids. The grey favicon lightens
+  in dark mode (not in the spec; for the design review). The grey icons
+  revalidate on every use (`public, max-age=0, must-revalidate`, as on
+  `main`), never with a static route's year-long `s-maxage`. The desktop
+  export and flag-off builds are unchanged.
+- **`/privacy` gains `#my-documents` and `#shared-documents`**, written from
+  what the code does: library documents stay in this browser and reach no
+  server; shared documents are stored on the server unencrypted, readable
+  by link holders, end when their sharer stops sharing or 30 days after
+  their last edit; comments, the report path, IP hashing, backups and how to
+  delete data. The sandbox section gets `#sandbox`. The owner still has to
+  read this copy (the privacy draft's approval is pending).
+
+#### Fixed
+
+- **Links to My documents no longer point at `my.tiny.docs.plus`**, which
+  has no DNS yet: the sandbox intro and `/download` use `LIBRARY_HREF`, the
+  library's own origin when `LIBRARY_HOST` gives it one
+  (`NEXT_PUBLIC_LIBRARY_ORIGIN`), else `/library` on this site.
+  `NEXT_PUBLIC_LIBRARY_SITE_URL` is gone.
+- **The purge never writes a new `db-first.sqlite`.** The one kept forever
+  is production's from 2026-11-22, before shared documents existed; a run
+  that finds it missing writes only a dated copy (kept 14 days), so no
+  permanent backup can hold shares. `/privacy` now says so.
+- **An ended share's images go in the next daily sweep**:
+  `ASSET_UNREFERENCED_GRACE_HOURS` defaults to 23, not 24, so a run a day
+  later is always past it and `/privacy`'s "within three days" holds.
+
+#### Known gaps
+
+- **Nothing shipped creates a live share yet.** Web sharing from the library
+  (W10) isn't built, and the desktop app's sharing is off unless
+  `TINYDOCY_SHARING=1`; `/s/` links work for shares made by other clients.
+- **My documents' editor doesn't mount comments** yet, so
+  `NEXT_PUBLIC_COMMENTS=on` reaches live shares only.
+- The daily database backups hold shares for 14 days.
+- **Moving to `LIBRARY_HOST` later strands what browsers stored here:** the
+  sandbox's `/library` then redirects, so nothing can open the old copies.
+  Plan a migration first (deploy runbook, "Production feature flags").
+- On the shared origin the library page also lists the root's grey
+  `favicon.ico` (Next always lists it first), before its amber icons.
+
+#### Bundle
+
+- With the library on, the sandbox's editor chunk group grows 4,170 B gz in
+  production's build (17 chunks instead of 12: the library route is the
+  editor's second importer; no library code enters the group). Recorded in
+  the D23 ledger (`EDITOR_CHUNK_LEDGER_BYTES` 19,466 → 23,636); CI's
+  flag-off build is unchanged.
+
+#### Deploy
+
+- The flag takes effect in the build of the deploy that merges this; no
+  host change. The first deploy turns My documents on for every visitor.
+- Icons already on iOS Home Screens won't update: people who added the
+  sandbox keep the amber icon until they remove it and add it again.
+- Returning visitors may see the amber tab icon for a while: Next links
+  `favicon.ico` under the amber file's content hash, so a browser that
+  cached it under that URL keeps it until it revalidates.
+- `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus` already covers this origin.
+
+### Fixed: Copy to My documents could open no consent dialog (#477)
+
+#### Fixed
+
+- **A sandbox document copied to My documents sometimes never asked for
+  consent:** the new library window showed nothing. The effect that starts
+  `receiveCopy` (`components/library-web/library-root.tsx`) re-ran when the
+  lazy images host arrived and replaced the `library` object; its cleanup
+  cut `window.opener`, so the rerun had no sandbox to listen to and the
+  copy arrived unheard. It now depends only on whether the library is open,
+  so it runs once per window. In `library-copy.spec`, the consent test and
+  "Cancel stores nothing" each failed 7 of 12 runs against a production
+  build; with the fix, the whole spec passed 32 of 32. No editor chunk
+  change.
+
 ### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
 
 #### Fixed

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { sandboxAppName } from "./helpers/sandbox-name";
 
 /** Server HTML only: what crawlers and no-JS visitors receive. */
 async function fetchHtml(page: import("@playwright/test").Page, path: string) {
@@ -64,7 +65,9 @@ test.describe("SEO surfaces", () => {
     expect(llmsText).toContain("Public sandbox");
 
     const manifest = await page.request.get("/manifest.webmanifest");
-    expect((await manifest.json()).name).toBe("TinyDocy");
+    expect((await manifest.json()).name).toBe(
+      await sandboxAppName(page.request),
+    );
 
     const icon = await page.request.get("/icon.svg");
     expect(icon.headers()["content-type"]).toContain("image/svg+xml");

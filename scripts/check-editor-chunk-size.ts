@@ -500,8 +500,20 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   on `main` at c2eb0be: +32,320 → +32,697 B (410,208 → 410,585 B gz);
  *   again on `main` at 44183df (after `integrate/2026-12-06-batch`):
  *   +33,426 → +33,803 B (411,314 → 411,691 B gz). 19,466 + 377 = 19,843.
+ * - My documents on in production (`NEXT_PUBLIC_LIBRARY=1` in the
+ *   tracked production flags, W4's flag-on line): +4,170 B. No library code
+ *   enters the group: the library route becomes the editor's second
+ *   importer, so Turbopack cuts the group into 17 chunks instead of 12
+ *   (the rest is per-chunk gzip overhead); the design's estimate was about
+ *   680 B. Clean builds with production's flags, the library off then on,
+ *   on this branch rebased onto `main` at 44183df: +36,473 → +40,643 B
+ *   (414,361 → 418,531 B gz). CI's flag-off build doesn't carry it. With
+ *   production's flags the group was already over the fence before this
+ *   line (by 1,723 B: comments, presence and the other flags production
+ *   turned on recorded none). 19,466 + 4,170 = 23,636; sits on #481's
+ *   line (`integrate/2026-12-06-batch-3`): 19,843 + 4,170 = 24,013.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 19_843;
+export const EDITOR_CHUNK_LEDGER_BYTES = 24_013;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

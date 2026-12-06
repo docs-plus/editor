@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { sandboxAppName } from "./helpers/sandbox-name";
 
 /** Runs against `make dev` (chromium project): manifest, icons, head tags. */
 
@@ -111,8 +112,9 @@ test.describe("theme-color and iOS metadata", () => {
 
   test("head carries the web-app tags", async ({ page }) => {
     const html = await (await page.request.get("/")).text();
+    const name = await sandboxAppName(page.request);
     expect(html).toContain(
-      '<meta name="apple-mobile-web-app-title" content="TinyDocy"',
+      `<meta name="apple-mobile-web-app-title" content="${name}"`,
     );
     expect(html).toContain(
       '<meta name="apple-mobile-web-app-status-bar-style" content="default"',

@@ -15,9 +15,9 @@ export async function GET(
 ) {
   const { id } = await params;
   if (!isPwaIconId(id)) return new Response("Not found", { status: 404 });
-  const { size, variant } = PWA_ICONS[id];
-  return new ImageResponse(<BrandMark size={size} variant={variant} />, {
-    width: size,
-    height: size,
-  });
+  const { size, variant, palette } = PWA_ICONS[id];
+  return new ImageResponse(
+    <BrandMark size={size} variant={variant} palette={palette} />,
+    { width: size, height: size },
+  );
 }

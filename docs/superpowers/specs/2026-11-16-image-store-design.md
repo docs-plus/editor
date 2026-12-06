@@ -339,7 +339,7 @@ Cross-user dedupe that the client can observe lets an attacker test whether a kn
 | `ASSET_UPLOADS_PER_IP_AT_ONCE` | 4 | Uploads one address runs at once (the desktop sends 2) |
 | `ASSET_GETS_PER_IP_MINUTE` | 600 | Separate from the WS throttle. **Asset traffic never feeds Hocuspocus Throttle bans** (K4). |
 | `ASSET_DOWNLOAD_BYTES_PER_IP_HOUR` | 1 GiB | Per /64 |
-| `ASSET_UNREFERENCED_GRACE_HOURS` | 24 | Sweep (§4.6) |
+| `ASSET_UNREFERENCED_GRACE_HOURS` | 23 (24 until #460: a daily run started a few seconds early then waited a day more) | Sweep (§4.6) |
 
 `/api/info` gains `maxAssetBytes`, `maxShareAssetBytes`, `maxShareAssets` and `assetTypes`, so the client can pre-check before it shares.
 

@@ -9,7 +9,7 @@ import { formatBytes } from "@/lib/download-detect";
 import {
   DOWNLOAD_HEADLINE,
   DOWNLOAD_SUBHEAD,
-  LIBRARY_SITE_URL,
+  LIBRARY_HREF,
   LIBRARY_TO_DESKTOP,
   PRIVACY_PROMISE,
   PRODUCT_OPERATING_SYSTEMS,
@@ -73,7 +73,7 @@ function Hero({ release }: { release: DesktopRelease | null }) {
       <p className="dl-sub">{DOWNLOAD_SUBHEAD}</p>
       {release ? (
         <>
-          <DownloadHero release={release} libraryUrl={LIBRARY_SITE_URL} />
+          <DownloadHero release={release} libraryUrl={LIBRARY_HREF} />
           <p className="dl-meta">
             {isBeta(release) ? <span className="dl-badge">Beta</span> : null}
             <span>Version {release.version}</span>
@@ -85,8 +85,8 @@ function Hero({ release }: { release: DesktopRelease | null }) {
       ) : (
         <p className="dl-soon">
           {"The desktop app isn't out yet. Until then, "}
-          <a href={LIBRARY_SITE_URL}>My documents</a> keeps your documents in
-          your browser.
+          <a href={LIBRARY_HREF}>My documents</a> keeps your documents in your
+          browser.
         </p>
       )}
     </header>
@@ -333,8 +333,7 @@ function Faq() {
       <p>{LIBRARY_TO_DESKTOP}</p>
       <h3>Is there a phone app?</h3>
       <p>
-        No. <a href={LIBRARY_SITE_URL}>My documents</a> works in a phone
-        browser.
+        No. <a href={LIBRARY_HREF}>My documents</a> works in a phone browser.
       </p>
       <h3>How do I say TinyDocy?</h3>
       <p>“Tiny-docky”: tiny, then dock-ee.</p>

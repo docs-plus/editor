@@ -135,6 +135,12 @@ Search logs for these JSON event names:
   run's backup; a failed backup deletes nothing)
 - `retention_purge_completed`
 - `retention_purge_completed_retry`
+- `retention_purge_failed` (the document purge threw; share expiry and the
+  asset sweep still ran, and the run exited 1)
+- `share_expiry_completed` / `share_expiry_failed` (expired shares ended
+  after an `on` purge; the dry run lists them in
+  `retention_purge_dry_run.shareExpiry`). `busyIds` are shares skipped
+  because the write lock stayed taken (ended by the next run)
 - `share_asset_sweep_completed` / `share_asset_sweep_failed` (the share asset
   sweep after an `on` purge; the dry run's counts are in
   `retention_purge_dry_run.assetSweep`). `skippedDeletes` counts writes that
@@ -615,7 +621,7 @@ reconnect.
   agree. See "Scheduled jobs" in `deploy-runbook.md`.
   The same run then sweeps share images (only where shares have run): links a
   share's stored document hasn't referenced for `ASSET_UNREFERENCED_GRACE_HOURS`
-  (24), then images that have had no link for that long (counted from the run
+  (23, so the next daily run is always past it), then images that have had no link for that long (counted from the run
   that first saw them unlinked), plus files in `assets/` with no row and
   leftover uploads in `assets/tmp/`. Symlinks and unexpected entries are
   skipped and counted (`skippedEntries`), and `assets/quarantine/` (evidence

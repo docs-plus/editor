@@ -1,9 +1,9 @@
 /**
  * deploy/production.env holds the feature flags production turns on.
- * scripts/deploy.sh builds with it as `.env.production.local`, so every
- * value in it is inlined into public JavaScript and the file is in git: it
- * may hold only the allowlisted build switches below, each a short flag
- * value, so a secret can never land there. Only deploy.sh may read it: CI,
+ * scripts/deploy.sh builds with it as `.env.production.local`, so its
+ * `NEXT_PUBLIC_*` values are inlined into public JavaScript and the file is
+ * in git: it may hold only the allowlisted build switches below, each a
+ * short flag value, so a secret can never land there. Only deploy.sh may read it: CI,
  * the e2e suites and the nightly production build run on the code defaults.
  */
 import { describe, expect, it } from "bun:test";
@@ -18,6 +18,8 @@ const deployScript = readFileSync(path.join(ROOT, "scripts/deploy.sh"), "utf8");
 /** Keys the file may set, with the values each may take. */
 const ALLOWED: Record<string, readonly string[]> = {
   NEXT_PUBLIC_LIBRARY: ["0", "1"],
+  // next.config.ts: My documents on this site's origin (owner, 2026-12-06).
+  LIBRARY_ALLOW_SHARED_ORIGIN: ["1"],
   NEXT_PUBLIC_SHARES: ["0", "1"],
   NEXT_PUBLIC_COMMENTS: ["on", "off"],
   NEXT_PUBLIC_DOC_CHIPS: ["0", "1"],
