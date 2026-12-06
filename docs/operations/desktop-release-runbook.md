@@ -18,7 +18,7 @@ need a part that isn't built, or a setting that isn't made, name it:
 | `SHA256SUMS` beside the release files | B3, #234 | built: the `release` job writes it, and `scripts/desktop-web-release.ts` turns it into `lib/desktop-release.json` for the download page |
 | Signing and notarization | P3.2, #261, #287 | built in `release-desktop.yml`, waiting on credentials: `sign-mac` (codesign, `notarytool`, `stapler`) and `sign-windows-app` and `sign-installer` (Azure Artifact Signing). With no credentials set a tag run says "unsigned" and passes the files on ([signing runbook](desktop-signing-runbook.md)). Until then builds are unsigned (Gate 2 only), and testers accept the Gatekeeper and SmartScreen steps |
 | Update feed (`stable` and `beta`, `stagingPercentage`, halt, the macOS `zip` target, install on quit) | P3.3, #240 | built (electron-updater on a generic feed, `desktop/main/updater/`). An unsigned build only checks and offers **Download update**. The feed host (DNS, TLS, the Linux signing key) is the owner's ([update feed](desktop-update-feed.md), "Owner actions"); until it exists, testers install each build from a direct link |
-| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6 | **planned, not scheduled:** nothing starts it, so the app writes no minidumps |
+| Crash reporter (`crashReporter.start({ uploadToServer: false })`) | strategy §4.6, #456 | built: main starts it before `ready` (`desktop/main/crash-reports.ts`); minidumps stay in `app.getPath('crashDumps')` (on Windows `%LOCALAPPDATA%\TinyDocy\Crashpad`), are never uploaded, and each start keeps the newest 10, none older than 30 days. How a tester finds a dump is an owner decision (see [Crash triage](#crash-triage)) |
 | Release notes script and the bundled What's New | P3.4 (Q14), #239 | built (`scripts/desktop-release-notes.ts`, `desktop/whats-new/`) |
 | `nightly-desktop.yml` (the durability set on 3 OSes) | Q4 | not built. Use `desktop-shell.yml` and `desktop-storage-soak.yml` by `workflow_dispatch` for the hotfix evidence set. |
 
@@ -376,12 +376,35 @@ it was valid keep running. Put each date in a calendar with the lead time.
 
 ## Crash triage
 
-- **Planned, not built:** nothing calls `crashReporter` yet, so the app
-  writes no minidumps; the operating system's own crash reporting follows
-  the person's system settings. When it ships (strategy §4.6),
-  `crashReporter.start({ uploadToServer: false })` writes minidumps to
-  `app.getPath('crashDumps')`, and a tester attaches one to an email only
-  after a second consent.
+- **Dumps stay local** (strategy §4.6): main calls
+  `crashReporter.start({ uploadToServer: false })` before `ready`
+  (`desktop/main/crash-reports.ts`), with no `submitURL`. A crash of main,
+  a window or a helper process writes a minidump under
+  `app.getPath('crashDumps')`, the `Crashpad` folder in the app's
+  `userData` folder (`~/Library/Application Support/TinyDocy/Crashpad` on
+  macOS, `~/.config/TinyDocy/Crashpad` on Linux). On Windows they stay
+  local beside the library, `%LOCALAPPDATA%\TinyDocy\Crashpad`, never in
+  the roaming `%APPDATA%` profile a domain can copy to its server
+  (`localCrashDumpsDir()`; the folder is made with its parents first, and
+  if it can't be, the dumps go to `userData`'s `Crashpad` and
+  `crash_dumps_dir_failed` is logged). Nothing is ever uploaded. The
+  operating system's own crash reporting still follows the person's system
+  settings (`ignoreSystemCrashHandler` stays off).
+- **Where the `.dmp` files are:** Crashpad writes each dump to
+  `Crashpad/pending/` or `Crashpad/completed/` (macOS and Linux, each with
+  a `.meta` beside it), or `Crashpad\reports\` on Windows.
+- **Retention:** each start keeps the newest 10 dumps and deletes any
+  older than 30 days (`pruneCrashDumps()`, best effort, logged as
+  `crash_dumps_pruned`). Crashpad's own limits would keep about 128 MB for
+  a year, and a dump outlives Delete Forever, Empty Trash and an uninstall.
+- **A dump can hold document text** (whatever the crashed process had in
+  memory), so a tester attaches one to an email only by choice, never
+  automatically.
+- **Getting a dump from a tester: not built, owner decision.** The specs
+  say Copy Diagnostics lists the dumps and attaches one only after a second
+  consent (architecture §9, strategy §4.5), and Copy Diagnostics comes with
+  P2.9a. Until then, ask the tester for the newest `.dmp` file in the
+  folder above.
 - **Symbolicate** with `bunx --bun electron-minidump <dump>`, which fetches
   Electron's symbols from `symbols.electronjs.org`. The app ships no native
   modules of its own (`node:sqlite` is part of Electron). If one is ever
