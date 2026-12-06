@@ -586,8 +586,8 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   of 323e1f3 on `main` at 80fec89: production's flags 418,938 → 418,946
  *   B gz, default 411,719 → 411,727 B gz. 25,766 + 8 = 25,774.
  * - Batch 5 (`integrate/2026-12-06-batch-5`: #493, #497, #501, #495 on
- *   `main` at 5d5864d): the four lines above sum to +1,008 B (P) and
- *   +959 B (D). Together they pass the module-count point #497 found:
+ *   `main` at 5d5864d): the four lines above, each measured on its own
+ *   against 25,734, sum to +1,008 B (P) and +959 B (D). Together they pass the module-count point #497 found:
  *   every Turbopack module id in the production-flags build is 6 digits
  *   (5 on `main`), +631 B gz on this group with no code of its own. The
  *   default build, with fewer modules, stays at 5 digits (+2 B beyond the
@@ -610,16 +610,15 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * builds on `main` at 92cbe06: +41,018 − +33,802 = 7,216 B (the library as
  * the editor's second importer, comments, touch organise, phone keyboards
  * and the rest of `deploy/production.env`). #493's line grows the
- * production build 664 B and the default build 643 B: 7,216 + 21 = 7,237.
- * #468 (#495): +40 − +37 = 3 B. Batch 5's module id step: +631 − +2 =
- * 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894.
+ * production build 664 B and the default build 643 B: 21 B. Sandbox
+ * `?doc=` links (#497): P 30 − D 5 = 25 B. Task-list checkboxes (#501):
+ * P = D, 0 B. #468 (#495): +40 − +37 = 3 B. Batch 5's module id step:
+ * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
- *
- * Sandbox `?doc=` links (#497): P 30 − D 5 = +25 B, 7,216 → 7,241.
  */
 export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_894;
 

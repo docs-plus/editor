@@ -186,7 +186,7 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   production's flags: `main` at 1207a20 measures 122,799 B, the branch
  *   122,896 B.
  * - Batch 5 (#493, #497, #501, #495 on `main` at 5d5864d): the lines above
- *   sum to +98 B (101,753). Together they widen every Turbopack module id
+ *   and #493's −1 B sum to +98 B (101,753). Together they widen every Turbopack module id
  *   in the production-flags build from 5 to 6 digits (see the editor
  *   ledger), +376 B gz on this group. Clean production-flags build of the
  *   batch: 123,273 B. 101,753 + 376 = 102,129.
