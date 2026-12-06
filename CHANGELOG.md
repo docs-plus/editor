@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Added: bundle fences on the build production ships (#475)
+### Added: bundle fences on the build production ships (#491)
 
 #### Added
 
