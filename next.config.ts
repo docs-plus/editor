@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { GA_MEASUREMENT_ID } from "./lib/analytics-config";
+import { SANDBOX_TAB_ICON_REWRITES } from "./lib/pwa-icons";
 import { buildContentSecurityPolicy } from "./lib/security/content-security-policy";
 import { hocusHttpOrigin } from "./lib/sharing/hocus-http-origin";
 
@@ -128,8 +129,30 @@ const nextConfig: NextConfig = {
   },
   // A static export has no server to send headers; the desktop shell sets
   // its own CSP (P2.5).
-  ...(isDesktop ? {} : { headers: webHeaders }),
+  ...(isDesktop ? {} : { headers: webHeaders, rewrites: webRewrites }),
 };
+
+/**
+ * With My documents on, the sandbox's tab icons turn grey (brand design
+ * §2.3, v8): the root's `favicon.ico` and `icon.svg` stay the amber files
+ * the desktop export serves, and the web answers those two paths with the
+ * grey ones, except on the library's own host (`LIBRARY_HOST`). The
+ * library page links its amber icons itself (`LIBRARY_ICONS`).
+ */
+async function webRewrites() {
+  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") return [];
+  const libraryHost = process.env.LIBRARY_HOST?.trim();
+  return {
+    beforeFiles: SANDBOX_TAB_ICON_REWRITES.map((rule) => ({
+      ...rule,
+      ...(libraryHost
+        ? { missing: [{ type: "host" as const, value: libraryHost }] }
+        : {}),
+    })),
+    afterFiles: [],
+    fallback: [],
+  };
+}
 
 const hocusUrl =
   process.env.NEXT_PUBLIC_HOCUS_URL?.trim() || "ws://127.0.0.1:1234";
@@ -196,18 +219,19 @@ async function webHeaders() {
 // Desktop is a static export loaded from app://tinydocy. Only the build
 // exports: `next dev` (the `local` Playwright project) serves as usual.
 /**
- * My documents never ships on the sandbox's origin (web library W-D8, Q1):
- * there the sandbox's `'unsafe-inline'`, X widgets and GA could read every
- * library document. A production build with the library on needs
- * `LIBRARY_HOST`; `LIBRARY_ALLOW_SHARED_ORIGIN=1` is for local and test
- * builds only.
+ * My documents belongs on its own origin (web library W-D8, Q1): on the
+ * sandbox's, the sandbox's `'unsafe-inline'`, X widgets and GA could read
+ * every library document. A production build with the library on needs
+ * `LIBRARY_HOST`, or `LIBRARY_ALLOW_SHARED_ORIGIN=1`: local and test
+ * builds, and production while the owner accepts the shared origin until
+ * LIBRARY_HOST exists (2026-12-06, the deployed feature flags).
  */
 function assertLibraryOrigin(): void {
   if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") return;
   if (process.env.LIBRARY_HOST?.trim()) return;
   if (process.env.LIBRARY_ALLOW_SHARED_ORIGIN === "1") return;
   throw new Error(
-    "NEXT_PUBLIC_LIBRARY=1 needs LIBRARY_HOST (the library's own origin) in a production build. For a local or test build only, set LIBRARY_ALLOW_SHARED_ORIGIN=1.",
+    "NEXT_PUBLIC_LIBRARY=1 needs LIBRARY_HOST (the library's own origin) in a production build, or LIBRARY_ALLOW_SHARED_ORIGIN=1 to serve it on this site's origin (web library W-D8).",
   );
 }
 

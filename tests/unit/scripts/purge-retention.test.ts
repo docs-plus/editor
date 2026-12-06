@@ -274,17 +274,19 @@ describe("backupDatabase", () => {
   };
   const backupsIn = () => readdirSync(path.join(dir, "backups")).sort();
 
-  it("writes the first backup to db-first.sqlite, then dated copies", () => {
+  it("writes dated copies, the first run included", () => {
     const dbPath = setupFile();
 
     const first = backupDatabase(db, dbPath, { nowMs: Date.UTC(2026, 10, 1) });
     const second = backupDatabase(db, dbPath, {
-      nowMs: Date.UTC(2026, 10, 16, 3, 17),
+      nowMs: Date.UTC(2026, 10, 10, 3, 17),
     });
 
-    expect(first).toBe(path.join(dir, "backups", FIRST_BACKUP_NAME));
+    expect(first).toBe(
+      path.join(dir, "backups", "db-2026-11-01T00-00-00-000Z.sqlite"),
+    );
     expect(second).toBe(
-      path.join(dir, "backups", "db-2026-11-16T03-17-00-000Z.sqlite"),
+      path.join(dir, "backups", "db-2026-11-10T03-17-00-000Z.sqlite"),
     );
     for (const file of [first, second]) {
       const copy = new Database(file, { readonly: true });
@@ -299,7 +301,7 @@ describe("backupDatabase", () => {
     const dbPath = setupFile();
     const start = Date.UTC(2026, 10, 1);
 
-    // The first, then 20 a day for 20 days (a busy deploy day included).
+    // One, then 20 a day for 20 days (a busy deploy day included).
     backupDatabase(db, dbPath, { nowMs: start });
     for (let day = 0; day < 20; day++) {
       for (let run = 0; run < 20; run++) {
@@ -312,7 +314,7 @@ describe("backupDatabase", () => {
     const kept = backupsIn();
     const now = start + 19 * DAY + 20 * 60_000;
     const cutoff = now - PURGE_BACKUP_RETENTION_DAYS * DAY;
-    const dated = kept.filter((name) => name !== FIRST_BACKUP_NAME);
+    const dated = kept;
     // Every dated backup inside the window survives, every older one is gone.
     expect(dated).toHaveLength(20 * 14 + 1);
     expect(
@@ -331,11 +333,13 @@ describe("backupDatabase", () => {
 
     backupDatabase(db, dbPath, { nowMs: Date.UTC(2026, 10, 16) });
 
-    expect(backupsIn()).toEqual([FIRST_BACKUP_NAME]);
+    expect(backupsIn()).toEqual(["db-2026-11-16T00-00-00-000Z.sqlite"]);
   });
 
-  it("never deletes db-first.sqlite", () => {
+  it("never deletes an existing db-first.sqlite", () => {
     const dbPath = setupFile();
+    mkdirSync(path.join(dir, "backups"));
+    writeFileSync(path.join(dir, "backups", FIRST_BACKUP_NAME), "kept");
 
     backupDatabase(db, dbPath, { nowMs: Date.UTC(2020, 0, 1) });
     backupDatabase(db, dbPath, { nowMs: Date.UTC(2026, 10, 16) });
@@ -344,6 +348,19 @@ describe("backupDatabase", () => {
       "db-2026-11-16T00-00-00-000Z.sqlite",
       FIRST_BACKUP_NAME,
     ]);
+  });
+
+  // Production's db-first.sqlite predates shared documents. If it is ever
+  // deleted (a complete takedown), no later run may write a new permanent
+  // copy, which would hold shares for good.
+  it("never writes a new db-first.sqlite when it is missing", () => {
+    const dbPath = setupFile();
+
+    for (let day = 0; day < 30; day++)
+      backupDatabase(db, dbPath, { nowMs: Date.UTC(2026, 10, 1) + day * DAY });
+
+    expect(backupsIn()).not.toContain(FIRST_BACKUP_NAME);
+    expect(backupsIn()).toHaveLength(PURGE_BACKUP_RETENTION_DAYS + 1);
   });
 
   it("throws when the backup cannot be written", () => {
@@ -458,10 +475,11 @@ describe("purge-retention CLI", () => {
     expect(result.stderr).toContain("retention_purge_backup_written");
     expect(result.stderr).toContain("retention_purge_completed");
     expect(namesIn(dbPath)).not.toContain(STALE);
-    expect(readdirSync(path.join(dir, "backups"))).toEqual([FIRST_BACKUP_NAME]);
-    expect(namesIn(path.join(dir, "backups", FIRST_BACKUP_NAME))).toContain(
-      STALE,
-    );
+    const backups = readdirSync(path.join(dir, "backups"));
+    expect(backups).toEqual([
+      expect.stringMatching(/^db-\d{4}-\d{2}-\d{2}T[\d-]+Z\.sqlite$/),
+    ]);
+    expect(namesIn(path.join(dir, "backups", backups[0]))).toContain(STALE);
   });
 
   /** A share asset the sweep found unlinked two days ago. */
@@ -504,7 +522,8 @@ describe("purge-retention CLI", () => {
     expect(result.stderr).toContain("share_asset_sweep_completed");
     expect(existsSync(file)).toBe(false);
     // The backup taken first still has the row.
-    const backup = new Database(path.join(dir, "backups", FIRST_BACKUP_NAME));
+    const [name] = readdirSync(path.join(dir, "backups"));
+    const backup = new Database(path.join(dir, "backups", name));
     expect(backup.query("SELECT COUNT(*) AS n FROM assets").get()).toEqual({
       n: 1,
     });

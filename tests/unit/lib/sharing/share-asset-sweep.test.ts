@@ -44,6 +44,7 @@ import {
   QUARANTINE_DIR,
   sweepShareAssets,
 } from "@/lib/sharing/share-asset-sweep";
+import { ASSET_UNREFERENCED_GRACE_HOURS } from "@/lib/sharing/share-config";
 import { mintShareId, shareDocumentName } from "@/lib/sharing/share-name";
 import { endShare, resetShare } from "@/lib/sharing/share-store";
 import { parseShareHash } from "@/lib/sharing/share-token";
@@ -203,6 +204,29 @@ describe("links and the unlinked grace", () => {
     endShare(db, shareId, "sharing_stopped", now - 60_000);
     expect(sweep(true)).toMatchObject({ newlyUnlinked: 1, unlinkedAssets: 0 });
     expect(existsSync(fileOf(image.hex))).toBe(true);
+  });
+
+  // The privacy page's "images within three days": with the default grace
+  // the run after the one that saw an image unlinked deletes it, even when
+  // the cron starts it a little before the full day (#460 review).
+  it("with the default grace, the next daily run deletes an ended share's images", () => {
+    const { shareId } = seedShare(db, now);
+    const image = upload(shareId, 6);
+    storeDocument(shareId, [image.hex]);
+    endShare(db, shareId, "sharing_stopped", now - 60_000);
+    const daily = (at: number) =>
+      sweepShareAssets(db, {
+        dir,
+        nowMs: at,
+        graceMs: ASSET_UNREFERENCED_GRACE_HOURS * HOUR,
+        shareExpiryMs: EXPIRY,
+        apply: true,
+      });
+
+    expect(daily(now)).toMatchObject({ newlyUnlinked: 1, unlinkedAssets: 0 });
+    // The next 03:17 run, a few seconds early.
+    expect(daily(now + 24 * HOUR - 5_000)).toMatchObject({ unlinkedAssets: 1 });
+    expect(existsSync(fileOf(image.hex))).toBe(false);
   });
 
   it("an image linked again within the grace (restored, re-uploaded) is never deleted", () => {

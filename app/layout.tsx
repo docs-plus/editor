@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   SITE_DESCRIPTION,
   SITE_INDEXABLE,
+  SANDBOX_APP_NAME,
   SITE_NAME,
   SITE_TITLE,
   SITE_URL,
@@ -51,7 +52,11 @@ export const metadata: Metadata = {
     description: SOCIAL_DESCRIPTION,
   },
   formatDetection: { email: false, address: false, telephone: false },
-  appleWebApp: { capable: true, title: SITE_NAME, statusBarStyle: "default" },
+  appleWebApp: {
+    capable: true,
+    title: SANDBOX_APP_NAME,
+    statusBarStyle: "default",
+  },
 };
 
 export const viewport: Viewport = {

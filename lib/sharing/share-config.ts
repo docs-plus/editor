@@ -231,11 +231,14 @@ export const SHARE_REPORT_CONTACT_DAYS = parseEnvInt(
 /**
  * Hours an asset link may go unreferenced by its share's stored document,
  * and an unlinked file may sit on disk, before the daily sweep removes it
- * (image store design §4.6).
+ * (image store design §4.6). 23, not 24: the sweep runs once a day, so the
+ * next run comes about 24 h after the one that started the grace, and a
+ * full day's grace could be a few seconds short then and wait a day more
+ * (the privacy page's "images within three days").
  */
 export const ASSET_UNREFERENCED_GRACE_HOURS = parseEnvInt(
   process.env.ASSET_UNREFERENCED_GRACE_HOURS,
-  24,
+  23,
   1,
 );
 

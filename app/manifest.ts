@@ -4,7 +4,8 @@ import { pwaManifestIcon } from "@/lib/pwa-icons";
 import {
   APP_DESCRIPTION,
   BACKGROUND_COLOR,
-  SITE_NAME,
+  SANDBOX_APP_NAME,
+  SANDBOX_SHORT_NAME,
   THEME_COLOR,
 } from "@/lib/site-config";
 
@@ -12,8 +13,8 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     // Install identity: never change, or existing installs are orphaned.
     id: "/",
-    name: SITE_NAME,
-    short_name: SITE_NAME,
+    name: SANDBOX_APP_NAME,
+    short_name: SANDBOX_SHORT_NAME,
     description: APP_DESCRIPTION,
     lang: "en",
     dir: "ltr",

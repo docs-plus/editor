@@ -1,4 +1,5 @@
 import { DISCORD_INVITE_URL, GITHUB_REPO_URL } from "@/lib/constants";
+import { LIBRARY_PATH } from "@/lib/library/surface";
 
 /**
  * Single source of public site facts and copy. Metadata, the server-rendered
@@ -76,9 +77,17 @@ export const DOWNLOAD_SUBHEAD =
 export const PRIVATE_OPTIONS =
   "For private documents, use My documents in your browser, or the TinyDocy desktop app, which keeps everything on your computer.";
 
-/** My documents, the web library's own origin (D11). */
-export const LIBRARY_SITE_URL =
-  process.env.NEXT_PUBLIC_LIBRARY_SITE_URL || "https://my.tiny.docs.plus";
+/**
+ * Where links to My documents go: its own origin once `LIBRARY_HOST` gives
+ * it one (D11, `NEXT_PUBLIC_LIBRARY_ORIGIN`), else `/library` on this
+ * site, where it is served until then (owner, 2026-12-06).
+ */
+export const LIBRARY_HREF = libraryHref(process.env.NEXT_PUBLIC_LIBRARY_ORIGIN);
+
+export function libraryHref(origin: string | undefined): string {
+  const own = origin?.trim().replace(/\/+$/, "");
+  return own ? `${own}/` : LIBRARY_PATH;
+}
 
 /** `/download`'s path for people who already use My documents (§1.6). */
 export const LIBRARY_TO_DESKTOP =
@@ -90,6 +99,27 @@ export const RELEASES_DESCRIPTION =
   "What changed in each release of the TinyDocy desktop app for Mac, Windows and Linux, newest first.";
 
 export const SITE_NAME = "TinyDocy";
+/**
+ * The web sandbox is set apart from My documents (brand design §2.3, v8):
+ * from the `NEXT_PUBLIC_LIBRARY` launch, and never in the desktop app,
+ * whose renderer shares the root layout.
+ */
+export const SANDBOX_SET_APART =
+  process.env.NEXT_PUBLIC_LIBRARY?.trim() === "1" &&
+  process.env.NEXT_PUBLIC_APP_TARGET !== "desktop";
+
+/**
+ * The sandbox's install name (manifest, Home Screen title): "TinyDocy
+ * Sandbox" once it is set apart. The manifest `id` never changes.
+ */
+export const SANDBOX_APP_NAME = SANDBOX_SET_APART
+  ? "TinyDocy Sandbox"
+  : SITE_NAME;
+/**
+ * The manifest's `short_name`, under a Home Screen label's 12 characters
+ * (Android cuts "TinyDocy Sandbox" short).
+ */
+export const SANDBOX_SHORT_NAME = SANDBOX_SET_APART ? "Sandbox" : SITE_NAME;
 export const SITE_TITLE =
   "Open-Source Collaborative Editor on Tiptap + Yjs | TinyDocy";
 export const SITE_DESCRIPTION =

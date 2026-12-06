@@ -50,6 +50,7 @@ export const BRAND_COLORS = {
   lineDark: "#a3a3a3", // neutral-400
   neutral50: "#fafafa",
   neutral900: "#171717",
+  zinc400: "#a1a1aa",
   zinc600: "#52525b",
   zinc700: "#3f3f46",
   zinc800: "#27272a",
@@ -92,7 +93,7 @@ export const PLATED_PALETTES = {
     title: C.amber600,
     line: C.lineDark,
   },
-  /** Public sandbox, unused until the `NEXT_PUBLIC_LIBRARY` launch (v8). */
+  /** Public sandbox, from the `NEXT_PUBLIC_LIBRARY` launch (v8, `SANDBOX_PALETTE`). */
   sandbox: {
     plate: { from: C.zinc700, to: C.zinc800, angle: PLATE_ANGLE },
     page: C.neutral50,
@@ -116,7 +117,27 @@ export const UNPLATED_PALETTES = {
     line: C.paper,
     lineOpacity: 0.55,
   },
+  /**
+   * The sandbox favicon under `prefers-color-scheme: dark`: zinc-600 all
+   * but vanishes on a dark tab strip, so the page lightens the way the
+   * amber one does (design review at the launch, §2.3).
+   */
+  sandboxDark: {
+    page: C.zinc400,
+    title: C.neutral900,
+    line: C.neutral900,
+    lineOpacity: 0.55,
+  },
 } as const satisfies Record<string, UnplatedPalette>;
+
+/** The palettes a browser-tab icon comes in: amber, or the sandbox's grey. */
+export type FaviconPaletteName = "amber" | "sandbox";
+
+/** Each favicon palette's `prefers-color-scheme: dark` swap. */
+const FAVICON_DARK = {
+  amber: "dark",
+  sandbox: "sandboxDark",
+} as const satisfies Record<FaviconPaletteName, UnplatedPaletteName>;
 
 export type PlatedPaletteName = keyof typeof PLATED_PALETTES;
 export type UnplatedPaletteName = keyof typeof UNPLATED_PALETTES;
@@ -390,16 +411,27 @@ export function markDataUri(art: MarkArt, size?: number): string {
 }
 
 /**
- * The browser-tab icon (`app/icon.svg`): the unplated amber mark, with the
- * page and title swapped to the dark palette under
- * `prefers-color-scheme: dark` (§2.3).
+ * The browser-tab icon (`app/icon.svg`, and the sandbox's grey one from
+ * the `NEXT_PUBLIC_LIBRARY` launch): the unplated mark, with the page and
+ * title swapped to the dark palette under `prefers-color-scheme: dark`
+ * (§2.3).
  */
-export function faviconSvg(): string {
-  const dark = UNPLATED_PALETTES.dark;
-  return markSvg(unplatedMark("amber"), {
+export function faviconSvg(paletteName: FaviconPaletteName = "amber"): string {
+  const dark = UNPLATED_PALETTES[FAVICON_DARK[paletteName]];
+  return markSvg(unplatedMark(paletteName), {
     style:
       `@media (prefers-color-scheme: dark){` +
       `[data-layer=page]{fill:${dark.page}}` +
       `[data-layer=title],[data-layer=line]{fill:${dark.title}}}`,
   });
+}
+
+/** The `favicon.ico` frames: hand-tuned 16, and 32 from the 48 grid. */
+export function faviconArt(
+  size: 16 | 32,
+  paletteName: FaviconPaletteName = "amber",
+): MarkArt {
+  return size === 16
+    ? unplatedMark(paletteName, 16)
+    : unplatedMark(paletteName);
 }

@@ -28,7 +28,8 @@ in batch #420), through the tracked `deploy/production.env`:
 - on: shares, comments, smart chips, presence, the web Settings dialog,
   touch organise, tablet input, prose autocorrect and the product pages;
 - held: My documents (`NEXT_PUBLIC_LIBRARY=0`), until the library has its
-  own origin (D11, "Waiting on the owner").
+  own origin (D11, "Waiting on the owner"). On 2026-12-06 the owner turned it
+  on at tiny.docs.plus, accepting the shared origin until then (#460).
 
 "Batch #n" is the `integrate/…` PR that merged the row. GitHub marks the
 included PRs merged. Some show as closed, but a comment on each says its
@@ -36,7 +37,7 @@ code reached `main` through a batch (checked with `git cherry`):
 - wave 3 (#321 or #340): #240, #244, #248, #255, #276, #324, #325 and #333;
 - earlier: #162, #177 and #188.
 
-The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 19,843 B.
+The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 24,013 B.
 
 ### Phase 2 rows (through `v0.3.0`) and their follow-ups
 
@@ -100,8 +101,8 @@ The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 19,843 B.
 
 | Row | What | State |
 |---|---|---|
-| W2 | IndexedDB storage (#150); `IdbDocumentIndex` (with W5) | Engine merged, dark. W2 isn't done: see "Still open" |
-| W3 to W9 | Writer lease (#247); route and shell (#266); UI (#296); storage states (#283, #328); archive, reminders, Export all, Import (#260, #264, #270, #278, #331, #332); backup folder (#356); Copy to My documents (#326) | Merged (batches #321, #340, #379). In production, held with `NEXT_PUBLIC_LIBRARY=0` |
+| W2 | IndexedDB storage (#150); `IdbDocumentIndex` (with W5) | Engine merged. W2 isn't done: see "Still open" |
+| W3 to W9 | Writer lease (#247); route and shell (#266); UI (#296); storage states (#283, #328); archive, reminders, Export all, Import (#260, #264, #270, #278, #331, #332); backup folder (#356); Copy to My documents (#326) | Merged (batches #321, #340, #379). On in production since 2026-12-06 (#460), on tiny.docs.plus until `LIBRARY_HOST` |
 | W11, W12, W13 | Image store and its wiring (#255, through #321; #313); soak and the nightly Firefox run (#327); web Settings dialog (#346) | Merged (batches #321, #340, #379). W13 is on in production |
 | IM1–IM4 | Import engine (#359), `.docx` (#363), folders, zips, Obsidian vaults (#367), the web library's Import on it (#371); tables sliced by rows (#395, #410) | Merged (batches #385, #406, #416). HTML files, Notion zips and TextBundle (Gate 5) aren't built |
 | LK2 to LK5 | ⌘K link picker (#256); smart chips (#302, #320, #322); `[[` (#268); link card, phone sheet, Linked from, closed headings (#237, #248, #267, #279, #284, #329); links in exports (#273) | Merged (batches #321, #340) |
@@ -154,9 +155,9 @@ Checked against `main` at `dd1bf8f`.
   Help surface (P3.4).
 - **The iPad O8b spike** (bubble design §13.2): the docked selection bar on a
   real iPad, so it needs the owner's iPad (as M18 needs phones).
-- **Legal pages:** B4 (the `/privacy` restructure) and B5 (`/terms` and a
-  `#shared-documents` privacy section) are not built, though shares and
-  comments are on in production since #417.
+- **Legal pages:** B4 (the `/privacy` restructure) and B5's `/terms` are not
+  built, though shares and comments are on in production since #417. #460
+  added `/privacy`'s `#my-documents` and `#shared-documents` sections.
 - **Not built:** Q4 `nightly-desktop.yml`, Q10 `security-scan.yml`, HTML,
   Notion and TextBundle import (Gate 5), and the web library's per-document
   width.
@@ -170,8 +171,9 @@ Checked against `main` at `dd1bf8f`.
   ruleset don't exist yet.
 - The update feed host (DNS, TLS, the Linux signing key).
 - The trademark search (D33) and `PRIVACY_CONTACT`.
-- DNS, a certificate and a Traefik route for `my.tiny.docs.plus` (D11);
-  My documents stays held until they exist.
+- DNS, a certificate and a Traefik route for `my.tiny.docs.plus` (D11).
+  My documents runs on tiny.docs.plus until they exist (#460); moving needs
+  a plan for the documents browsers stored there.
 - Confirming on the host that the `ws.tiny.docs.plus` Traefik route sends
   `/api/shares/*` (PUT included) to Hocus (#417's Deploy note). The repo
   can't show it.
@@ -210,7 +212,7 @@ as the owner's own.
   no longer block features or need approval. A PR that grows the editor
   chunk measures the growth, records a ledger line and raises the fence by
   the same amount (`AGENTS.md`, "Editor-chunk budget"). The ledger was
-  2,231 B on 2026-11-22, 5,117 B after wave 2 and is 19,843 B now.
+  2,231 B on 2026-11-22, 5,117 B after wave 2 and is 24,013 B now.
 - **Bubble redesign:** approved as recommended (#124, spec §13.5); P1–P4
   shipped together in #183; P5 shipped after P4.10 (#292). P3.2 (Page
   width ▸) was dropped; P2.9c-2 owns all page-width UI.

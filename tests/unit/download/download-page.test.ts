@@ -196,6 +196,21 @@ describe("PRIVATE_OPTIONS (§1.6)", () => {
       .trim();
     expect(text).toBe(config.PRIVATE_OPTIONS);
     expect(html).toContain('href="/download"');
-    expect(html).toContain('href="https://my.tiny.docs.plus"');
+    // My documents on this site until LIBRARY_HOST exists (2026-12-06).
+    expect(html).toContain('href="/library"');
+  });
+});
+
+describe("LIBRARY_HREF", () => {
+  test("go to /library on this site until it has its own origin", async () => {
+    const { libraryHref } =
+      await importFresh<typeof import("@/lib/site-config")>(
+        "@/lib/site-config",
+      );
+    expect(libraryHref(undefined)).toBe("/library");
+    expect(libraryHref("")).toBe("/library");
+    expect(libraryHref("https://my.example.test/")).toBe(
+      "https://my.example.test/",
+    );
   });
 });

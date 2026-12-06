@@ -1011,7 +1011,7 @@ It never contains document text or secrets.
 - [ ] Image store: the GC property test, hash verification, and migration round-trips are green. Asset abuse tooling is live.
 - [ ] Comments: anchor fuzz tests, the server validator and the root allowlist are live. View-only links cannot write comments.
 - [ ] Phones and tablets (D36): the phones design's §9.4 real-device checklist passes, and the `mobile` projects are green (M28).
-- [ ] The privacy page's `#my-documents` section is live. The sandbox's grey icons and "TinyDocy Sandbox" name ship with the `NEXT_PUBLIC_LIBRARY` launch, with a CHANGELOG entry, a design review and a Deploy note that iOS Home Screen icons won't update (brand design §2.3).
+- [ ] The privacy page's `#my-documents` section is live. The sandbox's grey icons and "TinyDocy Sandbox" name ship with the `NEXT_PUBLIC_LIBRARY` launch, with a CHANGELOG entry, a design review and a Deploy note that iOS Home Screen icons won't update (brand design §2.3). *Built with the library launch (2026-12-06): the flag turns on the grey icons and the name, and `/privacy` gains `#my-documents` and `#shared-documents`; the design review and the owner's reading of the privacy copy are still open.*
 
 **Stable v1.0, after the v1 public release**
 - 8 weeks of beta with no data-loss reports.
