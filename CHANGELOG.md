@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: the daily purge ends expired shares (#PR)
+### Fixed: the daily purge ends expired shares (#471)
 
 #### Fixed
 
