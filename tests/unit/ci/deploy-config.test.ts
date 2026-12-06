@@ -14,6 +14,9 @@ import * as espree from "espree";
 import { parse } from "yaml";
 
 import { APP_ORIGIN } from "@/desktop/shared/app-identity";
+import { parsePurgeKeepDocuments } from "@/lib/security/purge-keep";
+import { showcaseDocIds } from "@/lib/showcase/writer/cli";
+import { DEFAULT_NAMESPACE } from "@/lib/showcase/writer/ids";
 import { DEPLOY_MARKER_NAME } from "@/scripts/purge-retention";
 
 interface App {
@@ -56,6 +59,17 @@ describe("ecosystem.config.cjs editor-purge", () => {
   // until the owner switches the file to on in a pull request.
   it("sets an explicit PURGE_MODE that never deletes without review", () => {
     expect(["off", "dry-run", "on"]).toContain(String(purge.env?.PURGE_MODE));
+  });
+
+  // The showcase is seeded once and nobody edits it: without the keep list
+  // the purge would delete and tombstone it after RETENTION_DAYS.
+  it("keeps exactly the default-namespace showcase documents", () => {
+    const list = parsePurgeKeepDocuments(
+      String(purge.env?.PURGE_KEEP_DOCUMENTS),
+    );
+    expect(list.invalid).toEqual([]);
+    expect(list.overLimit).toEqual([]);
+    expect([...list.names]).toEqual(showcaseDocIds(DEFAULT_NAMESPACE));
   });
 
   it("uses the same database and retention env as the servers", () => {

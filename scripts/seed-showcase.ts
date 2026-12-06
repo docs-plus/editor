@@ -1,6 +1,4 @@
 #!/usr/bin/env bun
-import { parseArgs } from "node:util";
-
 /**
  * Seeds a sandbox with the showcase (spec:
  * docs/superpowers/specs/2026-12-06-showcase-seed.md, runbook:
@@ -12,110 +10,20 @@ import { parseArgs } from "node:util";
 import { HocuspocusProvider } from "@hocuspocus/provider";
 
 import { buildShowcase } from "@/lib/showcase/content";
-import { DEFAULT_NAMESPACE } from "@/lib/showcase/writer/ids";
+import {
+  parseSeedCli,
+  purgeKeepLine,
+  type SeedCli,
+  USAGE,
+  UsageError,
+} from "@/lib/showcase/writer/cli";
 import {
   planShowcase,
   type ShowcasePlan,
   ShowcasePlanError,
-  siteOrigin,
 } from "@/lib/showcase/writer/plan";
 import { SeedRefusal } from "@/lib/showcase/writer/remote";
-import {
-  DEFAULT_INTERVAL_MS,
-  type SeedReport,
-  seedShowcase,
-} from "@/lib/showcase/writer/seed";
-
-const USAGE = `Usage: bun run seed:showcase --target <ws-url> --http <url> [options]
-
-  --target <url>      Hocus WebSocket URL (ws://127.0.0.1:1234). Required.
-  --http <url>        The sandbox's Next.js origin (restore API). Required.
-  --site <url>        Origin written into document links (default: --http).
-  --origin <origin>   Origin header to send (default: the --http origin).
-  --namespace <name>  Document id namespace (default: ${DEFAULT_NAMESPACE}).
-  --interval-ms <n>   Pause between connections (default: ${DEFAULT_INTERVAL_MS}).
-  --dry-run           Build and check everything, print the plan, write nothing.
-  --reset             Also move the showcase tabs back after Playground, in order.
-  --yes-remote        Required for any target that isn't localhost.
-  --help              This text.`;
-
-class UsageError extends Error {}
-
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
-function isLocal(url: URL): boolean {
-  return LOCAL_HOSTS.has(url.hostname);
-}
-
-function parseUrl(
-  value: string | undefined,
-  flag: string,
-  schemes: string[],
-): URL {
-  if (!value) throw new UsageError(`${flag} is required`);
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new UsageError(`${flag}: not a URL: ${value}`);
-  }
-  if (!schemes.includes(url.protocol))
-    throw new UsageError(
-      `${flag}: use ${schemes.join(" or ")} (got ${url.protocol})`,
-    );
-  return url;
-}
-
-function parseCli(argv: string[]) {
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      target: { type: "string" },
-      http: { type: "string" },
-      site: { type: "string" },
-      origin: { type: "string" },
-      namespace: { type: "string", default: DEFAULT_NAMESPACE },
-      "interval-ms": { type: "string" },
-      "dry-run": { type: "boolean", default: false },
-      reset: { type: "boolean", default: false },
-      "yes-remote": { type: "boolean", default: false },
-      help: { type: "boolean", default: false },
-    },
-    strict: true,
-  });
-  if (values.help) return null;
-  const target = parseUrl(values.target, "--target", ["ws:", "wss:"]);
-  const http = parseUrl(values.http, "--http", ["http:", "https:"]);
-  const site = values.site ? siteOrigin(values.site) : http.origin;
-  if (!site)
-    throw new UsageError(`--site: not an http(s) origin: ${values.site}`);
-  const origin = values.origin ?? http.origin;
-  const remote = [target, http].filter((url) => !isLocal(url));
-  if (remote.length && !values["yes-remote"])
-    throw new UsageError(
-      `${remote.map((url) => url.host).join(", ")} is not localhost: check the plan with --dry-run, then pass --yes-remote`,
-    );
-  for (const url of remote)
-    if (url.protocol === "ws:" || url.protocol === "http:")
-      throw new UsageError(
-        `${url.host}: a remote server needs wss:// and https://`,
-      );
-  const interval = values["interval-ms"] ?? String(DEFAULT_INTERVAL_MS);
-  const intervalMs = Number.parseInt(interval, 10);
-  if (!/^\d+$/.test(interval) || intervalMs > 600_000)
-    throw new UsageError("--interval-ms: a whole number of milliseconds");
-  return {
-    target: target.toString(),
-    http: http.origin,
-    site,
-    origin,
-    namespace: values.namespace,
-    intervalMs,
-    dryRun: values["dry-run"],
-    reset: values.reset,
-    remote: remote.length > 0,
-  };
-}
+import { type SeedReport, seedShowcase } from "@/lib/showcase/writer/seed";
 
 /** `1 link`, `2 links`. */
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -159,19 +67,24 @@ function printReport(plan: ShowcasePlan, report: SeedReport): void {
 }
 
 async function main(): Promise<number> {
-  let options: ReturnType<typeof parseCli>;
+  let cli: SeedCli;
   try {
-    options = parseCli(process.argv.slice(2));
+    cli = parseSeedCli(process.argv.slice(2));
   } catch (error) {
     if (!(error instanceof UsageError || error instanceof TypeError))
       throw error;
     console.error(`${error.message}\n\n${USAGE}`);
     return 2;
   }
-  if (!options) {
+  if (cli.kind === "help") {
     console.log(USAGE);
     return 0;
   }
+  if (cli.kind === "print-ids") {
+    console.log(purgeKeepLine(cli.namespace));
+    return 0;
+  }
+  const options = cli;
 
   let plan: ShowcasePlan;
   try {
@@ -193,6 +106,8 @@ async function main(): Promise<number> {
         ? "write, --reset"
         : "write",
   );
+  // What the retention purge must keep (runbook: "Retention").
+  console.log(`  Retention: ${purgeKeepLine(plan.namespace)}`);
   if (options.dryRun) return 0;
   if (options.remote)
     console.log(`Writing to a remote server (${options.target}).`);
