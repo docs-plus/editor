@@ -382,6 +382,80 @@ test("a document reopened at launch takes keystrokes at once, library or not (#4
   expect(delayMs).toBeLessThan(50);
 });
 
+test("a window whose first library load failed loads it once storage answers, and Restore works (#516)", async () => {
+  current = await launch();
+  const first = await firstPage(current.app);
+  await first.locator(EDITOR).first().waitFor({ timeout: 60_000 });
+  await titleHeading(first).click();
+  await first.keyboard.type("Kept");
+  await expect(tree(first).getByRole("treeitem", { name: /Kept/ })).toBeVisible(
+    { timeout: 15_000 },
+  );
+  await first.locator(EDITOR).first().click();
+  await first.keyboard.press("ControlOrMeta+n");
+  await expect(titleHeading(first)).toHaveText("", { timeout: 15_000 });
+  await titleHeading(first).click();
+  await first.keyboard.type("Binned");
+  const row = tree(first).getByRole("treeitem", { name: /Binned/ });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.focus();
+  await first.keyboard.press("Delete");
+  await expect(first.getByText("is in Trash. Restore it")).toBeVisible();
+  const { userData } = current;
+  await current.app.close();
+  current = null;
+
+  current = await launch({
+    userData,
+    env: { TINYDOCY_TEST_LIBRARY_DOWN: "1" },
+  });
+  const page = await firstPage(current.app);
+  // The first load's own retries are spent (about 3.75 s): the host is
+  // told once, and before #516 the window never loaded again.
+  const refused = page.waitForEvent("console", {
+    predicate: (message) =>
+      message.text().includes("[library] reload refused: library_unavailable"),
+    timeout: 60_000,
+  });
+  await page.locator(".tiptap").first().waitFor({ timeout: 60_000 });
+  await refused;
+  await expect(
+    page.getByText("This document is in Trash. Restore it to keep editing."),
+  ).toBeVisible();
+  await expect(tree(page).getByRole("treeitem")).toHaveCount(0);
+
+  await current.app.evaluate(() =>
+    (
+      globalThis as { __tinydocyLibraryUp?: () => void }
+    ).__tinydocyLibraryUp?.(),
+  );
+  // The next try (5 s after the failure) fills the sidebar, and the lists
+  // take over from the open-time flag: the notice names the document.
+  await expect(tree(page).getByRole("treeitem", { name: /Kept/ })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    page.getByText("“Binned” is in Trash. Restore it to keep editing."),
+  ).toBeVisible();
+
+  await files(page)
+    .getByRole("button", { name: /^Trash/ })
+    .click();
+  await page
+    .getByRole("grid")
+    .getByRole("row", { name: /^Binned/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Restore", exact: true }).click();
+  const restored = tree(page).getByRole("treeitem", { name: /Binned/ });
+  await expect(restored).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(async () => (await stored(page)).docs.map((doc) => doc.title).sort())
+    .toEqual(["Binned", "Kept"]);
+  await restored.click();
+  await expect(titleHeading(page)).toHaveText("Binned");
+  await expect(page.getByText("is in Trash")).toHaveCount(0);
+});
+
 test("a document open in another window is focused there, not opened twice", async () => {
   current = await launch();
   const { app } = current;
