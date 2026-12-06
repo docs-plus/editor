@@ -433,6 +433,16 @@ the message names, then deploy again.
   cd /opt/projects/editor.docs.plus
   mv .next .next.bad && mv .next.prev .next && bunx pm2@6.0.14 restart editor-next
   ```
+- **Hocus only:** a Hocus older than the bundle is safe to run (#443). A
+  Hocus from before #434 never echoes sync checks. Each editor connection
+  then waits out four unanswered checks (about 2.5 minutes, re-syncing
+  after each of the first three). It then works as
+  before #434 for the rest of that connection: it acknowledges by the
+  provider's count and doesn't pause. The cost: until Hocus is rolled
+  forward, deletes over a reconnecting person's offline clocks apply as
+  they arrive, so #428's planted-delete attack is open again; and
+  deletes over the text a reconnect re-sends show up to 2.5 minutes late.
+  See "Sync checks" in `docs/operations/abuse-guardrails-runbook.md`.
 - **Code:** revert the change on `main` with a pull request, then run the
   workflow again. The script never moves the checkout backwards.
 - **Schema:** never roll back below the client schema floor; see
