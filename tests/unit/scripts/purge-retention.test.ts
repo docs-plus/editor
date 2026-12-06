@@ -566,7 +566,10 @@ describe("purge-retention CLI", () => {
     const { stderr } = run(dbPath, "dry-run");
 
     const entry = JSON.parse(stderr.trim().split("\n").at(-1) ?? "{}");
-    expect(entry.shareExpiry).toEqual({ expiredShareIds: [expired] });
+    expect(entry.shareExpiry).toEqual({
+      expiredShareIds: [expired],
+      busyShareIds: [],
+    });
     expect(statusOf(dbPath, expired)).toBe("committed");
     expect(statusOf(dbPath, live)).toBe("committed");
   });
@@ -591,7 +594,12 @@ describe("purge-retention CLI", () => {
     );
     expect(
       events.find((entry) => entry.event === "share_expiry_completed"),
-    ).toMatchObject({ endedCount: 1, endedIds: [expired] });
+    ).toMatchObject({
+      endedCount: 1,
+      endedIds: [expired],
+      busyCount: 0,
+      busyIds: [],
+    });
     expect(statusOf(dbPath, expired)).toBe("ended");
     expect(namesIn(dbPath)).not.toContain(shareDocumentName(expired));
     expect(statusOf(dbPath, live)).toBe("committed");

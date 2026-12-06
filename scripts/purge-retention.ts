@@ -247,19 +247,23 @@ const shareExpiryMs = () => SHARE_EXPIRY_DAYS * DAY_MS;
 /**
  * Ends the shares past their expiry (`endExpiredShares`), as their next
  * connection would; Hocus closes any still open within
- * `SHARE_ENDED_POLL_SECONDS`. `apply: false` (dry-run) only lists them.
- * Does nothing where shares never ran (no `shares` table).
+ * `SHARE_ENDED_POLL_SECONDS`. `expiredShareIds` are the ones ended, and
+ * `busyShareIds` the ones skipped because the write lock stayed taken (the
+ * next run ends them). `apply: false` (dry-run) only lists them. Does
+ * nothing where shares never ran (no `shares` table).
  */
 export function runShareExpiry(
   db: Database,
   { apply, nowMs = Date.now() }: { apply: boolean; nowMs?: number },
-): { expiredShareIds: string[] } {
-  if (!hasTable(db, "shares")) return { expiredShareIds: [] };
-  return {
-    expiredShareIds: apply
-      ? endExpiredShares(db, nowMs, shareExpiryMs())
-      : findExpiredShareIds(db, nowMs, shareExpiryMs()),
-  };
+): { expiredShareIds: string[]; busyShareIds: string[] } {
+  if (!hasTable(db, "shares")) return { expiredShareIds: [], busyShareIds: [] };
+  if (!apply)
+    return {
+      expiredShareIds: findExpiredShareIds(db, nowMs, shareExpiryMs()),
+      busyShareIds: [],
+    };
+  const { endedIds, busyIds } = endExpiredShares(db, nowMs, shareExpiryMs());
+  return { expiredShareIds: endedIds, busyShareIds: busyIds };
 }
 
 /**
@@ -283,10 +287,14 @@ export function runAssetSweep(
 
 function endShares(db: Database): void {
   try {
-    const { expiredShareIds } = runShareExpiry(db, { apply: true });
+    const { expiredShareIds, busyShareIds } = runShareExpiry(db, {
+      apply: true,
+    });
     logAbuseEvent("share_expiry_completed", {
       endedCount: expiredShareIds.length,
       endedIds: expiredShareIds,
+      busyCount: busyShareIds.length,
+      busyIds: busyShareIds,
     });
   } catch (error) {
     // Each share ends in its own transaction; the next day's run ends the

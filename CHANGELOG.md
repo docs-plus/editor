@@ -24,7 +24,9 @@ since the previous tag.
   `SHARE_ENDED_POLL_SECONDS`.
 - Each share ends in its own `IMMEDIATE` transaction whose `UPDATE`
   re-checks the expiry against the row as it is then, so a share edited or
-  first saved after the run listed it is never ended.
+  first saved after the run listed it is never ended. A share that finds
+  the write lock taken is retried (`withBusyRetry`, as the asset sweep
+  does); one that stays busy is skipped (`busyIds`) and the rest still end.
 - The privacy page now says a shared document is deleted 30 days after its
   last edit "(within a day)".
 
@@ -32,8 +34,9 @@ since the previous tag.
 
 - No host change. The first `on` run after this deploy ends every share
   already past its expiry and logs them as `share_expiry_completed`
-  (`endedCount`, `endedIds`); a dry run lists them under `shareExpiry`.
-  `share_expiry_failed` means the run exits 1; the next run retries.
+  (`endedCount`, `endedIds`, `busyCount`, `busyIds`); a dry run lists them
+  under `shareExpiry`. `share_expiry_failed` means the run exits 1; the
+  next run retries.
 
 ### Deploy: My documents on in production, on tiny.docs.plus (#460)
 

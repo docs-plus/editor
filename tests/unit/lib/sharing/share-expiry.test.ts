@@ -21,6 +21,7 @@ import {
   recordShareStored,
   type ShareRow,
 } from "@/lib/sharing/share-store";
+import { isSqliteBusyError } from "@/lib/sqlite-open";
 import { createShareDb, seedShare } from "@/tests/helpers/share-db";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -99,8 +100,9 @@ describe("endExpiredShares", () => {
     const db = createShareDb();
     const ids = seedAll(db);
 
-    const ended = endExpiredShares(db, NOW, EXPIRY);
+    const { endedIds: ended, busyIds } = endExpiredShares(db, NOW, EXPIRY);
 
+    expect(busyIds).toEqual([]);
     expect(ended.sort()).toEqual([ids.pendingOld, ids.committedOld].sort());
     for (const id of ended) {
       expect(row(db, id)).toMatchObject({
@@ -135,7 +137,10 @@ describe("endExpiredShares", () => {
     seedAll(db);
     endExpiredShares(db, NOW, EXPIRY);
 
-    expect(endExpiredShares(db, NOW, EXPIRY)).toEqual([]);
+    expect(endExpiredShares(db, NOW, EXPIRY)).toEqual({
+      endedIds: [],
+      busyIds: [],
+    });
     db.close();
   });
 
@@ -144,7 +149,10 @@ describe("endExpiredShares", () => {
     share(db, NOW - 60_000);
     share(db, NOW - 40 * DAY, NOW - DAY);
 
-    expect(endExpiredShares(db, NOW, EXPIRY)).toEqual([]);
+    expect(endExpiredShares(db, NOW, EXPIRY)).toEqual({
+      endedIds: [],
+      busyIds: [],
+    });
     db.close();
   });
 });
@@ -215,7 +223,10 @@ describe("share expiry against a second connection (real SQLite file)", () => {
     const { purge, hocus } = open();
     const id = share(purge, NOW - 40 * DAY, NOW - EXPIRY - DAY);
 
-    expect(endExpiredShares(purge, NOW, EXPIRY)).toEqual([id]);
+    expect(endExpiredShares(purge, NOW, EXPIRY)).toEqual({
+      endedIds: [id],
+      busyIds: [],
+    });
 
     expect(row(hocus, id)).toMatchObject({
       status: "ended",
@@ -243,6 +254,75 @@ describe("share expiry against a second connection (real SQLite file)", () => {
 
     expect(endShareIfExpired(purge, id, NOW, EXPIRY)).toBe(false);
     expect(row(purge, id).status).toBe("committed");
+    purge.close();
+    hocus.close();
+  });
+
+  /**
+   * The purge's connection, whose first `busyTries` share transactions
+   * fail with the real `SQLITE_BUSY` error Hocus holding the lock gives.
+   */
+  const busyAtFirst = (purge: Database, hocus: Database, busyTries: number) => {
+    purge.exec("PRAGMA busy_timeout = 0");
+    hocus.exec("BEGIN IMMEDIATE");
+    let busy: unknown;
+    try {
+      purge.exec("BEGIN IMMEDIATE");
+    } catch (error) {
+      busy = error;
+    }
+    hocus.exec("ROLLBACK");
+    expect(isSqliteBusyError(busy)).toBe(true);
+    let left = busyTries;
+    return new Proxy(purge, {
+      get(target, key) {
+        if (key !== "transaction") {
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+        return (run: () => unknown) => {
+          const transaction = target.transaction(run);
+          return {
+            immediate: () => {
+              if (left > 0) {
+                left -= 1;
+                throw busy;
+              }
+              return transaction.immediate();
+            },
+          };
+        };
+      },
+    });
+  };
+
+  it("retries a share whose end finds the write lock taken", () => {
+    const { purge, hocus } = open();
+    const id = share(purge, NOW - 40 * DAY, NOW - EXPIRY - DAY);
+
+    expect(endExpiredShares(busyAtFirst(purge, hocus, 2), NOW, EXPIRY)).toEqual(
+      { endedIds: [id], busyIds: [] },
+    );
+    expect(row(hocus, id).status).toBe("ended");
+    purge.close();
+    hocus.close();
+  });
+
+  it("skips a share that stays busy and ends the rest", () => {
+    const { purge, hocus } = open();
+    const first = share(purge, NOW - 40 * DAY, NOW - EXPIRY - 2 * DAY);
+    const second = share(purge, NOW - 40 * DAY, NOW - EXPIRY - DAY);
+
+    expect(endExpiredShares(busyAtFirst(purge, hocus, 3), NOW, EXPIRY)).toEqual(
+      { endedIds: [second], busyIds: [first] },
+    );
+    expect(row(hocus, first).status).toBe("committed");
+    expect(row(hocus, second).status).toBe("ended");
+    // The next run ends it.
+    expect(endExpiredShares(purge, NOW, EXPIRY)).toEqual({
+      endedIds: [first],
+      busyIds: [],
+    });
     purge.close();
     hocus.close();
   });

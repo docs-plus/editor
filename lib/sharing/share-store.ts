@@ -1,5 +1,6 @@
 import { type Database, SQLiteError } from "bun:sqlite";
 
+import { withBusyRetry } from "@/lib/security/json-body";
 import {
   bootstrapShareAssetTables,
   copyShareAssets,
@@ -10,6 +11,7 @@ import {
   SHARE_END_REASONS,
   type ShareEndReason,
 } from "@/lib/sharing/share-reasons";
+import { isSqliteBusyError } from "@/lib/sqlite-open";
 
 /**
  * The `shares` table (plan §6, P4.2a). Created only when `HOCUS_SHARES` is
@@ -279,18 +281,29 @@ export function findExpiredShareIds(
  * (`authenticateShare`), so a share nobody opens again still goes on time.
  * Each share ends in its own transaction (`endShareIfExpired`) whose
  * `UPDATE` re-checks the expiry against the row as it is then: a share
- * edited or committed after the list was read is left alone. Returns the
- * ids ended.
+ * edited or committed after the list was read is left alone. Each is
+ * retried while another process holds the write lock (`withBusyRetry`, as
+ * the asset sweep does); one that stays busy is skipped, listed in
+ * `busyIds`, and ends on the next run or connection. The rest go on.
  * The Hocus process closes their live connections (`closeEndedShares`).
  */
 export function endExpiredShares(
   db: Database,
   nowMs: number,
   expiryMs: number,
-): string[] {
-  return findExpiredShareIds(db, nowMs, expiryMs).filter((shareId) =>
-    endShareIfExpired(db, shareId, nowMs, expiryMs),
-  );
+): { endedIds: string[]; busyIds: string[] } {
+  const endedIds: string[] = [];
+  const busyIds: string[] = [];
+  for (const shareId of findExpiredShareIds(db, nowMs, expiryMs)) {
+    try {
+      if (withBusyRetry(() => endShareIfExpired(db, shareId, nowMs, expiryMs)))
+        endedIds.push(shareId);
+    } catch (error) {
+      if (!isSqliteBusyError(error)) throw error;
+      busyIds.push(shareId);
+    }
+  }
+  return { endedIds, busyIds };
 }
 
 /**
