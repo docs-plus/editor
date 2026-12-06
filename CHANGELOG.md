@@ -72,6 +72,57 @@ since the previous tag.
   1 a heading (`1lh`), and `9em` for lists, quotes, code and tables.
   Classic keeps its rem values.
 
+### Fixed: folder renames, moves, Trash and restore survive an immediate reload (#484)
+
+#### Fixed
+
+- **A library change could undo itself on reload:** renaming a folder,
+  moving a document, or trashing or restoring one in My documents and
+  reloading at once could bring back the previous state. The sidebar
+  shows the change at once, but its save to IndexedDB was still in
+  flight, and the browser aborts that save when the page unloads. On a
+  production build the `library-backup-folder` "after a move, Trash,
+  restore and folder rename" test failed 3 runs in 12.
+  - The index now writes its unsaved changes to `localStorage` in
+    `pagehide`, next to #479's document journal, and replays them when
+    the library next opens, before it reads the rows
+    (`lib/platform/web/library/idb-document-index.ts`).
+  - Each index write stores a commit marker in the same transaction, so
+    the replay applies only what never committed, and nothing at all when
+    another tab has written since: it never brings back what another tab
+    deleted or undoes a newer move.
+  - Limits: any write by another tab since (even opening a document
+    there) drops this tab's whole entry, and of two tabs that journaled
+    against the same marker only the one replayed first applies. An entry
+    over 256 K characters (a move of about 2,400 documents at once) is not
+    kept. Entries carry a version and are checked field by field; a
+    corrupt one is dropped and never stops My documents from opening.
+  - Deploy window: a tab still on the code before this fix writes without
+    the marker, so a newer tab's replay can undo a delete or move it made
+    after the newer tab's last write. It closes once every tab reloads.
+
+### Fixed: a rename in My documents survives an immediate reload (#479)
+
+#### Fixed
+
+- **A renamed document could come back with its old title:** renaming a
+  document in the My documents sidebar and reloading at once could show
+  the previous title again. The rename shows at once, but its save to
+  IndexedDB was still in flight, and the browser aborts that save when the
+  page unloads. On a production build the `library-route` rename test
+  failed in about 1 run in 10.
+  - The tab now writes what it hasn't saved yet to `localStorage` in
+    `pagehide`, which finishes before the page goes. When My documents
+    next starts, it opens each such document (whether or not anyone
+    reopens it), saves what IndexedDB lacks, then removes the entry
+    (`lib/platform/web/library/unload-journal.ts`). This covers the last
+    second of typing before a reload, too.
+  - Bounded: one entry per document, at most 256 KiB and 1,000 queued
+    edits (checked before merging, so `pagehide` stays quick), scoped to
+    the library's id, dropped after 14 days unread or when the document
+    is purged or isn't in the library; **Delete my library** removes them
+    all.
+
 ### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
 
 #### Fixed

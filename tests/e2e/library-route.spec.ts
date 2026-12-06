@@ -254,6 +254,25 @@ test.describe("library UI (W5)", () => {
     });
   });
 
+  test("renaming a document that isn't open survives a reload", async ({
+    page,
+  }) => {
+    await openLibrary(page);
+    await newDocument(page, "Draft", "Body.");
+    await newDocument(page, "Other", "Other body.");
+    await row(page, "Draft").focus();
+    await page.keyboard.press("F2");
+    const field = page.getByRole("textbox", { name: "Title" });
+    await field.fill("Final");
+    await field.press("Enter");
+    await expect(row(page, "Final")).toBeVisible();
+    // At once: the rename's save may still be in flight (#479).
+    await page.reload();
+    await expect(row(page, "Other")).toBeVisible({ timeout: 30_000 });
+    await expect(row(page, "Final")).toBeVisible();
+    await expect(row(page, "Draft")).toHaveCount(0);
+  });
+
   test("Quick Open finds and opens a document", async ({ page }) => {
     await openLibrary(page);
     await newDocument(page, "Alpha notes", "A.");

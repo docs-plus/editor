@@ -99,6 +99,11 @@ import {
 } from "@/lib/platform/web/library/receive-copy";
 import { detectEngine } from "@/lib/platform/web/library/storage-health";
 import {
+  browserJournalStorage,
+  createIndexJournal,
+  createUnloadJournal,
+} from "@/lib/platform/web/library/unload-journal";
+import {
   createWebDocSession,
   type WebDocSession,
 } from "@/lib/platform/web/library/web-doc-session";
@@ -118,6 +123,7 @@ import {
 } from "./backup-ui";
 import { BrowserChip } from "./browser-chip";
 import { CopyDialog } from "./copy-dialog";
+import { forgetPurged } from "./forget-purged";
 import { LibraryProblem, type ProblemKind } from "./library-problem";
 import {
   InAppBanner,
@@ -344,6 +350,15 @@ function copyFailureMessage(failure: string): string {
   }
 }
 
+/** Whether `index` has the document, listed or in the Trash. */
+function isListed(index: IdbDocumentIndex, id: string): boolean {
+  const snapshot = index.snapshot();
+  return (
+    snapshot.items.some((item) => item.id === id) ||
+    (snapshot.trashed?.some((item) => item.id === id) ?? false)
+  );
+}
+
 /** Opens storage, the index and the session; closes all on unmount. */
 function useLibraryConnection() {
   const [library, setLibrary] = useState<Library | null>(null);
@@ -401,29 +416,42 @@ function useLibraryConnection() {
         // state, at open and compaction (image store spec §3.4).
         const rawBlobs = new IdbBlobStore({ library: db });
         const blobs = withPendingRefs(rawBlobs);
+        // An append the unload cuts off is kept and stored next time (#479).
+        const journal = createUnloadJournal(
+          browserJournalStorage(),
+          db.evictionSentinel ?? "",
+        );
         const session = createWebDocSession({
           store,
           describe: describeDoc,
           setTitle: setTitleText,
           onStoredState: recountStoredStates(blobs),
           onHealth,
+          journal,
         });
         checkMarker(db.evictionSentinel);
         index = await IdbDocumentIndex.open({
           library: db,
+          // Writes the unload cuts off are replayed here next time (#484).
+          journal: createIndexJournal(
+            browserJournalStorage(),
+            db.evictionSentinel ?? "",
+          ),
           renameTitle: (id, title) => {
             session.rename(id, title).catch(() => {
               announce("Couldn’t rename this document. Try again.");
               opened.reload();
             });
           },
-          // A purged document names no image any more.
-          onPurged: (ids) => {
-            for (const id of ids) void blobs.recount(id, []).catch(() => {});
-          },
+          onPurged: forgetPurged({ blobs, journal }),
         });
         const cancelGc = scheduleImageGc(rawBlobs);
         const opened: IdbDocumentIndex = index;
+        // What the last page couldn't save: stored now, whether or not the
+        // document is opened again.
+        void session
+          .recoverJournaled((id) => isListed(opened, id))
+          .catch(() => {});
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
         const unhook = db.addCloseHook(async () => {

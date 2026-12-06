@@ -45,6 +45,8 @@ export const RETRY_MAX_MS = 60_000;
 export const COMPACT_MAX_ROWS = 500;
 /** …or this many bytes of rows. */
 export const COMPACT_MAX_BYTES = 1024 * 1024;
+/** `unsaved()` merges at most this many parts (about 7 ms for typing). */
+export const UNSAVED_MAX_PARTS = 1000;
 /** Unacked bytes past this are app health `saving_behind` (architecture §6.1). */
 export const SAVING_BEHIND_BYTES = 4 * 1024 * 1024;
 
@@ -191,6 +193,25 @@ export class Batcher {
     );
     this.kick();
     return done;
+  }
+
+  /**
+   * Every update pushed and not yet acked (queued or in flight), merged into
+   * one. The web library writes it to its unload journal in `pagehide`,
+   * where an append in flight can't finish. Null when all are acked, and
+   * when there is more than `maxBytes` or `UNSAVED_MAX_PARTS` parts to
+   * merge: checked first, because merging is superlinear (20,000 parts
+   * take over a second), and `pagehide` must stay quick. A healthy
+   * session holds about a second of edits; only failing saves pile up.
+   */
+  unsaved(maxBytes: number): Uint8Array | null {
+    if (this.unacked === 0 || this.unacked > maxBytes) return null;
+    let count = 0;
+    for (const batch of this.queue) count += batch.parts.length;
+    if (count > UNSAVED_MAX_PARTS) return null;
+    const parts = this.queue.flatMap((batch) => batch.parts);
+    if (parts.length === 0) return null;
+    return parts.length === 1 ? parts[0] : Y.mergeUpdates(parts);
   }
 
   /** True while stopped at the size cap (`document_too_large`). */
