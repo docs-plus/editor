@@ -81,13 +81,18 @@ function makeHost(
   options: {
     locks?: FakeLocks | null;
     maxDocBytes?: number;
+    shares?: "on" | "off";
     on?: { library: LibraryDb; secrets: IdbSecretStore };
     broadcast?: ShareBroadcast;
   } = {},
 ) {
   const lib = options.on?.library ?? library;
   const store = options.on?.secrets ?? secrets;
-  const info = { ...SHARE_INFO, maxDocBytes: options.maxDocBytes ?? 2_097_152 };
+  const info = {
+    ...SHARE_INFO,
+    maxDocBytes: options.maxDocBytes ?? 2_097_152,
+    features: { shares: options.shares ?? "on" },
+  };
   const client = createShareClient({
     fetch: browserFetch(db, undefined, [], info),
     library: idbShareLibrary(store, lib, {
@@ -222,6 +227,25 @@ describe("web share host (W10)", () => {
       "edit",
       "view",
     ]);
+  });
+
+  test("share.info asks no server; a Share that finds sharing off says so", async () => {
+    const host = makeHost({ shares: "off" });
+    const id = await newDoc();
+    // Before any Share: taken as on, with no request.
+    expect(await host.invoke("share.info", {})).toEqual({
+      ok: true,
+      value: { enabled: true, shares: true, protection: "plain_text" },
+    });
+    host.setConsent(consent(true));
+    expect(await host.invoke("share.start", { docId: id })).toMatchObject({
+      ok: false,
+      error: { code: "shares_off" },
+    });
+    expect(await host.invoke("share.info", {})).toMatchObject({
+      ok: true,
+      value: { shares: false },
+    });
   });
 
   test("a document over the server's cap is refused before anything is made", async () => {

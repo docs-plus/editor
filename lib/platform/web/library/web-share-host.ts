@@ -375,17 +375,15 @@ export function createWebShareHost(deps: WebShareHostDeps): WebShareHost {
   ): Promise<HostResult<unknown>> {
     const docId = String(args.docId ?? "");
     switch (channel) {
-      case "share.info": {
-        const answer = await client.info();
-        return answer.ok
-          ? ok({
-              enabled: true,
-              shares: answer.value.shares,
-              maxDocBytes: answer.value.maxDocBytes,
-              protection: "plain_text",
-            })
-          : fail(answer.code);
-      }
+      // As desktop main answers it: no request (opening a document never
+      // reaches the server). `shares` is the server's switch as the last
+      // Share found it, true before one has; Share asks again each time.
+      case "share.info":
+        return ok({
+          enabled: true,
+          shares: client.knownShares() ?? true,
+          protection: "plain_text",
+        });
       case "share.start":
         return start(args as CallArgs<"share.start">);
       case "share.commit": {

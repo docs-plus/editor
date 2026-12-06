@@ -177,14 +177,14 @@ export function WebShareControl({
   };
 
   // Local, not shared yet: Share right in the header, as desktop. On a
-  // phone it is one of the header's icons.
+  // phone it is one of the header's icons. Never disabled for the server's
+  // switch: each press asks the server again (as desktop, #469).
   if (state.kind === "local" && !state.shareFailed && live.resolved)
     return phone ? (
       <button
         type="button"
         className="lwp-icon"
         aria-label="Share live"
-        disabled={live.serverOff}
         title={live.serverOff ? SERVER_OFF_REASON : undefined}
         onClick={() => live.share()}
         data-testid="library-share"
@@ -196,7 +196,6 @@ export function WebShareControl({
         size="sm"
         variant="outline"
         className="lws-share-button"
-        disabled={live.serverOff}
         title={live.serverOff ? SERVER_OFF_REASON : undefined}
         onClick={() => live.share()}
         data-testid="library-share"
