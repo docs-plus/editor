@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { GA_MEASUREMENT_ID } from "./lib/analytics-config";
+import { libraryOriginProblem } from "./lib/library/origin-guards";
 import { buildContentSecurityPolicy } from "./lib/security/content-security-policy";
 import { hocusHttpOrigin } from "./lib/sharing/hocus-http-origin";
 
@@ -201,20 +202,18 @@ async function webHeaders() {
 
 // Desktop is a static export loaded from app://tinydocy. Only the build
 // exports: `next dev` (the `local` Playwright project) serves as usual.
-/**
- * My documents never ships on the sandbox's origin (web library W-D8, Q1):
- * there the sandbox's `'unsafe-inline'`, X widgets and GA could read every
- * library document. A production build with the library on needs
- * `LIBRARY_HOST`; `LIBRARY_ALLOW_SHARED_ORIGIN=1` is for local and test
- * builds only.
- */
+/** My documents, or sharing from it, never ships on the sandbox's origin unasked. */
 function assertLibraryOrigin(): void {
-  if (process.env.NEXT_PUBLIC_LIBRARY?.trim() !== "1") return;
-  if (process.env.LIBRARY_HOST?.trim()) return;
-  if (process.env.LIBRARY_ALLOW_SHARED_ORIGIN === "1") return;
-  throw new Error(
-    "NEXT_PUBLIC_LIBRARY=1 needs LIBRARY_HOST (the library's own origin) in a production build. For a local or test build only, set LIBRARY_ALLOW_SHARED_ORIGIN=1.",
-  );
+  const env = process.env;
+  const problem = libraryOriginProblem({
+    NEXT_PUBLIC_LIBRARY: env.NEXT_PUBLIC_LIBRARY,
+    NEXT_PUBLIC_LIBRARY_SHARING: env.NEXT_PUBLIC_LIBRARY_SHARING,
+    LIBRARY_HOST: env.LIBRARY_HOST,
+    LIBRARY_ALLOW_SHARED_ORIGIN: env.LIBRARY_ALLOW_SHARED_ORIGIN,
+    LIBRARY_SHARING_ALLOW_SHARED_ORIGIN:
+      env.LIBRARY_SHARING_ALLOW_SHARED_ORIGIN,
+  });
+  if (problem) throw new Error(problem);
 }
 
 export default function config(phase: string): NextConfig {
