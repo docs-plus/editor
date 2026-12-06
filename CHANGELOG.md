@@ -47,6 +47,10 @@ since the previous tag.
   library's own origin when `LIBRARY_HOST` gives it one
   (`NEXT_PUBLIC_LIBRARY_ORIGIN`), else `/library` on this site.
   `NEXT_PUBLIC_LIBRARY_SITE_URL` is gone.
+- **The purge never writes a new `db-first.sqlite`.** The one kept forever
+  is production's from 2026-11-22, before shared documents existed; a run
+  that finds it missing writes only a dated copy (kept 14 days), so no
+  permanent backup can hold shares. `/privacy` now says so.
 
 #### Known gaps
 
@@ -56,8 +60,7 @@ since the previous tag.
 - **My documents' editor doesn't mount comments** yet, so
   `NEXT_PUBLIC_COMMENTS=on` reaches live shares only.
 - **An expired share is deleted only when its link is next used** (no sweep
-  ends it), and the daily database backups hold shares for 14 days
-  (`db-first.sqlite` is kept for good).
+  ends it), and the daily database backups hold shares for 14 days.
 - **Moving to `LIBRARY_HOST` later strands what browsers stored here:** the
   sandbox's `/library` then redirects, so nothing can open the old copies.
   Plan a migration first (deploy runbook, "Production feature flags").

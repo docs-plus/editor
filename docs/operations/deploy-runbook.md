@@ -220,14 +220,16 @@ says what a run may do:
   copy is written as `*.partial` and renamed when complete. If the backup
   fails, the run logs `retention_purge_backup_failed`, exits 1 and deletes
   nothing.
-  - The very first backup is `db-first.sqlite`: the state before any purge.
-    It is **kept forever**, so it keeps every document the purge later
-    deletes, including content taken down or deleted by its author. When a
-    takedown must be complete, or once the snapshot is no longer needed,
-    delete it by hand.
-  - Later ones are `db-<UTC time>.sqlite`, deleted after **14 days** by age,
-    not by count, so extra runs cannot push out the copies from before a
-    purge.
+  - Each run writes `db-<UTC time>.sqlite`, deleted after **14 days** by
+    age, not by count, so extra runs cannot push out the copies from before
+    a purge.
+  - `db-first.sqlite` is the backup the first real purge wrote (2026-11-22,
+    before shared documents existed). It is **kept forever**, so it keeps
+    every sandbox document the purge later deleted, including content taken
+    down or deleted by its author. When a takedown must be complete, or
+    once the snapshot is no longer needed, delete it by hand. Runs never
+    write it again (#460): a deleted `db-first.sqlite` stays deleted, so no
+    permanent copy ever holds shared documents. The privacy page says so.
   - Check there is room for about 16 copies of `db.sqlite` (the first, 14
     daily, and the one being written).
 - **Restore** a document from a backup by copying its `documents` row back
@@ -243,9 +245,10 @@ says what a run may do:
   non-login shell doesn't have `~/.bun/bin` on `PATH`.
   When the listed documents are ones that should go, change `PURGE_MODE` to
   `on` in `ecosystem.config.cjs` in a pull request. The deploy after it merges
-  updates the app (without purging); the next 03:17 run writes
-  `db-first.sqlite` and does the first real purge. To stop purging,
-  set `off` (or back to `dry-run`) the same way. For an immediate stop on
+  updates the app (without purging); the next 03:17 run writes its backup
+  and does the first real purge. (Production's first run, on 2026-11-22,
+  wrote `db-first.sqlite`; runs no longer write a permanent copy.) To stop
+  purging, set `off` (or back to `dry-run`) the same way. For an immediate stop on
   the host, `bunx pm2@6.0.14 stop editor-purge`, which also stops its cron
   (the next deploy registers it again).
 

@@ -50,10 +50,15 @@ export type PurgeMode = "off" | "dry-run" | "on";
 
 const PURGE_MODES: readonly PurgeMode[] = ["off", "dry-run", "on"];
 
-/** Days a dated backup is kept; `db-first.sqlite` is kept forever. */
+/** Days a dated backup is kept. */
 export const PURGE_BACKUP_RETENTION_DAYS = 14;
 
-/** The very first backup, taken before the first real purge. Never deleted. */
+/**
+ * The backup taken before the first real purge (production's is from
+ * 2026-11-22, before shared documents existed). Never deleted, and never
+ * written again: a run that finds it missing writes a dated copy, so a
+ * deleted one can't come back as a permanent copy holding shares.
+ */
 export const FIRST_BACKUP_NAME = "db-first.sqlite";
 
 /**
@@ -193,9 +198,9 @@ const backupStamp = (ms: number) =>
 
 /**
  * Copies the database with `VACUUM INTO` (a consistent snapshot, safe while
- * Hocus writes) into `backups/` next to `dbPath`. The first backup ever is
- * `db-first.sqlite` and is kept forever; later ones are
- * `db-<UTC time>.sqlite`, deleted after PURGE_BACKUP_RETENTION_DAYS. The copy
+ * Hocus writes) into `backups/` next to `dbPath`, as
+ * `db-<UTC time>.sqlite`, deleted after PURGE_BACKUP_RETENTION_DAYS; an
+ * existing FIRST_BACKUP_NAME is left alone. The copy
  * is written under a temporary name and renamed, so a killed run never
  * leaves a half-written backup. Throws if the copy fails.
  */
@@ -209,8 +214,7 @@ export function backupDatabase(
 ): string {
   const dir = path.join(path.dirname(path.resolve(dbPath)), "backups");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const first = path.join(dir, FIRST_BACKUP_NAME);
-  const file = existsSync(first) ? path.join(dir, backupStamp(nowMs)) : first;
+  const file = path.join(dir, backupStamp(nowMs));
   const partial = `${file}.partial`;
   // A run killed while copying leaves its .partial behind under a name no
   // later run would reuse. Only one purge runs at a time, so any left is junk.

@@ -120,7 +120,9 @@ export default function PrivacyPage() {
           from the server, and its images within three days. An expired document
           stays on the server until someone next uses its link, which deletes
           it. Our server&apos;s database, shared documents included, is backed
-          up daily and backups are kept for {PRIVACY_RETENTION.backupDays} days.
+          up daily, and each daily backup is kept for{" "}
+          {PRIVACY_RETENTION.backupDays} days. We also keep one backup taken
+          before shared documents existed, which holds none of them.
         </p>
         <p>
           When a document is shared, the server keeps a keyed hash of the
