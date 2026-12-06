@@ -14,7 +14,8 @@ since the previous tag.
 #### Added
 
 - **Add to My documents** on the `/s/` page, next to Continue in browser,
-  behind `NEXT_PUBLIC_LIBRARY_SHARING` (off by default). It opens the
+  behind `NEXT_PUBLIC_LIBRARY_SHARING` with `NEXT_PUBLIC_LIBRARY` (both off
+  by default). It opens the
   library's join address, `/library/join` (`/join` on the library's own
   host), with the share in the URL fragment only. The library clears the
   fragment from the address bar and history as soon as it reads it, asks
@@ -24,6 +25,11 @@ since the previous tag.
   runs in the chromium project; CI's e2e build turns the flag on.
 - A joined document's sharing chip has no Manage sharing: only the owner
   can stop or reset the link.
+- Joining a share this library already holds opens its document, out of
+  Trash if it was there; two tabs joining one link at once open the same
+  document. If sharing didn't load, the page says so instead of dropping
+  the link, and a build without sharing still clears a join link's secret
+  from the address bar.
 
 #### Deploy
 
