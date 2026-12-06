@@ -77,6 +77,16 @@ describe("share server flags", () => {
     expect(config.SHARE_SCHEMA_FLOOR).toBe(3);
   });
 
+  it("lets a test shorten the failed-token window, never production", async () => {
+    const { failedTokensWindowMs } = await loadConfig();
+    expect(failedTokensWindowMs(undefined, "production")).toBe(60_000);
+    expect(failedTokensWindowMs("8000", "test")).toBe(8_000);
+    expect(failedTokensWindowMs("8000", "production")).toBe(60_000);
+    expect(failedTokensWindowMs("120000", "production")).toBe(120_000);
+    // Below the floor: the default, as every other limit here.
+    expect(failedTokensWindowMs("10", undefined)).toBe(60_000);
+  });
+
   it("normalises the CORS origins", async () => {
     process.env.HOCUS_SHARE_ORIGINS =
       " https://my.tiny.docs.plus/ , app://tinydocy ,, ";
