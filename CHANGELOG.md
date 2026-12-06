@@ -24,7 +24,8 @@ since the previous tag.
   collaborator's edit keeps the open.
 - **Editor chunk ledger:** +357 B gz with production's flags, +352 B in the
   default build (`EDITOR_CHUNK_LEDGER_BYTES` 26,091,
-  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,221).
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,221); the library chunk +3 B
+  with production's flags (`LIBRARY_CHUNK_LEDGER_BYTES` 101,658).
 
 ### Added: bundle fences on the build production ships (#491)
 
