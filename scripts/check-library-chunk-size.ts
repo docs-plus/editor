@@ -190,12 +190,12 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   in the production-flags build from 5 to 6 digits (see the editor
  *   ledger), +376 B gz on this group. Clean production-flags build of the
  *   batch: 123,273 B. 101,753 + 376 = 102,129.
- * - The remote caret mapped through every edit in its block (#496): +1 B.
+ * - The remote caret mapped through every edit in its block (#496): +2 B.
  *   The y-tiptap patch's sync plugin is shared with the library's editor.
- *   Clean production-flags builds on `main` at 646240c: 123,273 → 123,274
- *   B. 102,129 + 1 = 102,130.
+ *   Clean production-flags builds on `main` at 646240c: 123,273 → 123,275
+ *   B. 102,129 + 2 = 102,131.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 102_130;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 102_131;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
