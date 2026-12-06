@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: tables scroll sideways on a phone instead of splitting words (#505)
+
+#### Fixed
+
+- **A table with four or more columns split its words mid-letter on a
+  phone** ("Guid/es", "Plannin/g"): under `table-layout: fixed` cells
+  ignore `min-width`, so at 390 px five columns were squeezed to 68 px
+  each and nothing scrolled. A table is still the page's width, but never
+  narrower than about 12 letters (`12ch` plus the cell's padding, so it
+  follows the text size and font) for each column without a stored
+  width, plus the stored widths (`setColumnFloor` in the table view
+  counts them). A wider table scrolls sideways inside its own wrapper;
+  the page never scrolls. Columns resized by hand keep their widths, and
+  print still fits a table to the page. Every desktop page style and
+  width draws as before (the floor engages only where a column would get
+  under it). The classic phone metrics snapshot moves 24 px: its table no
+  longer wraps words onto extra lines.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 186 B gz with production's
+flags and 205 B in the default build, measured with clean builds on
+`main` at 646240c and recorded in the D23 ledger:
+`EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 27,559 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,894 → 7,875 B. The library chunk
+group is unchanged (123,273 B).
+
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 
 #### Changed
