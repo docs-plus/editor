@@ -259,6 +259,21 @@ since the previous tag.
   cached it under that URL keeps it until it revalidates.
 - `HOCUS_SHARE_ORIGINS=https://tiny.docs.plus` already covers this origin.
 
+### Fixed: Copy to My documents could open no consent dialog (#477)
+
+#### Fixed
+
+- **A sandbox document copied to My documents sometimes never asked for
+  consent:** the new library window showed nothing. The effect that starts
+  `receiveCopy` (`components/library-web/library-root.tsx`) re-ran when the
+  lazy images host arrived and replaced the `library` object; its cleanup
+  cut `window.opener`, so the rerun had no sandbox to listen to and the
+  copy arrived unheard. It now depends only on whether the library is open,
+  so it runs once per window. In `library-copy.spec`, the consent test and
+  "Cancel stores nothing" each failed 7 of 12 runs against a production
+  build; with the fix, the whole spec passed 32 of 32. No editor chunk
+  change.
+
 ### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
 
 #### Fixed
