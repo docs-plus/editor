@@ -639,6 +639,12 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   scroll and the print reset. Clean builds on `main` at 646240c, then
  *   the branch: production's flags 420,545 → 420,763 B gz, default
  *   412,651 → 412,888 B gz. 27,373 + 218 = 27,591.
+ * - Sankey width floor (#507): +60 B in both builds. CSS only: the
+ *   Mermaid preview scrolls sideways and a sankey's host keeps at least
+ *   420 px (`:has(> svg.pele-sankey)`), with a print reset. Clean builds
+ *   on `main` at 646240c, then the branch: production's flags 420,545 →
+ *   420,605 B gz, default 412,651 → 412,711 B gz; P = D, so
+ *   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 27,373 + 60 = 27,433.
  */
 export const EDITOR_CHUNK_LEDGER_BYTES = 29_127;
 
