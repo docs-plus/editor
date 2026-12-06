@@ -5,7 +5,15 @@
  * keeps typing; every case ends with Bob's text on the server, in a fresh
  * reader's copy and in Bob's own, and Bob still syncing (no reload).
  */
-import { afterAll, afterEach, describe, expect, it, mock } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from "bun:test";
 import { rmSync } from "node:fs";
 import path from "node:path";
 
@@ -15,6 +23,7 @@ import * as Y from "yjs";
 
 import { withClientVersion } from "@/lib/schema-version";
 import { HOLD_TIMEOUT_MS } from "@/lib/sync/held-deletes";
+import { parseSyncChecked } from "@/lib/sync/sync-check";
 import { importFresh, resetModules } from "@/tests/helpers/import-fresh";
 import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
 import {
@@ -922,6 +931,94 @@ describe("held deletes against a real Hocus (#434 review)", () => {
       expect(await stored(name)).toBe("Hi some text");
       expect(session.rejectedReason).toBeNull();
       expect((hocus as SpawnedHocus).logs()).toContain('"kind":"placement"');
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/**
+ * Drops the sync-check echoes `socket` receives, as from a Hocus older
+ * than #428, which ignores checks. Returns the restore.
+ */
+function dropEchoes(socket: {
+  emit: (event: string, ...args: unknown[]) => unknown;
+}) {
+  const emit = socket.emit.bind(socket);
+  const isEcho = (data: unknown) => {
+    try {
+      const decoder = decoding.createDecoder(
+        new Uint8Array(data as ArrayBuffer),
+      );
+      decoding.readVarString(decoder);
+      if (decoding.readVarUint(decoder) !== 5) return false;
+      return parseSyncChecked(decoding.readVarString(decoder)) !== null;
+    } catch {
+      return false;
+    }
+  };
+  socket.emit = (event: string, ...args: unknown[]) =>
+    event === "message" && isEcho((args[0] as MessageEvent).data)
+      ? undefined
+      : emit(event, ...args);
+  return () => {
+    socket.emit = emit;
+  };
+}
+
+/** The session's waits for an echo, `factor` times shorter. */
+function shortWaits(factor: number) {
+  const real = globalThis.setTimeout;
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: () => void,
+    ms = 0,
+    ...rest: unknown[]
+  ) =>
+    real(
+      run,
+      new Error().stack?.includes("overlap-verify") ? ms / factor : ms,
+      ...rest,
+    )) as never);
+  return () => spy.mockRestore();
+}
+
+describe("a Hocus rolled back alone, older than #428 (#443)", () => {
+  it(
+    "it never echoes: Bob's session re-syncs, then applies the peer's delete as before #428, and isn't paused",
+    async () => {
+      cleanups.push(shortWaits(50));
+      const { name, session, socket, bob } = await bobSession();
+      const before = bob.clientID;
+      cleanups.push(dropEchoes(socket as never));
+      const peer = await client(name);
+      // Bob's frame lands, but the socket drops before its acknowledgement.
+      const restore = dropIncoming(socket as never);
+      paragraphText(bob).insert(0, "Hi ");
+      await waitFor(() => text(peer.document) === "Hi some text", "landed");
+      socket.disconnect();
+      await waitFor(
+        () => socket.status === WebSocketStatus.Disconnected,
+        "Bob offline",
+      );
+      restore();
+      // A peer deletes his text while he's away.
+      paragraphText(peer.document).delete(0, 3);
+      await waitFor(() => !peer.hasUnsyncedChanges, "delete acked");
+      void socket.connect();
+      // Held while no echo comes, then applied once the server has answered
+      // every re-sync without one.
+      await waitFor(
+        () => text(bob) === "some text" || session.rejectedReason !== null,
+        "Bob caught up",
+      );
+      expect(session.rejectedReason).toBeNull();
+      expect(text(bob)).toBe("some text");
+      expect(bob.clientID).toBe(before);
+      expect((hocus as SpawnedHocus).logs()).not.toContain("ws_update_overlap");
+      // Still syncing.
+      paragraphText(bob).insert(9, "!");
+      await waitFor(() => !session.provider.hasUnsyncedChanges, "acked");
+      expect(await stored(name)).toBe("some text!");
+      expect(session.rejectedReason).toBeNull();
     },
     TIMEOUT_MS,
   );

@@ -472,8 +472,25 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   is Hocus's, not in the group. Clean builds, no flags, on `main` at
  *   99531a3 (after #436): +30,413 → +32,320 B (408,301 → 410,208 B gz).
  *   16,453 + 1,907 = 18,360.
+ * - Inline nodes in a block's Yjs texts (#445, `t3/fix-inline-run-
+ *   alignment`): +1,085 B. The y-tiptap patch's `alignInlineChildren`
+ *   (y-tiptap is eager: the sync plugin) replaces #436's `alignTextRuns`:
+ *   a textblock whose inline children don't line up with its Yjs children
+ *   is written as in-place edits, a new inline node goes between the
+ *   texts or splits only the text it lands in, and a deleted one leaves
+ *   both texts in place. Clean builds, no flags, on `main` at dd1bf8f:
+ *   +32,320 → +33,405 B (410,208 → 411,293 B gz). 18,360 + 1,085 =
+ *   19,445.
+ * - Linear table map (#431, `t3/table-findwidth-linear`): +21 B.
+ *   `patches/prosemirror-tables@1.8.5.patch` (prosemirror-tables is eager:
+ *   the table extension) makes `findWidth` keep a running sum of the
+ *   columns rowspans carry into each row instead of rescanning every
+ *   earlier row: an edit inside a table under a 14,000-row rowspan took
+ *   about 1 s. Clean builds, no flags, on `main` at dd1bf8f: +32,320 →
+ *   +32,341 B (410,208 → 410,229 B gz). Sits on #445's line
+ *   (`integrate/2026-12-06-batch`): 19,445 + 21 = 19,466.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 18_360;
+export const EDITOR_CHUNK_LEDGER_BYTES = 19_466;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend

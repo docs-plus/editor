@@ -1,0 +1,86 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 6c65eb7d57e207a8cd1f2a2ae3bb99507c405cef..48851244758b61facbafac44b2067abcd63d9f00 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -180,21 +180,29 @@ function computeMap(table) {
+ }
+ function findWidth(table) {
+ 	let width = -1;
+-	let hasRowSpan = false;
++	// Columns that rowspans from the rows above take in this row: a running
++	// sum, each span's colspan dropped at the first row it no longer covers.
++	// Rescanning every earlier row (the stock code) is quadratic in rows.
++	// Same width as the stock code for whole-number spans. Upstream:
++	// ProseMirror/prosemirror-tables#347; drop this patch once it lands.
++	let carried = 0;
++	const ending = new Map();
+ 	for (let row = 0; row < table.childCount; row++) {
+ 		const rowNode = table.child(row);
+-		let rowWidth = 0;
+-		if (hasRowSpan) for (let j = 0; j < row; j++) {
+-			const prevRow = table.child(j);
+-			for (let i = 0; i < prevRow.childCount; i++) {
+-				const cell = prevRow.child(i);
+-				if (j + cell.attrs.rowspan > row) rowWidth += cell.attrs.colspan;
+-			}
++		const ended = ending.get(row);
++		if (ended !== void 0) {
++			carried -= ended;
++			ending.delete(row);
+ 		}
++		let rowWidth = carried;
+ 		for (let i = 0; i < rowNode.childCount; i++) {
+ 			const cell = rowNode.child(i);
+ 			rowWidth += cell.attrs.colspan;
+-			if (cell.attrs.rowspan > 1) hasRowSpan = true;
++			if (cell.attrs.rowspan > 1) {
++				const end = Math.ceil(row + cell.attrs.rowspan);
++				carried += cell.attrs.colspan;
++				ending.set(end, (ending.get(end) ?? 0) + cell.attrs.colspan);
++			}
+ 		}
+ 		if (width == -1) width = rowWidth;
+ 		else if (width != rowWidth) width = Math.max(width, rowWidth);
+diff --git a/dist/index.js b/dist/index.js
+index 5b4ac25594ba5722409332b1e5c812f108c9bf11..0ffa77a7bf5b0e3ef534c5091119b70f026f95cf 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -180,21 +180,29 @@ function computeMap(table) {
+ }
+ function findWidth(table) {
+ 	let width = -1;
+-	let hasRowSpan = false;
++	// Columns that rowspans from the rows above take in this row: a running
++	// sum, each span's colspan dropped at the first row it no longer covers.
++	// Rescanning every earlier row (the stock code) is quadratic in rows.
++	// Same width as the stock code for whole-number spans. Upstream:
++	// ProseMirror/prosemirror-tables#347; drop this patch once it lands.
++	let carried = 0;
++	const ending = new Map();
+ 	for (let row = 0; row < table.childCount; row++) {
+ 		const rowNode = table.child(row);
+-		let rowWidth = 0;
+-		if (hasRowSpan) for (let j = 0; j < row; j++) {
+-			const prevRow = table.child(j);
+-			for (let i = 0; i < prevRow.childCount; i++) {
+-				const cell = prevRow.child(i);
+-				if (j + cell.attrs.rowspan > row) rowWidth += cell.attrs.colspan;
+-			}
++		const ended = ending.get(row);
++		if (ended !== void 0) {
++			carried -= ended;
++			ending.delete(row);
+ 		}
++		let rowWidth = carried;
+ 		for (let i = 0; i < rowNode.childCount; i++) {
+ 			const cell = rowNode.child(i);
+ 			rowWidth += cell.attrs.colspan;
+-			if (cell.attrs.rowspan > 1) hasRowSpan = true;
++			if (cell.attrs.rowspan > 1) {
++				const end = Math.ceil(row + cell.attrs.rowspan);
++				carried += cell.attrs.colspan;
++				ending.set(end, (ending.get(end) ?? 0) + cell.attrs.colspan);
++			}
+ 		}
+ 		if (width == -1) width = rowWidth;
+ 		else if (width != rowWidth) width = Math.max(width, rowWidth);

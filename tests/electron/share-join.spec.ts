@@ -120,6 +120,51 @@ const setDark = (page: Page, dark: boolean) =>
     dark,
   );
 
+type TrashWatch = Window & {
+  __trashWatch?: MutationObserver;
+  __trashSeen?: boolean;
+};
+
+/**
+ * Run in a page (or as an init script, before it has a body): records
+ * whether the Trash notice shows there at any moment from now on (#446: a
+ * joined document isn't listed at once, and must never be called trashed
+ * meanwhile).
+ */
+function installTrashWatch() {
+  const scope = window as TrashWatch;
+  if (scope.__trashWatch) return;
+  scope.__trashSeen = false;
+  scope.__trashWatch = new MutationObserver(() => {
+    if (document.body?.textContent?.includes("is in Trash"))
+      scope.__trashSeen = true;
+  });
+  scope.__trashWatch.observe(document, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+}
+
+/**
+ * Whether the page showed the Trash notice (undefined if it was never
+ * watched, so a missed install can't pass); stops watching it.
+ */
+const sawTrashIn = (page: Page) =>
+  page.evaluate(() => {
+    const scope = window as TrashWatch;
+    scope.__trashWatch?.disconnect();
+    return scope.__trashSeen;
+  });
+
+/** Watches `page`; the returned check stops watching and answers. */
+async function watchTrashNotice(
+  page: Page,
+): Promise<() => Promise<boolean | undefined>> {
+  await page.evaluate(installTrashWatch);
+  return () => sawTrashIn(page);
+}
+
 const prompts = (app: ElectronApplication) =>
   app.evaluate(() => (globalThis as { __prompts?: string[] }).__prompts ?? []);
 
@@ -191,6 +236,7 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
   await expect(dialog).toBeVisible();
 
   const release = await holdFirstSync(guest.app);
+  const sawTrash = await watchTrashNotice(page);
   await dialog.getByRole("textbox").fill(link);
   await dialog.getByRole("button", { name: "Open" }).click();
   await expect(dialog).toBeHidden();
@@ -209,9 +255,6 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
   ).toBeVisible();
   await expect(page.locator(EDITOR)).toHaveCount(0);
   await expect(page.locator(".dk-chip")).toHaveText("Joining…");
-  // The library lists the new document a moment after main made it; until
-  // then the shell's Trash notice shows (not the gate's): wait it out.
-  await expect(page.getByText("is in Trash. Restore it")).toHaveCount(0);
   await page.screenshot({ path: join(RESULTS, "share-join-wait-light.png") });
   await setDark(page, true);
   await page.screenshot({ path: join(RESULTS, "share-join-wait-dark.png") });
@@ -229,6 +272,9 @@ test("Open Link… joins after asking; edits sync both ways; joining again opens
   await expect(
     page.locator(".dk-sidebar").getByText("Q4 plan").first(),
   ).toBeVisible();
+  // The library listed it a moment after main made it: never called
+  // trashed meanwhile (#446).
+  expect(await sawTrash()).toBe(false);
   await page.screenshot({ path: join(RESULTS, "share-join-live-light.png") });
 
   // Guest → owner.
@@ -280,6 +326,9 @@ test("a tinydocy:// link from the OS joins too", async () => {
   const page = await firstPage(guest.app);
   await page.locator(EDITOR).first().waitFor({ timeout: 60_000 });
   await stubPrompts(guest.app, 0);
+  // Every window, this one and any the link opens, from its first frame.
+  await guest.app.context().addInitScript(installTrashWatch);
+  await page.evaluate(installTrashWatch);
   // What macOS delivers for a clicked link (argv elsewhere: same route).
   await guest.app.evaluate(({ app }, value) => {
     app.emit("open-url", { preventDefault: () => undefined }, value);
@@ -300,6 +349,9 @@ test("a tinydocy:// link from the OS joins too", async () => {
     )
     .toBe(true);
   expect(await prompts(guest.app)).toEqual(["Join this live document?"]);
+  // Never called trashed before the library listed it (#446).
+  for (const window of guest.app.windows())
+    expect(await sawTrashIn(window)).toBe(false);
 });
 
 test("a join that never connects says why, and Cancel joining leaves it", async () => {

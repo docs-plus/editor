@@ -94,6 +94,7 @@ import {
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
+import { trashedEntry, useDocListing } from "./doc-listing";
 import { DocPageFrame } from "./doc-page-frame";
 import { ExportPill } from "./export-pill";
 import type { ExportMeta } from "./file-actions";
@@ -1798,6 +1799,15 @@ function MainArea({
   join?: JoinWait;
 }): ReactNode {
   const { snapshot } = useLibrary();
+  const docId = view.kind === "doc" ? view.id : null;
+  // The Playground is never in the library's lists, nor in the Trash; a
+  // template is listed apart. A document joined or made a moment ago isn't
+  // listed yet: it waits on the skeleton, never called trashed (#446).
+  const listing = useDocListing(
+    snapshot,
+    docId,
+    docId !== null && (docId === playgroundId || templateIds.has(docId)),
+  );
   if (view.kind === "place") {
     return (
       <div
@@ -1814,14 +1824,9 @@ function MainArea({
   if (view.kind === "doc" && links === undefined) return null;
   if (view.kind === "doc") {
     // Trashed while open: still readable here, not editable (UX §5.3).
-    // The Playground is never in the library's lists, nor in the Trash.
     const template = templateIds.has(view.id);
-    const trashed =
-      snapshot.ready &&
-      view.id !== playgroundId &&
-      !template &&
-      !snapshot.items.some((doc) => doc.id === view.id);
-    const entry = snapshot.trashed?.find((doc) => doc.id === view.id);
+    const trashed = listing === "trashed";
+    const entry = trashed ? trashedEntry(snapshot, view.id) : undefined;
     return (
       <>
         {trashed ? (
@@ -1848,7 +1853,12 @@ function MainArea({
           <DocPageFrame docId={view.id}>
             {({ readOnly, outlineOverlay }) => (
               // A join shows the skeleton until its first sync (P4.5).
-              <FirstSyncGate key={view.id} docId={view.id} join={join}>
+              <FirstSyncGate
+                key={view.id}
+                docId={view.id}
+                join={join}
+                unlisted={listing === "unlisted"}
+              >
                 <DocumentEditor
                   documentId={view.id}
                   readOnly={readOnly || trashed}

@@ -40,8 +40,9 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   any document auth; rejected upgrades get HTTP 429/503
 - `HOCUS_AUTH_TIMEOUT_MS=10000`: sockets that send nothing are closed (4408)
 - `HOCUS_ALLOWED_ORIGINS` (comma list; `ecosystem.config.cjs` sets
-  `https://tiny.docs.plus`): browser origins allowed to open sockets. Clients without
-  an `Origin` header (load tests, scripts) are allowed.
+  `https://tiny.docs.plus,app://tinydocy`): browser origins allowed to open sockets.
+  `app://tinydocy` is the desktop app's window, which opens a live shared document's
+  socket. Clients without an `Origin` header (load tests, scripts) are allowed.
 - `HOCUS_HOST=0.0.0.0`: bind address. Set it to the address the reverse proxy reaches
   (for example the Docker bridge IP) so the firewall is not the only boundary.
 - `RATE_LIMIT_MAX_KEYS=50000`: per-limiter key cap; new keys fail closed when full.
@@ -176,8 +177,9 @@ Search logs for these JSON event names:
   never filled here and not logged; past 64 KiB of fill it stays locked.
   A table whose column widths alone disagree past 64 KiB is not locked; no
   window sets them, and the load fill sets them like any other.
-  - Cost: each load reads every table's cells. A table with spans, column
-    widths or uneven rows also gets a skeleton and a map of it in linear time
+  - Cost: each load reads each top-level block that holds a table once,
+    text included, to decide what windows show (about 8 ms at 2.7 MB). A
+    table with spans, column widths or uneven rows also gets a skeleton and a map of it in linear time
     (`lib/table-fill-map.ts`; prosemirror-tables' own map is quadratic in rows
     under a rowspan and took 6-7 s per load at 30,000 rows). Only a table past
     the windows' limit gets its fill built, and when any is planned the
@@ -194,10 +196,26 @@ Search logs for these JSON event names:
   - Span budget: windows bound every table they show, in document order,
     with one shared budget; Hocus spends it the same way on each table a
     window shows, filled or not (one with widths it can't read, or one a
-    window shows only in part). It matches the windows for the shapes the
-    tests cover (rows, cells and tables y-tiptap drops for text or a
-    missing block); other hand-written shapes can still disagree, within
-    each table's span allowance (#450).
+    window shows only in part).
+  - Which tables windows show (#450): Hocus decides it with the editor's own
+    schema, as y-tiptap does (`lib/table-fill-shown.ts`): a node whose
+    children don't fit its content rules is dropped with everything in it,
+    as is an element of a name the schema lacks or a text holding an embed
+    or a mark it lacks. Only a table a window shows as Yjs holds it (no row
+    or cell dropped) is filled; one shown only in part spends the budget and
+    is left to the windows' schema repair. Hocus loads that schema (the
+    headless one: about 12 MB of memory and 20 ms, next to an idle Hocus's
+    55 MB) only with the first loaded document that holds a table, and
+    only with `HOCUS_TABLE_FILL_ON_LOAD` on; a document without a table is
+    passed over after one look at its elements. If the schema fails to
+    load, each document logs `table_fill_failed` once and loads as stored,
+    and the next document with a table tries the import again. Hocus models
+    the window's first pass, not its schema repair: the repair's top-level
+    fit can wrap stray top-level rows into a table that spends the span
+    budget, so such hand-written shapes can still disagree (the windows lock
+    or narrow the table; growth stays within the allowance). The guard
+    refuses an element named `text` (y-prosemirror never writes one), which
+    the repair would delete.
 - `table_fill_failed` (#423): Hocus's load-time fill threw on a document.
   The document loads as stored, with no fill (a throw while planning writes
   nothing; one while writing keeps what was written, as one transaction),
@@ -280,7 +298,15 @@ Search logs for these JSON event names:
     collected struct there counts so only when a block above the item is
     deleted in the copy or in that frame, with every block in between
     collected in that frame (Yjs collects content only under a deleted
-    block); over live offline edits it is still a squat.
+    block); over live offline edits it is still a squat. Deleted content
+    over a live map entry (an attribute) is no squat either when the same
+    frame deletes that entry and holds an entry at the same key, written
+    from the same state under a higher client id (#444): two windows
+    setting a title's id at once, merged into one broadcast. The frame's
+    delete of the entry is what keeps every side converged, whatever the
+    other entry becomes; the higher id only narrows the exemption, so the
+    delete-set check must stay. Text and list items are still checked in
+    full.
   - Collected plants (#421, `lib/security/collected-plants.ts`): a GC
     struct carries no placement or content, so a plant needs only the
     person's id and next clock. Hocus ends up holding their clocks
@@ -350,8 +376,9 @@ Search logs for these JSON event names:
     lost). A close or a new sync ends the hold. Without an answer they are
     dropped and the session syncs again (after 10, 20, 40 and 80 s); then
     the document pauses with the `update_overlap` notice until a reload,
-    still never applying them. Nothing is logged for the hold itself; the
-    refusal is an ordinary `placement` line.
+    still never applying them, unless the connection never had a check
+    echoed (a Hocus older than #434; see "Sync checks"). Nothing is logged
+    for the hold itself; the refusal is an ordinary `placement` line.
   - Sync checks (#428, `lib/sync/sync-check.ts`): after each sync's frames
     (its sync step 2 and any re-send), a session sends a stateless
     `tinydocy:sync_check:<nonce>` (16 to 64 URL-safe characters; the
@@ -363,19 +390,34 @@ Search logs for these JSON event names:
     their acknowledged clocks on echoes, not on the provider's count.
     - Limits: at most `SYNC_CHECKS_PER_MINUTE` (20) answered per
       connection per minute; an honest session sends one per (re)connect
-      and at most three more while a re-send goes unanswered. A frame too
-      long to hold one is passed to Hocus unread. Never relayed: this
+      and at most three more while a check goes unanswered, about 6 a
+      minute at most in steady state. A frame too long to hold one is
+      passed to Hocus unread. Never relayed: this
       server defines no `onStateless`, so Hocuspocus forwards a client's
       stateless frames nowhere.
     - Abuse: `ws_sync_check_refused` with `why` (`rate`: past the limit;
       `malformed`: the prefix with a bad nonce), once per document per
       window with `held` counting the rest. An unanswered check costs the
-      sender only its own sync (it re-syncs, then pauses). A steady stream
+      sender only its own sync (it re-syncs, then pauses, or falls back as
+      below). A steady stream
       from one IP is a scripted client; Throttle and the socket gates
       bound it like any other traffic.
-    - A Hocus older than this change never echoes, so new bundles pause
-      their reconnect re-sends there: roll Hocus back only with the
-      bundle.
+    - Every check waits for its echo, held or not: unanswered, the
+      session syncs again, as above.
+    - A Hocus older than #434 never echoes (rolled back alone, #443).
+      The server answers sync step 1 only after it has read every
+      earlier frame, and a current Hocus echoes each check as it reads it,
+      so a connection whose server answered all four re-syncs with no
+      check echoed has a server that ignores checks. For the rest of that
+      connection the session works as before #434: it acknowledges by the
+      provider's count, holds nothing (the next sync step 2's deletes
+      apply as they come) and doesn't pause. One echo on the connection
+      rules this out, so a current Hocus that skips an echo (only past the
+      rate limit, which an honest session never reaches) can't trigger
+      it, and each new connection starts in echo mode again. While Hocus
+      is rolled back, #428's planted delete over frames that were in
+      flight is open again (clocks the session never sent are still
+      re-issued at the sync, #442); roll Hocus forward as soon as possible.
   - Clocks a session never sent (#442, `lib/sync/sent-clocks.ts`): a
     session records, per client id, the highest clock it handed to an open
     socket, and takes a snapshot when each connection opens, before the

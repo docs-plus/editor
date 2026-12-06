@@ -55,6 +55,7 @@ import {
 import { reissueClocks } from "@/lib/sync/overlap-recovery";
 import {
   squattedClock,
+  unverifiedRuns,
   unverifiedUpdate,
   verifyOnSync,
 } from "@/lib/sync/overlap-verify";
@@ -76,7 +77,7 @@ import {
   paragraphText,
   syncFrame,
 } from "@/tests/helpers/pending-overlap-fuzz";
-import { encodeUpdate } from "@/tests/helpers/raw-yjs-update";
+import { type Content, encodeUpdate } from "@/tests/helpers/raw-yjs-update";
 import { FakeLocks } from "@/tests/helpers/web-lease-fakes";
 
 const BOB = 3001;
@@ -2333,6 +2334,194 @@ describe("a collected struct planted at someone's next clock (#421)", () => {
   });
 });
 
+describe("a concurrent attribute write that wins over the session's (#444)", () => {
+  /** A higher and a lower client id than Bob's. */
+  const WINNER = BOB + 100;
+  const LOSER = BOB - 100;
+
+  const heading = (doc: Y.Doc) =>
+    doc.getXmlFragment("default").get(0) as Y.XmlElement;
+
+  /**
+   * Bob and someone else set the title's `id` at once, each from the base
+   * state. The server takes the other's write first, so it collects Bob's
+   * as it lands, and Hocus merges what one turn broadcasts into one frame.
+   */
+  function race(bob = clientOf(BOB, fuzzBase()), other = WINNER) {
+    const server = clientOf(NOBODY, fuzzBase());
+    const peer = clientOf(other, fuzzBase());
+    const own = captured(bob, () => heading(bob).setAttribute("id", "bob"));
+    const theirs = captured(peer, () =>
+      heading(peer).setAttribute("id", "peer"),
+    );
+    const frame = captured(server, () => {
+      Y.applyUpdate(server, theirs);
+      Y.applyUpdate(server, own);
+    });
+    return { server, bob, frame };
+  }
+
+  /** Bob's `id` entry: the item at his first clock. */
+  const bobEntry = (bob: Y.Doc) => bob.store.clients.get(BOB)?.[0] as Y.Item;
+
+  /** A map entry at the heading's `key`, from the base state. */
+  const entry = (
+    client: number,
+    parent: Y.ID,
+    content: Content,
+    key = "id",
+  ) => ({
+    client,
+    clock: 0,
+    structs: [
+      {
+        kind: "item" as const,
+        parent: { client: parent.client, clock: parent.clock },
+        parentSub: key,
+        content,
+      },
+    ],
+  });
+
+  it("is no squat: Bob's collected entry comes in the frame that overwrites it", () => {
+    const { server, bob, frame } = race();
+    // The server collected Bob's entry as it landed.
+    expect(bobEntry(server).content).toBeInstanceOf(Y.ContentDeleted);
+    expect(bobEntry(bob).deleted).toBe(false);
+    expect(squattedClock(bob, frame, new Map())).toBeNull();
+    Y.applyUpdate(bob, frame);
+    expect(bobEntry(bob).deleted).toBe(true);
+    for (const doc of [bob, server])
+      expect(heading(doc).getAttribute("id")).toBe("peer");
+    expect(Y.encodeStateVector(bob)).toEqual(Y.encodeStateVector(server));
+  });
+
+  it("is no squat through verifyOnSync: Bob keeps his id and nothing is re-issued", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      // His own write is still on its way to the server.
+      const { frame } = race(bob);
+      tab.provider.onMessage({ data: hocusSync(2, frame) });
+      expect(bob.clientID).toBe(BOB);
+      expect(heading(bob).getAttribute("id")).toBe("peer");
+    } finally {
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("still a squat without an entry that wins: collected, deleted, nothing over it", () => {
+    const { bob } = race();
+    const parent = (bobEntry(bob).parent as Y.XmlElement)._item?.id as Y.ID;
+    const plant = encodeUpdate(
+      [entry(BOB, parent, { k: "deleted", len: 1 })],
+      [{ client: BOB, ranges: [[0, 1]] }],
+    );
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+
+  it("still a squat when the other entry sorts before Bob's, or sits at another key", () => {
+    const { bob } = race();
+    const parent = (bobEntry(bob).parent as Y.XmlElement)._item?.id as Y.ID;
+    const collected = entry(BOB, parent, { k: "deleted", len: 1 });
+    const ds = [{ client: BOB, ranges: [[0, 1]] as [number, number][] }];
+    for (const other of [
+      entry(LOSER, parent, { k: "any", vals: ["x"] }),
+      entry(WINNER, parent, { k: "any", vals: ["x"] }, "data-toc-id"),
+    ])
+      expect(
+        squattedClock(bob, encodeUpdate([collected, other], ds), new Map()),
+      ).toEqual({ client: BOB, clock: 0 });
+  });
+
+  it("still a squat when the frame doesn't delete Bob's entry", () => {
+    const { bob } = race();
+    const parent = (bobEntry(bob).parent as Y.XmlElement)._item?.id as Y.ID;
+    const plant = encodeUpdate([
+      entry(BOB, parent, { k: "deleted", len: 1 }),
+      entry(WINNER, parent, { k: "any", vals: ["x"] }),
+    ]);
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+
+  it("still a squat when the other item is the first text in the value Bob overwrote (#459 review)", () => {
+    // A root map key holds an empty `Y.Text` P, and Bob overwrites the key:
+    // his entry's origin is P. Text inserted first into P has P as its
+    // parent and no origin: another anchor, which once shared P's index key.
+    const base = new Y.Doc();
+    base.clientID = NOBODY;
+    base.getMap("m").set("k", new Y.Text());
+    const bob = clientOf(BOB, Y.encodeStateAsUpdate(base));
+    bob.getMap("m").set("k", "bob");
+    const p = bobEntry(bob).origin as Y.ID;
+    expect(p.client).toBe(NOBODY);
+    const plant = encodeUpdate(
+      [
+        {
+          client: BOB,
+          clock: 0,
+          structs: [
+            { kind: "item", origin: p, content: { k: "deleted", len: 1 } },
+          ],
+        },
+        {
+          client: WINNER,
+          clock: 0,
+          structs: [
+            {
+              kind: "item",
+              parent: { client: p.client, clock: p.clock },
+              content: { k: "string", s: "y" },
+            },
+          ],
+        },
+      ],
+      [{ client: BOB, ranges: [[0, 1]] }],
+    );
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+
+  it("still a squat for text: only a map entry is overwritten", () => {
+    const bob = clientOf(BOB, fuzzBase());
+    paragraphText(bob).insert(0, "x");
+    const own = bobEntry(bob);
+    const origin = own.origin;
+    const right = own.rightOrigin;
+    const at = (client: number, content: Content) => ({
+      client,
+      clock: 0,
+      structs: [
+        {
+          kind: "item" as const,
+          ...(origin ? { origin } : {}),
+          ...(right ? { rightOrigin: right } : {}),
+          content,
+        },
+      ],
+    });
+    const plant = encodeUpdate(
+      [at(BOB, { k: "deleted", len: 1 }), at(WINNER, { k: "string", s: "y" })],
+      [{ client: BOB, ranges: [[0, 1]] }],
+    );
+    expect(squattedClock(bob, plant, new Map())).toEqual({
+      client: BOB,
+      clock: 0,
+    });
+  });
+});
+
 describe("overlap hints", () => {
   it("round-trip, and other payloads are not hints", () => {
     const hint = { client: 4_294_967_295, clock: 12 };
@@ -2511,13 +2700,17 @@ type Outgoing =
  *
  * `readOnly`: the server refuses every update without closing, as Hocus
  * does on a read-only connection, and still echoes checks.
+ *
+ * `oldServer` is read as each check is handled, so a test can roll the
+ * server forward between connections.
  */
 function liveTab(
   h: Hub,
   doc: Y.Doc,
   acknowledged: AcknowledgedClocks = new Map(),
-  { queue = false, oldServer = false, readOnly = false } = {},
+  options: { queue?: boolean; oldServer?: boolean; readOnly?: boolean } = {},
 ) {
+  const { queue = false, readOnly = false } = options;
   type Listener = (payload: never) => void;
   const listeners = new Map<string, Set<Listener>>();
   const emit = (event: string, payload: unknown) => {
@@ -2553,8 +2746,9 @@ function liveTab(
     off(event: string, listener: Listener) {
       listeners.get(event)?.delete(listener);
     },
-    send(_message: unknown, { update }: { update: Uint8Array }) {
-      post({ kind: "update", update });
+    /** An update frame, or the session's own sync step 1 (no update). */
+    send(_message: unknown, { update }: { update?: Uint8Array }) {
+      post(update ? { kind: "update", update } : { kind: "step1" });
     },
     sendStateless(payload: string) {
       post({ kind: "stateless", payload });
@@ -2646,7 +2840,8 @@ function liveTab(
         continue;
       }
       if (item.kind === "stateless") {
-        if (!oldServer) await h.frame(hocusStateless(item.payload), connection);
+        if (!options.oldServer)
+          await h.frame(hocusStateless(item.payload), connection);
         continue;
       }
       if (readOnly) {
@@ -2911,10 +3106,27 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     ).toBe("ok");
   }
 
-  it("a server that never answers the check: dropped, synced again, never applied, then paused", async () => {
+  /**
+   * Flushes, then runs each wait for an echo in turn, each twice as long,
+   * flushing after it, until the session gives up waiting: the server
+   * answers every re-sync, and (when it never echoes) no check.
+   */
+  async function waitOut(
+    tab: ReturnType<typeof liveTab>,
+    timers: ReturnType<typeof heldTimers>,
+    each: () => void = () => {},
+  ) {
+    for (let round = 0; round <= HOLD_RESYNCS; round++) {
+      expect(await tab.flush()).toBe("ok");
+      each();
+      timers.fire(HOLD_TIMEOUT_MS * 2 ** round);
+    }
+  }
+
+  it("a Hocus older than #434, which never echoes: re-synced, then as before #434, never paused (#443)", async () => {
     const h = await hub();
     const bob = clientOf(BOB, fuzzBase());
-    // A server from before #428: it never echoes.
+    // A Hocus rolled back alone: it ignores checks.
     const tab = liveTab(h, bob, new Map(), { oldServer: true });
     let stuck = 0;
     tab.provider.on("stuck", () => stuck++);
@@ -2922,19 +3134,209 @@ describe("deletes over a reconnect's own unverified clocks (#428)", () => {
     try {
       await lostAcknowledgement(h, tab);
       await tab.connect();
-      for (let round = 0; round <= HOLD_RESYNCS; round++) {
-        // The re-send passes, but nothing says so.
-        expect(await tab.flush()).toBe("ok");
+      // The re-send passes, but nothing says so: each sync brings the
+      // delete again, and it stays held.
+      await waitOut(tab, timers, () => {
         expect(text(bob)).toBe("Hi some text");
         expect(stuck).toBe(0);
-        // Each wait is twice as long; each sync brings the delete again.
+      });
+      // It answered every re-sync and never a check: it doesn't echo. One
+      // more sync brings the delete, which now applies as it comes.
+      expect(tab.pending()).toBe(1);
+      expect(await tab.flush()).toBe("ok");
+      expect(stuck).toBe(0);
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("some text");
+      expect(bob.clientID).toBe(BOB);
+      expect(h.hints).toEqual([]);
+      // Acknowledged by the provider's count, as before #434.
+      expect(tab.acknowledged.get(BOB)).toBe(3);
+      paragraphText(bob).insert(9, "!");
+      expect(await tab.flush()).toBe("ok");
+      expect(tab.acknowledged.get(BOB)).toBe(4);
+      // Nothing more is waited for on this connection.
+      expect(text(h.server)).toBe("some text!");
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a Hocus older than #434 with nothing held: its clocks are still acknowledged, so the next reconnect re-sends nothing (#443)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { oldServer: true });
+    let stuck = 0;
+    tab.provider.on("stuck", () => stuck++);
+    const timers = heldTimers();
+    try {
+      await tab.connect();
+      paragraphText(bob).insert(0, "Hi ");
+      await waitOut(tab, timers);
+      expect(await tab.flush()).toBe("ok");
+      expect(stuck).toBe(0);
+      expect(tab.acknowledged.get(BOB)).toBe(3);
+      expect(
+        unverifiedRuns(
+          bob,
+          Y.decodeStateVector(Y.encodeStateVector(h.server)),
+          tab.acknowledged,
+        ),
+      ).toBeNull();
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  for (const offline of [true, false])
+    it(`a Hocus older than #434 under the attack: ${offline ? "clocks never sent are re-issued at the sync (#442)" : "over frames lost in flight, the refusal still comes first"}, and nothing is lost (#443)`, async () => {
+      const h = await hub();
+      const bob = clientOf(BOB, fuzzBase());
+      const tab = liveTab(h, bob, new Map(), { oldServer: true });
+      try {
+        expect(await tab.reconnect()).toBe("ok");
+        typeAndDrop(tab, offline);
+        const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
+        expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+        await tab.connect();
+        expect(text(bob)).toBe("Hi some text");
+        if (offline) {
+          // Caught before any frame of his goes out: no echo needed.
+          expect(bob.clientID).not.toBe(BOB);
+          expect(await tab.flush()).toBe("ok");
+          expect(h.hints).toEqual([]);
+        } else {
+          expect(await tab.flush()).toBe("update_overlap");
+          expect(text(bob)).toBe("Hi some text");
+          expect(await tab.recover()).toBe("ok");
+        }
+        for (const doc of [h.server, h.viewer, bob])
+          expect(text(doc)).toBe("Hi some text");
+        expect(compareFreshClient(h.server)).toBe("same");
+      } finally {
+        tab.stop();
+        h.done();
+      }
+    });
+
+  it("one echo on a connection rules the fallback out, however many checks go unanswered after it (#443)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { oldServer: true });
+    const timers = heldTimers();
+    try {
+      await tab.connect();
+      const [first] = tab.checks();
+      expect(await tab.flush()).toBe("ok");
+      timers.fire(HOLD_TIMEOUT_MS);
+      expect(await tab.flush()).toBe("ok");
+      // The first check is echoed late; no other is.
+      tab.provider.onMessage({
+        data: hocusStateless(encodeSyncChecked(first)),
+      });
+      // The wait armed before the echo is twice as long; the count of
+      // unanswered checks started again at the echo.
+      timers.fire(HOLD_TIMEOUT_MS * 2);
+      for (let round = 1; round <= HOLD_RESYNCS; round++) {
+        expect(await tab.flush()).toBe("ok");
         timers.fire(HOLD_TIMEOUT_MS * 2 ** round);
       }
-      expect(stuck).toBe(1);
-      // No more syncs; still held, never applied.
+      // Given up waiting, but no fallback: no sync goes out.
       expect(tab.pending()).toBe(0);
-      expect(text(bob)).toBe("Hi some text");
-      expect(bob.clientID).toBe(BOB);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("each connection waits for its own re-syncs before it is taken for one older than #434 (#443)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob, new Map(), { oldServer: true });
+    const timers = heldTimers();
+    try {
+      await tab.connect();
+      for (let round = 0; round < HOLD_RESYNCS; round++) {
+        expect(await tab.flush()).toBe("ok");
+        timers.fire(HOLD_TIMEOUT_MS * 2 ** round);
+      }
+      tab.disconnect();
+      // A new connection starts again at the first wait.
+      await tab.connect();
+      timers.fire(HOLD_TIMEOUT_MS);
+      expect(tab.pending()).toBeGreaterThan(0);
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("a slow echo's re-sync keeps the count of frames in flight, so the session never looks saved early (#443 review)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const tab = liveTab(h, bob);
+    const timers = heldTimers();
+    // `collab-session` takes a count of 0 as saved (its dirty flag).
+    const savedEarly: string[] = [];
+    let typed = false;
+    tab.provider.on("unsyncedChanges", (({ number }: { number: number }) => {
+      if (typed && number === 0 && !text(h.server).startsWith("Hi "))
+        savedEarly.push(text(h.server));
+    }) as never);
+    try {
+      expect(await tab.reconnect()).toBe("ok");
+      tab.disconnect();
+      await tab.connect();
+      // Typed while the check is on its way: a frame in flight.
+      paragraphText(bob).insert(0, "Hi ");
+      typed = true;
+      // The echo is late: the session syncs again.
+      timers.fire(HOLD_TIMEOUT_MS);
+      expect(tab.provider.unsyncedChanges).toBeGreaterThan(1);
+      expect(await tab.flush()).toBe("ok");
+      expect(savedEarly).toEqual([]);
+      expect(tab.provider.unsyncedChanges).toBe(0);
+      expect(text(h.server)).toBe("Hi some text");
+    } finally {
+      timers.restore();
+      tab.stop();
+      h.done();
+    }
+  });
+
+  it("the fallback lasts one connection: rolled forward, the next reconnect holds the plant's delete again (#443)", async () => {
+    const h = await hub();
+    const bob = clientOf(BOB, fuzzBase());
+    const options = { oldServer: true };
+    const tab = liveTab(h, bob, new Map(), options);
+    const timers = heldTimers();
+    try {
+      await tab.connect();
+      paragraphText(bob).insert(9, "a");
+      await waitOut(tab, timers);
+      expect(await tab.flush()).toBe("ok");
+      expect(tab.acknowledged.get(BOB)).toBe(1);
+      timers.restore();
+      options.oldServer = false;
+      // A plant over frames lost in flight: only the held delete and the
+      // re-send's check catch it (clocks never sent are re-issued at the
+      // sync, echo or not).
+      typeAndDrop(tab, false);
+      const { written, deleted } = deletedTextPlant(h.server, BOB, 3);
+      expect(await h.send(Y.mergeUpdates([written, deleted]))).toBe("ok");
+      await tab.connect();
+      expect(text(bob)).toBe("Hi some texta");
+      expect(await tab.flush()).toBe("update_overlap");
+      expect(text(bob)).toBe("Hi some texta");
+      expect(await tab.recover()).toBe("ok");
+      for (const doc of [h.server, h.viewer, bob])
+        expect(text(doc)).toBe("Hi some texta");
+      expect(compareFreshClient(h.server)).toBe("same");
     } finally {
       timers.restore();
       tab.stop();

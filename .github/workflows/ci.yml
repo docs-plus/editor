@@ -230,6 +230,9 @@ jobs:
       # The /s/ share view (P4.3) is dark in production; e2e builds it
       # (`share-view.spec.ts` spawns its own Hocus with HOCUS_SHARES=on).
       NEXT_PUBLIC_SHARES: "1"
+      # Comments, on in production as here: My documents mounts them
+      # (`library-comments.spec.ts`); the sandbox never does.
+      NEXT_PUBLIC_COMMENTS: "on"
       # Same raised limits as playwright.config.ts: three workers open many
       # sockets and documents from one IP.
       DOC_CREATION_RATE_LIMIT: "2000"
