@@ -245,7 +245,8 @@ interface BuildDocumentEditorExtensionsOptions {
   /**
    * Document links (search-linking §4.1): the host's Hyperlink options for
    * `tinydocy:` (isAllowedUri, navigate, linkIcon, popovers). Passed
-   * through as they are; the web sandbox passes none.
+   * through as they are; the web sandbox passes only `navigate`, for its
+   * `?doc=` links (search-linking §4.8).
    */
   linkHost?: LinkHost;
   /**

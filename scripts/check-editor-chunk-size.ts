@@ -538,8 +538,25 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   builds on `main` at 92cbe06: default +33,802 B (411,690 B gz),
  *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
  *   24,018 + 1,716 = 25,734. From here CI measures both builds.
+ * - Sandbox `?doc=` links (#497): +30 B (P), +5 B (D). The sandbox
+ *   passes the editor a link host with `navigate` only, and its editor
+ *   module re-exports `goToHeading` (already in the group) for the
+ *   shell's heading jump; the parser (`lib/sandbox-doc-link.ts`), the
+ *   hook (in `editor-app.tsx`), the tab switch and the landing mark the
+ *   Continue chip reads live in the shell's first-load chunk, which now
+ *   also holds `lib/scroll-takeover.ts`. Clean builds on `main` at 80fec89
+ *   (the same on 1207a20): default +33,802 → +33,807 B (411,690 → 411,695
+ *   B gz), production's flags +41,018 → +41,048 B (418,906 → 418,936 B
+ *   gz). 25,734 + 30 = 25,764.
+ *   Module id width: Turbopack widens every module id by a digit (5 → 6
+ *   here) once the build's module count passes a threshold, about +620 B
+ *   gz on this group alone. With the hook in a module of its own, this
+ *   PR on 80fec89 passed it (+653 B, not +30); `main` with this PR sits
+ *   one module below it, so the next PR that adds a module will pay that
+ *   step. It is a one-time cost of the build's size, not of that PR's
+ *   code: record it as its own line.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 25_734;
+export const EDITOR_CHUNK_LEDGER_BYTES = 25_764;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -559,8 +576,10 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
+ *
+ * Sandbox `?doc=` links (#497): P 30 − D 5 = +25 B, 7,216 → 7,241.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_216;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_241;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

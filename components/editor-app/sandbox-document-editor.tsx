@@ -23,6 +23,13 @@ import type { DocSession } from "@/lib/platform/doc-session";
 import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { sandboxDocSession } from "@/lib/platform/web/sandbox-doc-session";
 
+/**
+ * For `?doc=` links (`useSandboxDocLinks` in `editor-app.tsx`): handed
+ * over from this chunk, where the outline already brings it, so the shell
+ * never imports editor code.
+ */
+export { goToHeading } from "@/lib/heading-navigation";
+
 /** One element for every render: the editor's props stay referentially stable. */
 const STATUS_CHIP = <CollabStatusGroup />;
 
