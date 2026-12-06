@@ -15,6 +15,10 @@ import { preparePixelPage } from "./helpers/page-fixture";
  *
  *   GENERATE_CLASSIC_SNAPSHOT=1 CI= E2E_BASE_URL=http://localhost:3190 \
  *     bun playwright test tests/e2e/page-classic-styles.spec.ts --project=chromium
+ *
+ * A change meant to move classic too edits only the values it moves: #505's
+ * phone tables scroll instead of splitting words, so the phone card is
+ * 24 px shorter.
  */
 
 const SNAPSHOT_PATH = path.join(

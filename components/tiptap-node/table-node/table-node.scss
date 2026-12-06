@@ -21,8 +21,13 @@
   // The spacing sits on the wrapper, not the table: top-level blocks are
   // contained (see document-editor.scss), so a table margin would no longer
   // collapse through the wrapper into the neighbouring blocks' margins.
+  //
+  // A table wider than the page scrolls sideways in its wrapper, never the
+  // page (#505). `overflow-x: auto` also clips vertically; the table's own
+  // `overflow: hidden` already clips the resize handle to it.
   .tableWrapper {
     margin: 1.5em 0;
+    overflow-x: auto;
   }
 
   // One grid line between cells, drawn with separated borders: every cell
@@ -36,7 +41,23 @@
     border-spacing: 0;
     border-top: 1px solid var(--tt-table-border);
     border-left: 1px solid var(--tt-table-border);
-    width: 100%;
+    // The page's width, but never so narrow that a column without a stored
+    // width gets under `--table-col-min` (#505): cells ignore `min-width`
+    // under `table-layout: fixed`, so a phone squeezed five columns to
+    // 68 px and split words mid-letter. About a 12-letter word plus the
+    // cell's padding, in `ch` so it follows the text size and the font (a
+    // 12-letter word is 6.2em in Default but 7.5em in Legible; 11 to 12.7ch
+    // in each). A longer word can still break. The counts come from the
+    // table view (`extensions/table-span/column-floor.ts`). A table whose
+    // every column has a stored width keeps Tiptap's inline width.
+    --table-col-min: calc(12ch + 1.5em);
+    width: max(
+      100%,
+      calc(
+        var(--table-fixed-width, 0px) + var(--table-auto-cols, 0) *
+          var(--table-col-min)
+      )
+    );
     margin: 0;
     overflow: hidden;
     table-layout: fixed;
