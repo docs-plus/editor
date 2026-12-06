@@ -12,7 +12,9 @@ import type { Editor } from "@tiptap/core";
 import { defaultFilter } from "cmdk";
 import {
   lazy,
+  type RefObject,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -312,19 +314,38 @@ function PaletteRow({
 }
 
 /**
- * Puts what was typed while the chunk loaded in the search (#476). Inside
- * `Command`, after its list: cmdk highlights the best match only when the
- * search changes once its items are in, as when typed.
+ * Puts what was typed while the chunk loaded in the search (#476), as a
+ * keystroke would: the input's value, then an `input` event, so cmdk
+ * filters and highlights the best match itself. Fired in the frame's
+ * animation callbacks, outside React's commit (where cmdk would pick its
+ * highlight before the list is filtered) and still before the palette is
+ * first painted. The search stays uncontrolled: a controlled one filters
+ * a render later, and an Enter typed right after a query then ran the row
+ * highlighted before it.
  */
 function TypedAhead({
   text,
-  apply,
+  input,
+  onDone,
 }: {
   text: string;
-  apply: (text: string) => void;
+  input: RefObject<HTMLInputElement | null>;
+  onDone: () => void;
 }) {
-  // `apply` clears `text`, which unmounts this.
-  useLayoutEffect(() => apply(text), [text, apply]);
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const field = input.current;
+      if (field) {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(field, text);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      onDone();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [text, input, onDone]);
   return null;
 }
 
@@ -343,11 +364,12 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [view, setView] = useState<PaletteMode>(mode);
   const [typedAhead] = useState(readTypedAhead);
-  const [search, setSearch] = useState("");
   // The list's search only once: never again on the way back from Save.
   const [typedSearch, setTypedSearch] = useState(
     mode === "actions" ? typedAhead : "",
   );
+  const searchInput = useRef<HTMLInputElement>(null);
+  const typedSearchDone = useCallback(() => setTypedSearch(""), []);
   const [notice, setNotice] = useState("");
   const mac = useMemo(() => isMac(), []);
   const engineReady = useEngineReady();
@@ -399,8 +421,6 @@ export function CommandPalette({
       return;
     }
     if (item.actionId === formatsSaveAction.id && item.arg === undefined) {
-      // Back from the Save view, the list starts afresh, as it always has.
-      setSearch("");
       setView("save-format");
       return;
     }
@@ -470,8 +490,7 @@ export function CommandPalette({
             {/* Back from the save view: focus returns here. */}
             <CommandInput
               autoFocus
-              value={search}
-              onValueChange={setSearch}
+              ref={searchInput}
               placeholder={t("palette.placeholder", "Search actions…")}
             />
             <ResultStatus notice={notice} />
@@ -498,10 +517,8 @@ export function CommandPalette({
             {typedSearch ? (
               <TypedAhead
                 text={typedSearch}
-                apply={(text) => {
-                  setTypedSearch("");
-                  setSearch(text);
-                }}
+                input={searchInput}
+                onDone={typedSearchDone}
               />
             ) : null}
           </Command>
