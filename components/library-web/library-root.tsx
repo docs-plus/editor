@@ -580,8 +580,12 @@ export function LibraryRoot() {
   const [receiving] = useState(() => window.name === RECEIVE_WINDOW_NAME);
   const [copy, setCopy] = useState<ReceivedCopy | null>(null);
   const [adding, setAdding] = useState(false);
+  // Open or not, never the `library` object: it changes when the images
+  // host arrives, and a rerun's cleanup would cut `window.opener` before
+  // the copy came, leaving nothing listening.
+  const libraryOpen = library !== null;
   useEffect(() => {
-    if (!library || !receiving) return;
+    if (!libraryOpen || !receiving) return;
     window.name = "";
     return receiveCopy(
       (message) => {
@@ -609,7 +613,7 @@ export function LibraryRoot() {
         sandboxOrigin: sandboxOrigin(),
       },
     );
-  }, [library, receiving]);
+  }, [libraryOpen, receiving]);
 
   const addCopy = useCallback(async () => {
     if (!library || !copy) return;
