@@ -147,55 +147,74 @@
         > div > p span {
           text-decoration: line-through;
         }
+
+        > label {
+          &::before {
+            background-color: var(--tt-checklist-bg-active-color);
+            border-color: var(--tt-checklist-border-active-color);
+          }
+
+          &::after {
+            opacity: 1;
+          }
+        }
       }
 
-      label {
+      // The box (`::before`) and tick (`::after`) are drawn on the label:
+      // Tiptap's node view visually hides the label's span with an inline
+      // style and keeps the accessible label text in it (#500), so never
+      // style the span. The input stays invisible but lies over the box,
+      // so a press lands on it and Tiptap cancels its mousedown (else
+      // Gecko moves the selection out of a right-to-left list on the press
+      // and the release misses the label). `data-checked` is the
+      // document's state, so a read-only editor's reverted click never
+      // shows a tick.
+      > label {
         position: relative;
         padding-top: 0.375rem;
-        padding-right: 0.5rem;
+        padding-inline-end: 0.5rem;
 
         input[type="checkbox"] {
           position: absolute;
+          top: 0.375rem;
+          inset-inline-start: 0;
+          width: 1em;
+          height: 1em;
+          margin: 0;
           opacity: 0;
-          width: 0;
-          height: 0;
+          cursor: pointer;
         }
 
-        span {
+        &::before {
+          content: "";
           display: block;
           width: 1em;
           height: 1em;
           border: 1px solid var(--tt-checklist-border-color);
           border-radius: var(--tt-radius-xs, 0.25rem);
-          position: relative;
-          cursor: pointer;
           background-color: var(--tt-checklist-bg-color);
           transition:
             background-color 80ms ease-out,
             border-color 80ms ease-out;
-
-          &::before {
-            content: "";
-            position: absolute;
-            left: 50%;
-            top: 50%;
-            transform: translate(-50%, -50%);
-            width: 0.75em;
-            height: 0.75em;
-            background-color: var(--tt-checklist-check-icon-color);
-            opacity: 0;
-            -webkit-mask: url("./check.svg") center/contain no-repeat;
-            mask: url("./check.svg") center/contain no-repeat;
-          }
         }
 
-        input[type="checkbox"]:checked + span {
-          background: var(--tt-checklist-bg-active-color);
-          border-color: var(--tt-checklist-border-active-color);
+        &::after {
+          content: "";
+          position: absolute;
+          top: calc(0.375rem + 0.125em);
+          inset-inline-start: 0.125em;
+          width: 0.75em;
+          height: 0.75em;
+          background-color: var(--tt-checklist-check-icon-color);
+          opacity: 0;
+          pointer-events: none;
+          -webkit-mask: url("./check.svg") center/contain no-repeat;
+          mask: url("./check.svg") center/contain no-repeat;
+        }
 
-          &::before {
-            opacity: 1;
-          }
+        &:has(input:focus-visible)::before {
+          outline: 2px solid var(--focus-ring);
+          outline-offset: 2px;
         }
       }
 
