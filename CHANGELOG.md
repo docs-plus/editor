@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Changed: the "/" menu and shortcut sheet tests wait for their lazy chunk (#PR)
+### Changed: the "/" menu and shortcut sheet tests wait for their lazy chunk (#528)
 
 #### Changed
 
