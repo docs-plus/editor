@@ -30,20 +30,28 @@ since the previous tag.
   is now checked against the change's cheapest readings first. On a 25,000-
   case fuzz judged against where the collaborator really edited, 1,827
   cases that #493 got wrong are right and 40 it got right are wrong: in
-  each, the collaborator typed and deleted the same letter around the caret
-  in one change, which no client can tell from the cheaper edit (pinned as
-  a known limit). Upstream has the same bug; the report is updated in
+  36, the collaborator typed and deleted the same letter around the caret
+  in one change, and in 4 deleted a break or chip and added one back,
+  which no client can tell from the cheaper edit (pinned as a known
+  limit). The comparisons for one restored selection (both ends of a
+  range together) fill at most 65,536 table cells (`MAX_EDIT_CELLS`,
+  about 0.2 ms); a larger change around the caret, such as a paste over
+  more than about 120 characters, goes to upstream's recovery as before.
+  The blocks' common start and end are found once per call, so a remote
+  keystroke in a 50,000-character paragraph with a break costs about
+  twice what it did before #493, not four times. Upstream has the same
+  bug; the report is updated in
   `docs/upstream/y-tiptap-hard-break-caret.md`.
 
 #### Deploy
 
-Nothing to do. The editor chunk group grows 590 B gz with production's
-flags and 595 B in the default build (y-tiptap's sync plugin is eager),
+Nothing to do. The editor chunk group grows 828 B gz with production's
+flags and 829 B in the default build (y-tiptap's sync plugin is eager),
 measured with clean builds on `main` at 646240c and recorded in the D23
-ledger: `EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 27,963 B and
-`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,894 → 7,889 B. The library chunk
-group grows 1 B with production's flags (123,273 → 123,274 B), so
-`LIBRARY_CHUNK_LEDGER_BYTES` is 102,129 → 102,130 B.
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 27,373 → 28,201 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,894 → 7,893 B. The library chunk
+group grows 2 B with production's flags (123,273 → 123,275 B), so
+`LIBRARY_CHUNK_LEDGER_BYTES` is 102,129 → 102,131 B.
 
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 

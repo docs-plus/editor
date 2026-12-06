@@ -185,9 +185,13 @@ Three properties keep the change small and its cost bounded:
 - Otherwise it builds the two token arrays and compares the inline nodes
   with their text offsets. The mapping runs only when they differ: a node
   was added or deleted, or text typed before a node moved it in the text.
-- Each comparison strips the common start and end first and fills a table
-  only for the span between, of at most 65,536 cells (`MAX_EDIT_CELLS`);
-  a larger changed span leaves the position to the recovery.
+- The blocks' longest common start and end are found once. Each
+  comparison strips them without scanning them again, and fills a table
+  only for the span between. A call makes up to about ten comparisons
+  (the least cost, two per offset it checks, and the tables it picks
+  from), and a range's two ends both map, so all of them share one budget
+  of 65,536 cells (`MAX_EDIT_CELLS`, about 0.2 ms) per restored
+  selection. Past it, the position goes to the recovery.
 
 The recovery's own result is computed at most once and passed to
 `isMisresolvedAfterStructuralChange` through an optional parameter.
@@ -236,7 +240,10 @@ const sameInlineNodes = (prev: Int32Array, next: Int32Array) => {
   }
 }
 
+/** Table cells the comparisons for one restored selection fill at most, both ends together. */
 const MAX_EDIT_CELLS = 1 << 16
+
+type EditBudget = { cells: number }
 
 /**
  * The least cost of turning prev[from, to) into each next[nextFrom, j) (or,
@@ -266,15 +273,61 @@ const editCosts = (
   return backward ? row.reverse() : row
 }
 
-/** The least cost of turning prev[from, to) into next[nextFrom, nextTo); Infinity when too large. */
-const editCost = (
-  prev: Int32Array, from: number, to: number,
-  next: Int32Array, nextFrom: number, nextTo: number, weight: number,
-) => {
+/** Two blocks' tokens to compare, their common start and end (found once), and the budget left. */
+const editContext = (prev: Int32Array, next: Int32Array, budget: EditBudget) => {
+  const n = prev.length
+  const m = next.length
+  let weight = 1 // a letter weighs more than all inline nodes together
+  for (let i = 0; i < n; i++) if (prev[i] >= NODE) weight++
+  for (let j = 0; j < m; j++) if (next[j] >= NODE) weight++
+  let prefix = 0
+  while (prefix < n && prefix < m && prev[prefix] === next[prefix]) prefix++
+  let suffix = 0
+  while (suffix < n - prefix && suffix < m - prefix && prev[n - 1 - suffix] === next[m - 1 - suffix]) suffix++
+  return { prev, next, weight, prefix, suffix, budget }
+}
+
+type EditContext = ReturnType<typeof editContext>
+
+/**
+ * The least cost of turning prev[from, to) into next[nextFrom, nextTo),
+ * taking its cells from the budget; Infinity once the budget is spent.
+ * Inside the blocks' common start or end the tokens are known to match,
+ * so the strips skip them without a scan.
+ */
+const editCost = (edit: EditContext, from: number, to: number, nextFrom: number, nextTo: number) => {
+  const { prev, next, prefix } = edit
+  const tail = prev.length - edit.suffix
+  const shift = next.length - prev.length
+  if (from === nextFrom && from < prefix) {
+    const skip = Math.min(prefix, to, nextTo) - from
+    from += skip
+    nextFrom += skip
+  }
+  if (from >= tail && nextFrom - from === shift) {
+    const skip = Math.min(to - from, nextTo - nextFrom)
+    from += skip
+    nextFrom += skip
+  }
   while (from < to && nextFrom < nextTo && prev[from] === next[nextFrom]) { from++; nextFrom++ }
+  if (to > tail && nextTo - to === shift) {
+    const skip = Math.min(to - tail, to - from, nextTo - nextFrom)
+    to -= skip
+    nextTo -= skip
+  }
+  if (to === nextTo && to <= prefix) {
+    const skip = Math.min(to - from, nextTo - nextFrom)
+    to -= skip
+    nextTo -= skip
+  }
   while (from < to && nextFrom < nextTo && prev[to - 1] === next[nextTo - 1]) { to--; nextTo-- }
-  if ((to - from + 1) * (nextTo - nextFrom + 1) > MAX_EDIT_CELLS) return Infinity
-  return editCosts(prev, from, to, next, nextFrom, nextTo, weight, false)[nextTo - nextFrom]
+  const cells = (to - from + 1) * (nextTo - nextFrom + 1)
+  if (cells > edit.budget.cells) {
+    edit.budget.cells = -1
+    return Infinity
+  }
+  edit.budget.cells -= cells
+  return editCosts(prev, from, to, next, nextFrom, nextTo, edit.weight, false)[nextTo - nextFrom]
 }
 
 /** Letters shared from the start (or, back, the end), at most limit; inline nodes skipped. */
@@ -327,33 +380,36 @@ const textReading = (prev: Int32Array, next: Int32Array, at: number, y: number, 
   return Math.min(first + at - oldFirst, last)
 }
 
-/** Where block offset `at` goes through the change (steps 2 and 3); -1 when too large to compare. */
+/** Where block offset `at` goes through the change (steps 2 and 3); -1 once the budget is spent. */
 const mapThroughEdit = (
   prev: Int32Array, next: Int32Array, at: number,
-  y: number, kept: boolean, recovered: number,
+  y: number, kept: boolean, recovered: number, budget: EditBudget,
 ) => {
   const n = prev.length
   const m = next.length
-  let weight = 1
-  for (let i = 0; i < n; i++) if (prev[i] >= NODE) weight++
-  for (let j = 0; j < m; j++) if (next[j] >= NODE) weight++
-  const least = editCost(prev, 0, n, next, 0, m, weight)
+  const edit = editContext(prev, next, budget)
+  const { prefix, suffix, weight } = edit
+  const least = editCost(edit, 0, n, 0, m)
   if (least === Infinity) return -1
   const fits = (to: number) =>
-    to >= 0 && to <= m &&
-    editCost(prev, 0, at, next, 0, to, weight) + editCost(prev, at, n, next, to, m, weight) === least
+    to >= 0 && to <= m && editCost(edit, 0, at, 0, to) + editCost(edit, at, n, to, m) === least
   const read = textReading(prev, next, at, y, kept)
-  if (fits(read)) return read
-  if (kept && fits(y)) return y
-  if (fits(recovered)) return recovered
-  if (fits(y)) return y
-  let prefix = 0
-  while (prefix < n && prefix < m && prev[prefix] === next[prefix]) prefix++
-  let suffix = 0
-  while (suffix < n - prefix && suffix < m - prefix && prev[n - 1 - suffix] === next[m - 1 - suffix]) suffix++
+  const fit =
+    fits(read) ? read
+    : kept && fits(y) ? y
+    : fits(recovered) ? recovered
+    : fits(y) ? y
+    : -1
+  if (budget.cells < 0) return -1
+  if (fit >= 0) return fit
   if (at < prefix) return at
   if (at > n - suffix) return at + m - n
-  if ((n - prefix - suffix + 1) * (m - prefix - suffix + 1) > MAX_EDIT_CELLS) return -1
+  const cells = (n - prefix - suffix + 2) * (m - prefix - suffix + 1)
+  if (cells > budget.cells) {
+    budget.cells = -1
+    return -1
+  }
+  budget.cells -= cells
   const before = editCosts(prev, prefix, at, next, prefix, m - suffix, weight, false)
   const after = editCosts(prev, at, n - suffix, next, prefix, m - suffix, weight, true)
   const guess = (recovered >= 0 ? recovered : y) - prefix
@@ -411,6 +467,7 @@ const recoverSelectionEndpoint = (
   oldAbs: number | null | undefined,
   resolved: number | null,
   kept: () => boolean,
+  budget: EditBudget,
 ) => {
   if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) {
     return resolved
@@ -423,7 +480,7 @@ const recoverSelectionEndpoint = (
     if ($expected === null || $expected.start() === moved.$new.start()) {
       const offset = mapThroughEdit(
         moved.prev, moved.next, moved.$old.parentOffset,
-        moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset,
+        moved.$new.parentOffset, kept(), $expected === null ? -1 : $expected.parentOffset, budget,
       )
       if (offset >= 0) return moved.$new.start() + offset
     }
@@ -443,18 +500,20 @@ const recoverSelectionEndpoint = (
 }
 ```
 
-`restoreRelativeSelection` passes each end's check, and recovers a
-collapsed caret once (both ends come from the same position):
+`restoreRelativeSelection` passes each end's check and one budget for
+both ends, and recovers a collapsed caret once (both ends come from the
+same position):
 
 ```ts
 const collapsed = relSel.absAnchor === relSel.absHead && anchor === head
+const budget = { cells: MAX_EDIT_CELLS }
 anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, () =>
-  relativePositionKept(binding.doc, relSel.anchor),
+  relativePositionKept(binding.doc, relSel.anchor), budget,
 )
 head = collapsed
   ? anchor
   : recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () =>
-      relativePositionKept(binding.doc, relSel.head),
+      relativePositionKept(binding.doc, relSel.head), budget,
     )
 ```
 
@@ -479,12 +538,20 @@ Notes:
   least edit cost, each comparison filling a table only for the changed
   span (one row for a typed letter), plus the existing
   `findAbsolutePositionAfterStructuralChange` call (made once now). A
-  collapsed caret does this once, not once per end. On a 5,000-character
-  paragraph with 100 breaks, the mapping takes about 20 µs per remote
-  keystroke typed before the caret. Applying that whole keystroke to the
-  window takes 150–170 µs (135–140 µs typed after the caret), against
-  95–130 µs with a mapping that follows only one text edit; a paragraph
-  without inline nodes costs the same as before (about 17 µs).
+  collapsed caret does this once, not once per end. The tables for one
+  restored selection fill at most 65,536 cells together (about 0.2 ms;
+  with a few letters and breaks, a caret still maps when a collaborator
+  replaces up to about 120 characters around it, a range up to about
+  100), so a large remote paste over the caret costs at most that before
+  the recovery takes over. On a 5,000-character paragraph with 100 breaks,
+  the mapping takes about 20 µs per remote keystroke typed before the
+  caret. Applying that whole keystroke to the window takes 150–170 µs
+  (135–140 µs typed after the caret), against 95–130 µs with a mapping
+  that follows only one text edit; a paragraph without inline nodes costs
+  the same as before (about 17 µs). On a 50,000-character paragraph with
+  one break, the remaining linear passes over the tokens make a remote
+  keystroke about twice as slow as without the mapping (330 µs against
+  160 µs in our setup).
 - We ran `main`'s `undo-selection`, `nested-selection` and
   `concurrent-block-start` tests against 3.3.1 under Bun with happy-dom.
   Some of them fail on 3.3.1 itself in that setup. The same tests pass and
@@ -492,10 +559,11 @@ Notes:
 
 ## Limits
 
-- **A collaborator who retypes a letter around the caret.** When one
-  change both adds and deletes the same letter next to the caret (two
-  `a`s deleted after it and one typed before it), what they did is not
-  one of the change's cheapest readings, and the caret follows one of
+- **A collaborator who retypes a letter, or moves a node, around the
+  caret.** When one change both adds and deletes the same letter next to
+  the caret (two `a`s deleted after it and one typed before it), or
+  deletes a break or chip and adds one back elsewhere, what they did is
+  not one of the change's cheapest readings, and the caret follows one of
   those. For example, `aa@aaa` with the caret at 4, and one change that
   deletes the chip, the two `a`s after the caret and types an `a` at the
   start, gives `aa^aa` (`^` the caret) instead of `aaaa^`. Upstream's
@@ -509,9 +577,10 @@ Notes:
   caret at 6, and one change that adds a break at 0 and deletes the `a`
   after the caret, gives `|aaaaa^aaaa` instead of `|aaaaaa^aaa`. 3.3.1
   gives the same.
-- **A changed span over 65,536 cells** (`MAX_EDIT_CELLS`, about 256
-  characters changed on both sides of a longer span) is left to the
-  recovery, as upstream does.
+- **A large change around the caret.** Once the comparisons for a
+  selection would fill more than 65,536 table cells (`MAX_EDIT_CELLS`;
+  about 120 characters replaced around a caret, 100 around a range), the
+  position is left to the recovery, as upstream does.
 
 ## Downstream
 
@@ -546,5 +615,6 @@ insert at the caret):
 are ties (in `aaaa`, which `a` was typed is unknowable), where it is
 always one of the cheapest readings. Of the 427 selection ends in the
 241 worse cases, 219 are such ties where 3.3.1's old offset happened to
-pick the one the collaborator made, and 208 are the retyped letters of
-the first limit.
+pick the one the collaborator made, and 208 are the retyped letters and
+moved nodes of the first limit. Against the version with one text edit
+mapped (#493), 40 cases are worse: 36 retyped letters and 4 moved nodes.
