@@ -9,6 +9,33 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a trashed document reopened at launch is read-only from its first frame (#480)
+
+#### Fixed
+
+- **Desktop: a document in Trash that the app reopened at launch could take
+  edits** while the window had no library lists to tell it the document
+  was trashed. A window opens its document only after its first library
+  load, but when that load fails (storage slow to answer at launch: the
+  index gives up after its retries) the window opened the document with
+  no lists, and the Trash check treated "not loaded" as "listed". Storage
+  now answers with the document's content: `doc.open` returns a `trashed`
+  bit, read from the same `docs` row the load already reads, and the
+  shell records it before the editor can mount (`withTrashAtOpen` in
+  `components/desktop/doc-listing.ts`). Until the library's first load is
+  in, that answer decides: a trashed document shows the Trash notice and
+  is read-only from its first frame; any other document is editable at
+  once, with no extra call and no wait (0.0 ms from mount to editable in
+  the new electron test). Once the lists load they decide, as before. A
+  test-build hook, `TINYDOCY_TEST_LIBRARY_DOWN=1`, refuses library calls
+  until a spec brings the library up; it folds out of release builds like
+  the others.
+
+#### Deploy
+
+- Nothing to deploy. Desktop only: the web editor and library chunks
+  don't change.
+
 ### Changed: batch 5 lands #493, #497, #501 and #495 together
 
 #### Changed
