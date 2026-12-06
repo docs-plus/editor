@@ -9,6 +9,44 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: task boxes you can see and reach from the keyboard (#506, #503)
+
+#### Fixed
+
+- **An open task's box was nearly invisible** (#506): its border and fill
+  were about 1.2:1 against the page in light and dark, so a list of done
+  and open tasks read as "some items have boxes". The open box's border is
+  now the editor's mid grey (`--tt-gray-*-a-500`): 4.0:1 in light and
+  4.8:1 in dark, in the new look and `classic` (WCAG 1.4.11 asks 3:1).
+  The done box and increased contrast are unchanged, and on paper every
+  box prints with the done box's dark outline.
+- **Tab on a focused task box indented the text instead of moving
+  focus** (#503): the box's keys reached the editor, so Tab and Shift+Tab
+  ran indent or list sink and lift on the block holding the hidden caret.
+  A focused box now takes Tab and Shift+Tab as focus moves, Space toggles
+  its task and keeps focus there (it used to jump to the old caret), and
+  Escape puts the caret at the end of that task's first line.
+- **The boxes are out of the Tab order**: the editor is one Tab stop (Tab
+  indents inside it), so a long task list is never a run of stops, and
+  before this only Shift+Tab from after the editor reached the boxes.
+  Screen readers still reach and press them.
+- **Mod+Alt+Enter toggles the task the caret is in** (⌘⌥Enter on macOS,
+  Ctrl+Alt+Enter elsewhere), as one undo step of its own, also right
+  after typing. Mod+Enter was taken (the line break, and leaving a code
+  block). It is in the shortcut sheet under Lists and in the palette as
+  Toggle task, but not in the "/" menu, which only makes blocks.
+- The touch-target comment in `list-node.scss` no longer claims 24 px in
+  `classic`, whose 18.4 px rows keep the target one line tall.
+- `tests/e2e/task-list.spec.ts` checks each fix in Chromium and Firefox
+  (each new test fails on `main`), with a unit twin in
+  `tests/unit/extensions/task-item.test.ts`. Six Linux Chromium visual
+  baselines (classic desktop light and dark, the compact page at each
+  width) show the darker open boxes; only those boxes' pixels changed.
+- Editor chunk group +667 B gz with production's flags (+415 B in the
+  default build) and library group +4 B, recorded in the ledgers:
+  `EDITOR_CHUNK_LEDGER_BYTES` 28,040, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`
+  8,146, `LIBRARY_CHUNK_LEDGER_BYTES` 102,133.
+
 ### Added: the showcase seed (#514)
 
 #### Added

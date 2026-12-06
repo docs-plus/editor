@@ -18,7 +18,6 @@ import {
 import type { HocuspocusProvider } from "@hocuspocus/provider";
 import type { AnyExtension, JSONContent } from "@tiptap/core";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
-import { TaskItem } from "@tiptap/extension-list";
 import { Subscript } from "@tiptap/extension-subscript";
 import { Superscript } from "@tiptap/extension-superscript";
 import { TableKit } from "@tiptap/extension-table";
@@ -81,6 +80,7 @@ import {
   TableSpanGuard,
   withTableLock,
 } from "@/extensions/table-span";
+import { KeyboardTaskItem } from "@/extensions/task-item/task-item";
 import { FontSize, TextColor } from "@/extensions/text-style-marks";
 import { TitleDocument } from "@/extensions/title-document";
 import { TokenHighlight } from "@/extensions/token-highlight";
@@ -400,7 +400,8 @@ export function buildDocumentEditorExtensions({
     // Right-to-left blocks (P2.13): `dir` on text blocks and containers.
     BlockDirection,
     LinearTaskList,
-    TaskItem.configure({ nested: true }),
+    // Boxes take Tab as a focus move; Mod-Enter toggles a task (#503).
+    KeyboardTaskItem.configure({ nested: true }),
     TokenHighlight.configure({ multicolor: true }),
     images ? images.mediaKit(documentId) : HyperMultimediaKit,
     SmartTypography,

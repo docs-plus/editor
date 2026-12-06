@@ -1,7 +1,9 @@
+// The open box's border is what shows it is a control: at least 3:1
+// against the page in both themes and looks (WCAG 1.4.11, #506).
 .tiptap.ProseMirror {
   --tt-checklist-bg-color: var(--tt-gray-light-a-100);
   --tt-checklist-bg-active-color: var(--tt-gray-light-a-900);
-  --tt-checklist-border-color: var(--tt-gray-light-a-200);
+  --tt-checklist-border-color: var(--tt-gray-light-a-500);
   --tt-checklist-border-active-color: var(--tt-gray-light-a-900);
   --tt-checklist-check-icon-color: var(--white);
   --tt-checklist-text-active: var(--tt-gray-light-a-500);
@@ -9,7 +11,7 @@
   .dark & {
     --tt-checklist-bg-color: var(--tt-gray-dark-a-100);
     --tt-checklist-bg-active-color: var(--tt-gray-dark-a-900);
-    --tt-checklist-border-color: var(--tt-gray-dark-a-200);
+    --tt-checklist-border-color: var(--tt-gray-dark-a-500);
     --tt-checklist-border-active-color: var(--tt-gray-dark-a-900);
     --tt-checklist-check-icon-color: var(--black);
     --tt-checklist-text-active: var(--tt-gray-dark-a-500);
@@ -191,9 +193,12 @@
           cursor: pointer;
           pointer-events: auto;
 
-          // Up to a 24 px target on touch (WCAG 2.5.8), centred on the box,
-          // no taller than a line so it never reaches the next task's box
-          // (classic's rows are 18.4 px). Out of flow, so nothing moves.
+          // A wider target on touch, centred on the box: 24 px wide, and
+          // 24 px tall where a line is that tall. Never taller than a line,
+          // so it never reaches the next task's box: classic's 18.4 px rows
+          // keep it 18.4 px tall, under 2.5.8's 24 px and within its
+          // exception for targets sized by the text's line height. Out of
+          // flow, so nothing moves.
           @media (pointer: coarse) {
             --task-hit-x: max(1em, 24px);
             --task-hit-y: max(1em, min(24px, 1lh));
@@ -264,9 +269,17 @@
   cursor: default;
 }
 
-// Increased contrast: the open box's border meets 3:1 against the page.
+// Increased contrast: the open box takes the stronger UI border.
 :root[data-contrast="more"] .tiptap.ProseMirror {
   --tt-checklist-border-color: var(--border);
+}
+
+// On paper every box has the done box's dark outline, so an open one
+// never prints faint.
+@media print {
+  html .tiptap.ProseMirror {
+    --tt-checklist-border-color: var(--tt-checklist-border-active-color);
+  }
 }
 
 // Forced colours drop the done box's fill and the tick (a background

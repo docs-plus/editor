@@ -751,9 +751,10 @@ reconnect.
   tab list is kept, with its closure, and decided again on the next run), then
   documents idle for `RETENTION_DAYS`, and drops tombstones older than
   `TOMBSTONE_RETENTION_DAYS`. Names in `PURGE_KEEP_DOCUMENTS` are skipped by both
-  purges and logged as `keptNames`. The file ships `dry-run`, which logs what it would
-  delete (including `wouldDeleteClosedNames`) and changes nothing. Until it is `on`,
-  closed documents are hidden after the window but never deleted.
+  purges and logged as `keptNames`. The file ships `on` (since #138), which backs the
+  database up first; `dry-run` logs what it would delete (including
+  `wouldDeleteClosedNames`) and changes nothing, and under `off` or `dry-run` closed
+  documents are hidden after the window but never deleted.
   `CLOSED_RETENTION_DAYS` sits in the shared `storageEnv`, so Next.js and the purge
   agree. See "Scheduled jobs" in `deploy-runbook.md`.
   The same run then sweeps share images (only where shares have run): links a

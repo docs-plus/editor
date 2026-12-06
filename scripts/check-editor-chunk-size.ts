@@ -611,8 +611,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   production's flags +42,657 → +43,727 B (420,545 → 421,615 B gz),
  *   P = 1,070; default +34,763 → +35,865 B (412,651 → 413,753 B gz),
  *   D = 1,102. 27,412 + 1,070 = 28,482.
+ * - Task boxes: contrast and keyboard (#506, #503): +667 B (+415 B in the
+ *   default build). The open box's 3:1 border and print outline (CSS),
+ *   `KeyboardTaskItem` (Tiptap's task item with the box out of the Tab
+ *   order, its keys kept from ProseMirror by `stopEvent`, Space and
+ *   Escape on the box, Mod-Alt-Enter in the task's text), the toggle
+ *   helper and the registry's `list.toggleTask` with its English strings.
+ *   Clean builds on `main` at 646240c: production's flags 420,545 →
+ *   421,212 B gz, default 412,651 → 413,066 B gz. 28,482 + 667 = 29,149.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 28_482;
+export const EDITOR_CHUNK_LEDGER_BYTES = 29_149;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -631,14 +639,15 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * `?doc=` links (#497): P 30 − D 5 = 25 B. Task-list checkboxes (#501):
  * P = D, 0 B. #468 (#495): +40 − +37 = 3 B. Batch 5's module id step:
  * +631 − +2 = 629 B. 7,216 + 21 + 25 + 0 + 3 + 629 = 7,894. #476's
- * typed-ahead palette search: 1,070 − 1,102 = −32 B (7,862).
+ * typed-ahead palette search: 1,070 − 1,102 = −32 B (7,862). Task boxes
+ * (#506, #503): P 667 − D 415 = 252 B. 7,862 + 252 = 8,114.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_862;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_114;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {
