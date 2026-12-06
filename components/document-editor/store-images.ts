@@ -62,6 +62,9 @@ export function createStoreImages(
       const access = remoteImages?.access(docId) ?? null;
       return AssetHyperMultimediaKit.configure({
         assets: () => scope,
+        // Library documents never load X's script: desktop runs none, and
+        // My documents' CSP blocks it (web library §5.5).
+        xLinkCards: true,
         remoteImages: () => access,
       });
     },

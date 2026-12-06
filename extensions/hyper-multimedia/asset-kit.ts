@@ -34,11 +34,17 @@ import {
   HyperMultimediaKit,
   type RemoteImageAccessGetter,
 } from "./hyper-multimedia-kit";
+import { withXLinkCard } from "./x-link-card";
 
 export type { AssetScope, AssetScopeGetter } from "./asset-image";
 export { loadAssetImages, refreshMediaSrc } from "./asset-image";
 
 export interface AssetKitOptions extends BaseKitOptions {
+  /**
+   * Draw X posts as static link cards (`withXLinkCard`) instead of loading
+   * X's script: library documents, whose hosts never run it.
+   */
+  xLinkCards: boolean;
   assets: AssetScopeGetter | null;
   /**
    * Remote images the user may load (desktop, OF2 follow-up); the gate
@@ -68,6 +74,7 @@ export const AssetHyperMultimediaKit =
       return {
         ...(this.parent?.() as BaseKitOptions),
         assets: null,
+        xLinkCards: false,
         remoteImages: null,
         mediaActions: assetMediaActions,
         // An asset has no original to open (View original stays hidden).
@@ -77,10 +84,13 @@ export const AssetHyperMultimediaKit =
     addExtensions() {
       // Read on each render: the getter follows the open document.
       const getScope: AssetScopeGetter = () => this.options.assets?.() ?? null;
-      return (this.parent?.() ?? []).map((extension) =>
-        extension.name === "image"
-          ? withAssetImages(extension as Node, getScope)
-          : extension,
-      );
+      const xLinkCards = this.options.xLinkCards;
+      return (this.parent?.() ?? []).map((extension) => {
+        if (extension.name === "image")
+          return withAssetImages(extension as Node, getScope);
+        if (extension.name === "x" && xLinkCards)
+          return withXLinkCard(extension);
+        return extension;
+      });
     },
   });

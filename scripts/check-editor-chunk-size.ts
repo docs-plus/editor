@@ -500,8 +500,14 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   production's flags the group was already over the fence before this
  *   line (by 1,723 B: comments, presence and the other flags production
  *   turned on recorded none). 19,466 + 4,170 = 23,636.
+ * - X posts as link cards in My documents (#474): +5 B. The card moved
+ *   behind a `require` in the kit's desktop branch, so the web build keeps
+ *   none of it; it ships in the asset kit's lazy chunk, which only library
+ *   documents load. Clean builds with production's flags, on #460 rebased
+ *   onto `main` at 44183df: +40,643 → +40,648 B (418,531 → 418,536 B gz).
+ *   23,636 + 5 = 23,641.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 23_636;
+export const EDITOR_CHUNK_LEDGER_BYTES = 23_641;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
