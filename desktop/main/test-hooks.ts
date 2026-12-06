@@ -44,6 +44,9 @@
  * - `TINYDOCY_TEST_SLOW_BEFORE_EXIT_MS`: quit's `beforeExit` (the updater's
  *   install step) blocks main that long, as a slow AppImage install does,
  *   so a spec can check the exit watcher waits for it (#430).
+ * - `TINYDOCY_TEST_LIBRARY_DOWN=1`: library calls are refused until the
+ *   spec brings the library up ({@link libraryDown}), so a window's first
+ *   load fails and it opens its document with no library (#480).
  */
 declare const __TINYDOCY_TEST_HOOKS__: boolean | undefined;
 
@@ -127,6 +130,29 @@ export const joinSyncHold =
     ? (): Promise<void> | undefined =>
         (globalThis as { __tinydocyJoinHold?: Promise<void> })
           .__tinydocyJoinHold
+    : null;
+
+/**
+ * Test builds only, with `TINYDOCY_TEST_LIBRARY_DOWN=1`: true while every
+ * library call (`index.*`) is to be refused as `library_unavailable`, as a
+ * storage worker that doesn't answer is, until a spec calls
+ * `globalThis.__tinydocyLibraryUp()` through `app.evaluate`. Down from
+ * main's start, so a window's first load fails and its document opens
+ * with no library (#480). Folds to `null` in the release flavor, like
+ * {@link testHooks}.
+ */
+export const libraryDown: (() => boolean) | null =
+  (typeof __TINYDOCY_TEST_HOOKS__ === "undefined" || __TINYDOCY_TEST_HOOKS__) &&
+  process.env.TINYDOCY_TEST_LIBRARY_DOWN === "1"
+    ? (() => {
+        let down = true;
+        (
+          globalThis as { __tinydocyLibraryUp?: () => void }
+        ).__tinydocyLibraryUp = () => {
+          down = false;
+        };
+        return () => down;
+      })()
     : null;
 
 /** Test builds only: lets Playwright read main's diagnostics ring. */

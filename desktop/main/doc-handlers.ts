@@ -165,6 +165,11 @@ export type DocHandlerDeps = {
     channel: LibraryChannel,
     args: unknown,
   ) => Promise<IpcResult<never> | null>;
+  /**
+   * Test builds (`test-hooks.ts` `libraryDown`): while it answers true,
+   * library calls are refused as `library_unavailable`. Absent elsewhere.
+   */
+  libraryDown?: () => boolean;
   /** The share host links point at (`tiny.docs.plus`); tests pass their own. */
   shareHost?: string;
   /** Sharing (P4.4a). Absent: every `share.*` call is `shares_off`. */
@@ -435,6 +440,7 @@ function createRawHandlers(
           const refused = await deps.beforeLibrary(windowId, channel, args);
           if (refused) return refused;
         }
+        if (deps.libraryDown?.()) return fail("library_unavailable");
         return budgeted(windowId, libraryCost(args), (meter) =>
           forward(() => call(LIBRARY_OPS[channel], args as never, meter)),
         );

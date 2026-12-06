@@ -10,7 +10,17 @@
  */
 import type { Editor } from "@tiptap/core";
 import { defaultFilter } from "cmdk";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  type RefObject,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { openShortcutSheet } from "@/components/shortcut-sheet/open-shortcut-sheet";
 import {
@@ -66,6 +76,13 @@ export interface CommandPaletteProps {
   editor: Editor;
   mode: PaletteMode;
   onClose: () => void;
+  /**
+   * What the writer typed while this chunk loaded (#476): the search (or
+   * the Save view's name) starts with it. Taken once, when the field can
+   * take keys itself: that ends the host's hold, which until then keeps
+   * every key typed meanwhile, Enter included.
+   */
+  takeTypedAhead: () => string;
   /**
    * Opens "Remove a format ▸" (the Save view's link at the cap); true when
    * a listener took it. From the host, so this chunk imports no UI intents.
@@ -299,6 +316,44 @@ function PaletteRow({
 }
 
 /**
+ * Puts what was typed while the chunk loaded in the search (#476), as a
+ * keystroke would: the input's value, then an `input` event, so cmdk
+ * filters and highlights the best match itself. Taken in the frame's
+ * animation callbacks, outside React's commit (where cmdk would pick its
+ * highlight before the list is filtered) and still before the palette is
+ * first painted; the host holds every key until then, so the text comes
+ * first and anything already in the field follows it. The search stays
+ * uncontrolled: a controlled one filters a render later, and an Enter
+ * typed right after a query then ran the row highlighted before it.
+ */
+function TypedAhead({
+  take,
+  input,
+  onDone,
+}: {
+  take: () => string;
+  input: RefObject<HTMLInputElement | null>;
+  onDone: () => void;
+}) {
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const text = take();
+      const field = input.current;
+      if (field && text) {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(field, text + field.value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      onDone();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [take, input, onDone]);
+  return null;
+}
+
+/**
  * The ICU engine this chunk's plurals need (#404: one chunk the lazy
  * surfaces share); the host waits for it before the first render.
  */
@@ -308,9 +363,14 @@ export function CommandPalette({
   editor,
   mode,
   onClose,
+  takeTypedAhead,
   onRemoveFormat,
 }: CommandPaletteProps) {
   const [view, setView] = useState<PaletteMode>(mode);
+  // The list's search only once: never again on the way back from Save.
+  const [typedSearch, setTypedSearch] = useState(mode === "actions");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const typedSearchDone = useCallback(() => setTypedSearch(false), []);
   const [notice, setNotice] = useState("");
   const mac = useMemo(() => isMac(), []);
   const engineReady = useEngineReady();
@@ -414,6 +474,9 @@ export function CommandPalette({
           <Suspense fallback={<div className="h-80" />}>
             <SaveFormatForm
               editor={editor}
+              takeTypedAhead={
+                mode === "save-format" ? takeTypedAhead : undefined
+              }
               onClose={close}
               onSave={save}
               onRemoveFormat={onRemoveFormat}
@@ -430,6 +493,7 @@ export function CommandPalette({
             {/* Back from the save view: focus returns here. */}
             <CommandInput
               autoFocus
+              ref={searchInput}
               placeholder={t("palette.placeholder", "Search actions…")}
             />
             <ResultStatus notice={notice} />
@@ -453,6 +517,13 @@ export function CommandPalette({
                 </CommandGroup>
               ))}
             </CommandList>
+            {typedSearch ? (
+              <TypedAhead
+                take={takeTypedAhead}
+                input={searchInput}
+                onDone={typedSearchDone}
+              />
+            ) : null}
           </Command>
         )}
       </DialogContent>

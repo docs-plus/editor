@@ -14,10 +14,15 @@ import {
   type DocListing,
   docListing,
   settleListing,
+  type TrashAtOpen,
   trashedEntry,
   useDocListing,
+  withTrashAtOpen,
 } from "@/components/desktop/doc-listing";
+import type { DocStore } from "@/lib/platform/doc-store";
 import type { DocumentEntry, TrashedItem } from "@/lib/platform/document-index";
+import { createLocalSession } from "@/lib/platform/local-session";
+import { MemoryDocStore } from "@/lib/platform/memory-doc-store";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -37,6 +42,18 @@ const trashRow = (id: string): TrashedItem => ({
 });
 
 type Snapshot = Parameters<typeof docListing>[0];
+
+/** `store`, with `ids` in the Trash as storage reports them. */
+const trashedIn = (store: DocStore, ids: string[]): DocStore => ({
+  append: (docId, record) => store.append(docId, record),
+  compact: (docId, state, upToSeq) => store.compact(docId, state, upToSeq),
+  close: (docId) => store.close(docId),
+  flush: () => store.flush(),
+  load: async (docId) => ({
+    ...(await store.load(docId)),
+    trashed: ids.includes(docId),
+  }),
+});
 
 const snapshot = ({
   items = [],
@@ -93,6 +110,16 @@ describe("docListing", () => {
     ).toBe("listed");
   });
 
+  test("before the library loads, storage's answer at open decides (#480)", () => {
+    const loading = snapshot({ ready: false });
+    expect(docListing(loading, "a", false, true)).toBe("trashed");
+    expect(docListing(loading, "a", false, false)).toBe("listed");
+    // Once loaded, the lists decide: restored since, it is listed.
+    expect(docListing(snapshot({ items: ["a"] }), "a", false, true)).toBe(
+      "listed",
+    );
+  });
+
   test("an index that doesn't list the Trash's documents calls a missing one trashed", () => {
     expect(docListing(snapshot({ listsTrashed: false }), "a", false)).toBe(
       "trashed",
@@ -119,8 +146,11 @@ function Probe(props: {
   id: string | null;
   elsewhere: boolean;
   seen: DocListing[];
+  trashAtOpen?: TrashAtOpen;
 }) {
-  props.seen.push(useDocListing(props.snap, props.id, props.elsewhere));
+  props.seen.push(
+    useDocListing(props.snap, props.id, props.elsewhere, props.trashAtOpen),
+  );
   return null;
 }
 
@@ -167,6 +197,56 @@ describe("useDocListing", () => {
     // Restored: listed again.
     view.show(snapshot({ items: ["a"] }), "a");
     expect(view.now()).toBe("listed");
+  });
+
+  test("a document trashed at open is trashed before the lists load (#480)", async () => {
+    const memory = new MemoryDocStore();
+    const { store, trashAtOpen } = withTrashAtOpen(trashedIn(memory, ["a"]));
+    const seen: DocListing[] = [];
+    root = createRoot(document.createElement("div"));
+    const loading = snapshot({ ready: false });
+    const show = (id: string) =>
+      act(() =>
+        root?.render(
+          createElement(Probe, {
+            snap: loading,
+            id,
+            elsewhere: false,
+            seen,
+            trashAtOpen,
+          }),
+        ),
+      );
+    show("a");
+    expect(seen.at(-1)).toBe("listed");
+    await act(async () => {
+      await store.load("a");
+    });
+    expect(seen.at(-1)).toBe("trashed");
+    show("b");
+    await act(async () => {
+      await store.load("b");
+    });
+    expect(seen.at(-1)).toBe("listed");
+  });
+
+  test("the answer is in before the session is ready, so the editor never mounts editable", async () => {
+    const { store, trashAtOpen } = withTrashAtOpen(
+      trashedIn(new MemoryDocStore(), ["a"]),
+    );
+    const session = createLocalSession({ store, scheduleIdle: () => {} });
+    const handle = session.open("a");
+    const atReady: boolean[] = [];
+    await new Promise<void>((resolve) => {
+      const off = handle.subscribe(() => {
+        if (!handle.getState().ready) return;
+        atReady.push(trashAtOpen.has("a"));
+        off();
+        resolve();
+      });
+    });
+    expect(atReady).toEqual([true]);
+    handle.release();
   });
 
   test("another document starts afresh", () => {

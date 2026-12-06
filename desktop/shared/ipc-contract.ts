@@ -1350,6 +1350,8 @@ export const calls = {
       updates: Uint8Array[];
       maxSeq: number;
       schema: number;
+      /** In the Trash when loaded (#480): read-only before the lists load. */
+      trashed: boolean;
     },
   },
   "doc.append": {

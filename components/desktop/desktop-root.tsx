@@ -40,6 +40,7 @@ import {
   type DesktopShellProps,
   loadThrough,
 } from "./desktop-shell";
+import { withTrashAtOpen } from "./doc-listing";
 import { installLinkRouter } from "./link-router";
 import type { WindowChrome } from "./window-chrome";
 
@@ -442,8 +443,10 @@ async function startPackaged(
   const blobs = refs.withPendingRefs(
     liveAssetsModule.withLiveAssets(ipcStore, liveAssets),
   );
+  // Trashed at launch: read-only before the library's lists load (#480).
+  const { store, trashAtOpen } = withTrashAtOpen(ipc.createIpcDocStore(bridge));
   const session = local.createLocalSession({
-    store: ipc.createIpcDocStore(bridge),
+    store,
     // The schema this build writes and its forward steps (C8: 1 = chips),
     // so a document this build stamped is never `doc_too_new` here.
     schema: DOC_SCHEMA,
@@ -530,6 +533,7 @@ async function startPackaged(
       },
     },
     liveAssets,
+    trashAtOpen,
     flush: () => session.flush(),
   };
 }
