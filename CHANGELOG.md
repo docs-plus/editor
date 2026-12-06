@@ -42,6 +42,16 @@ since the previous tag.
     owner's offline clocks), and only if no frame with other items at
     those clocks reached this tab first (a plant landing while the step 2
     was on its way; the server's broadcast of the relay itself matches).
+  - Hocus batches update broadcasts to the end of the event-loop turn
+    (`flushDelay: 0`) but sent a sync check's echo at once, so a plant
+    applied in the same turn as a relay's step 2 reached the relaying tab
+    after the echo and went unseen. The guard now flushes the document's
+    pending broadcasts before each echo it sends
+    (`lib/security/hocus-document-guard.ts`), so everything applied before
+    a check reaches every connection before its echo. Checks are
+    rate-limited (20 a minute per connection), and the root sweep's delete
+    is queued in its releasing update's own transaction, so the two still
+    go out together.
   - An id taken in from the device copy starts from the highest any
     session recorded, so offline clocks no session sent are re-issued at
     the first sync, as within one page load. Every sync also counts what
@@ -87,8 +97,10 @@ since the previous tag.
 
 #### Deploy
 
-- Nothing to do. Client only; adds
+- Nothing beyond the usual deploy, which restarts Hocus before Next. Adds
   `tinydocy-sent/<client>/<writer>/<document>` keys to `localStorage`.
+  Against a Hocus without the flush before echoes, a plant racing a relay
+  in one server turn can still be recorded past.
 
 ### Security: never apply deletes over offline clocks no peer could have seen (#442)
 

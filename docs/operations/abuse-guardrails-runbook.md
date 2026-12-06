@@ -359,8 +359,13 @@ Search logs for these JSON event names:
     to that connection only, from `beforeHandleMessage`. Hocuspocus runs
     that hook and applies each of a connection's frames one at a time, so
     the echo means every earlier frame was applied; a refused frame closes
-    the document and the check behind it is never read. Sessions move
-    their acknowledged clocks on echoes, not on the provider's count.
+    the document and the check behind it is never read. Before echoing, the
+    guard flushes the document's pending broadcasts (Hocus batches them to
+    the end of the turn), so every update applied before the check reaches
+    every connection before the echo (#442: a relaying session counts its
+    relay on the echo only if no plant at those clocks came first).
+    Sessions move their acknowledged clocks on echoes, not on the
+    provider's count.
     - Limits: at most `SYNC_CHECKS_PER_MINUTE` (20) answered per
       connection per minute; an honest session sends one per (re)connect
       and at most three more while a re-send goes unanswered. A frame too
@@ -432,7 +437,15 @@ Search logs for these JSON event names:
       session can't tell it from a forged entry, above): the document
       pauses after five refusals until a reload;
     - with `HOCUS_REDIS` across several instances, see the writer
-      tracking above; and the desktop app, which has no reconnect re-send.
+      tracking above (a plant applied on another instance can also reach
+      a relaying session after its echo); and the desktop app, which has no
+      reconnect re-send;
+    - a sent-clock record above what was sent: when the socket flushes,
+      the ids a session took in from the copy are recorded at their whole
+      state, a moment before its sync step 2 sends their offline text. A
+      crash in those milliseconds (longer only when another document's
+      frame triggers the flush) leaves a record that hides a later plant at
+      those clocks from the next load's check, as before #442.
   - Honest text re-issued (a peer's delete of it undone), the cost of the
     sent-clock records erring toward catching plants:
     - a tab that relayed another tab's offline text from the copy and
