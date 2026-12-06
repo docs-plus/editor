@@ -94,7 +94,10 @@ release, do the steps, deploy by hand, then turn them on again.
 
 Features ship dark: each one's flag is off by code default, so CI, the e2e
 suites, the nightly production build and `make dev` test them off unless a
-test turns one on itself. Production turns them on in two tracked files:
+test turns one on itself. The one exception is CI's `Bundle fences
+(production flags)` job, which builds with production's flags to measure the
+editor and library chunk fences on the build production ships (#475).
+Production turns them on in two tracked files:
 
 | What | Where | Takes effect |
 | --- | --- | --- |
@@ -112,14 +115,18 @@ loads neither file itself, because the deploy runs with `NODE_ENV` unset.
 `deploy/production.env` is in git and inlined into public JavaScript, so it
 holds only public switches. `tests/unit/ci/production-env.test.ts` allows
 only the keys it lists, each with a short flag value, and checks that only
-`deploy.sh` reads the file. Secrets stay on the host: the operator token in
+`deploy.sh` and CI's bundle fences (`scripts/production-flags.ts`) read the
+file. Secrets stay on the host: the operator token in
 `secrets/` (share takedown runbook §3a), and anything else in the host's
 environment.
 
 **Turning a feature on or off.** Change its line in `deploy/production.env`
 (or the Hocus setting in `ecosystem.config.cjs`) in a pull request. The
 deploy after it merges builds with the new value. Server and web halves
-that belong together (shares, comments) go in the same pull request.
+that belong together (shares, comments) go in the same pull request. If the
+flag grows the editor or library chunk, `Bundle fences (production flags)`
+fails until the pull request records a ledger line for the measured bytes
+(`scripts/check-editor-chunk-size.ts`, `scripts/check-library-chunk-size.ts`).
 
 - To switch one off fast, set it to its off value (`0`, `off`, or for the
   Hocus modes `readonly` to keep what exists and refuse new writes) rather
@@ -273,7 +280,7 @@ must not change:
 
 | Check | Job | What it covers |
 | --- | --- | --- |
-| `Lint, typecheck, unit tests, build` | `checks` | audit, Biome, ESLint, typecheck, unit tests, production build, editor chunk size |
+| `Lint, typecheck, unit tests, build` | `checks` | audit, Biome, ESLint, typecheck, unit tests, production build on the code defaults, its editor and library chunk fences |
 | `Playwright (Chromium)` | `e2e-gate` | passes only when the four `Playwright shard N/4` jobs, `Playwright perf (typing budget)` and `Playwright perf (features)` passed, or when the pull request changes only `docs/**` or Markdown files (outside `desktop/**`) and they were skipped |
 
 The desktop shell workflow (`.github/workflows/desktop-shell.yml`) adds a
@@ -282,6 +289,14 @@ third check for the ruleset:
 | Check | Job | What it covers |
 | --- | --- | --- |
 | `Desktop shell (gate)` | `gate` | passes only when `Renderer export (Linux)` and the three `Package, install and test` legs passed, or when a pull request is a draft or changes none of the shell's paths and they were skipped; in the merge queue it always builds |
+
+`Bundle fences (production flags)` (`fences`) builds with
+`deploy/production.env` applied as `deploy.sh` applies it and runs the editor
+and library chunk fences and the desktop-only code check on that build
+(#475). It runs on every event, drafts and docs-only changes included, but
+is not in the ruleset yet: the owner adds it under **Require status checks
+to pass** (recommended, so flag-on growth can't merge unrecorded; it is
+already named for that).
 
 The shard, perf and `Changed files` jobs are not required on their own:
 `Playwright (Chromium)` always runs and fails if any of them failed, was
@@ -299,7 +314,7 @@ pull requests ahead of it, and merges only what passed. CI already runs on
 1. Settings → Rules → Rulesets → **Protect main** → Add rule →
    **Require merge queue**:
    - Merge method: **Merge commit** (what `main` uses today).
-   - Build concurrency: **1** (each entry runs about 17 jobs: 11 of CI and
+   - Build concurrency: **1** (each entry runs about 18 jobs: 12 of CI and
      6 of the desktop shell, and GitHub's free plan runs 20 jobs at a time
      across the organisation, so two entries would leave nothing for pull
      requests). The group fills in the wait below, so one entry still merges
