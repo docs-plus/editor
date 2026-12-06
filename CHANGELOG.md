@@ -19,16 +19,21 @@ since the previous tag.
   desktop-only. Library documents (desktop and My documents) now draw X
   posts as the card: who posted, the link, and Open on X. Nothing is loaded
   from X. The sandbox keeps X's embed.
-- The card is an option of the asset kit (`xLinkCards`), which only library
-  documents load, and the image store host turns it on.
+- The asset kit takes the card as an option (`drawX`), and the image store
+  host (`store-images.ts`), which only library hosts import, passes it. The
+  kit never imports the card itself: the share view uses the kit too, so
+  an import would ship the card to every web build. With
+  `NEXT_PUBLIC_LIBRARY` off no build carries it; with it on, only the image
+  store host's chunk and its stylesheet do, which `check-web-build.ts` now
+  allows there and nowhere else.
 
 #### Bundle
 
-- The sandbox's editor chunk group grows 5 B gz (410,208 → 410,213 B, clean
-  flag-off builds): the kit's desktop branch now `require`s the card, so
-  the web build drops it. The card ships in the asset kit's lazy chunk.
-  The library chunk group is 1 B smaller with production's flags. Ledger
-  22,502 → 22,507.
+- With production's flags the sandbox's editor chunk group grows 5 B gz
+  (418,531 → 418,536 B, clean builds): the kit's desktop branch now
+  `require`s the card, so the web build drops it. CI's flag-off build is
+  unchanged (411,314 B). The library chunk group is unchanged (120,124 B).
+  Ledger 23,636 → 23,641.
 
 ### Deploy: My documents on in production, on tiny.docs.plus (#460)
 
