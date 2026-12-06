@@ -339,6 +339,8 @@ type Library = {
   store: DocStore;
   /** Sharing (W10): null while it loads, or in a build without it. */
   sharing: LibrarySharing | null;
+  /** Its chunk settled (loaded or failed), or the build has no sharing. */
+  sharingReady: boolean;
 };
 
 type ImagesModule =
@@ -382,6 +384,10 @@ function copyFailureMessage(failure: string): string {
       return "This copy couldn’t be added. Download the document in the sandbox and import it here instead.";
   }
 }
+
+/** (W10) A join link when this page couldn't load sharing. */
+const JOIN_UNAVAILABLE =
+  "Couldn’t add this live document: sharing didn’t load. Reload the page, then open the link again.";
 
 /**
  * (W10) The share a join address (`/library/join#id=…&e=…`) carried: read
@@ -568,10 +574,15 @@ function useLibraryConnection() {
             images: null,
             store,
             sharing: null,
+            sharingReady: sharingKit === null,
           });
           void sharingKit?.then((sharing) => {
-            if (cancelled || !sharing) return;
-            setLibrary((current) => current && { ...current, sharing });
+            if (cancelled) return;
+            setLibrary(
+              (current) =>
+                current && { ...current, sharing, sharingReady: true },
+            );
+            if (!sharing) return;
             // A share a closed tab left half made is stopped (§8.1).
             void sharing.host.recoverPending().catch(() => 0);
           });
@@ -614,6 +625,17 @@ export function LibraryRoot() {
   const { library, problem, setProblem, blocked, storage, closeLibrary } =
     useLibraryConnection();
   const [joinLink, clearJoin] = useJoinLink();
+  // (W10) Sharing couldn't load (its chunk failed, or no sync server): the
+  // link is already out of the address bar, so say why nothing happened.
+  const sharingMissing =
+    process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1" &&
+    library?.sharingReady === true &&
+    !library.sharing;
+  useEffect(() => {
+    if (!joinLink || !sharingMissing) return;
+    announce(JOIN_UNAVAILABLE);
+    clearJoin();
+  }, [joinLink, sharingMissing, clearJoin]);
   const [view, setView] = useState<View>({ kind: "home" });
   const [localeReady, setLocaleReady] = useState(pseudoLocale === null);
   useEffect(() => {
