@@ -1206,7 +1206,7 @@ const shareDoc = obj({ docId: uuid });
 const shareCalls = {
   /**
    * Main's sharing switch, with no request to the server: `shares` is the
-   * server's switch as it last answered (Share, Join, Reset), true before.
+   * server's switch as it last answered a Share, true before it has.
    */
   "share.info": {
     req: empty,

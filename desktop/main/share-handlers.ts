@@ -425,8 +425,9 @@ export function createShareHandlers(deps: ShareHandlerDeps) {
   return {
     // Every document window asks as it opens, so this sends no request
     // (plan Goal 1: nothing reaches the network unless the person asks).
-    // The server is asked on Share, Join and Reset; until it has answered
-    // its sharing is taken as on, and Share says so if it isn't.
+    // Share asks the server (`share.start`); until it has, sharing there is
+    // taken as on, and a Share that finds it off says so and stays
+    // pressable, so the next press asks again.
     async info(windowId: number) {
       const refused = gate(windowId, null);
       if (refused) return refused;

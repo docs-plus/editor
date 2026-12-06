@@ -126,12 +126,17 @@ describe("useLiveShare: resolved", () => {
     expect(seen.current?.enabled).toBe(false);
   });
 
-  test("Share that finds sharing off on the server disables Share with the reason", async () => {
+  test("Share that finds sharing off says why, and recovers once the server is back", async () => {
     // `share.info` never asks the server, so it answers on as it opens.
+    const server = { shares: false };
     const { seen } = harness({
       "share.info": () => ok({ shares: true }),
       "share.state": () => ok(null),
-      "share.start": () => refused("shares_off"),
+      // Declined at consent: past the server's check.
+      "share.start": () =>
+        server.shares
+          ? ok({ started: false, connection: null })
+          : refused("shares_off"),
     });
     await settle();
     expect(seen.current?.serverOff).toBe(false);
@@ -142,6 +147,15 @@ describe("useLiveShare: resolved", () => {
     expect(seen.current?.serverOff).toBe(true);
     expect(seen.current?.state.kind).toBe("local");
     expect(seen.current?.notice).toBeNull();
+    // The kill switch turned back on: the next press asks again and the
+    // reason goes, with no restart (#469 review).
+    server.shares = true;
+    await act(async () => {
+      await seen.current?.share();
+    });
+    await settle();
+    expect(seen.current?.serverOff).toBe(false);
+    expect(seen.current?.state.kind).toBe("local");
   });
 
   test("a document with no share resolves as Local", async () => {

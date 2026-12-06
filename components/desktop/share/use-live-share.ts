@@ -45,7 +45,10 @@ export const IMAGE_SYNC_DEBOUNCE_MS = 2_000;
 export type LiveShare = {
   /** Main has sharing on (`TINYDOCY_SHARING`); otherwise nothing shows. */
   enabled: boolean;
-  /** The server has sharing off: Share is disabled with the reason. */
+  /**
+   * The last Share found sharing off on the server: the reason shows beside
+   * Share, which stays pressable (each press asks the server again).
+   */
   serverOff: boolean;
   /**
    * The document's share state is known: `share.info` answered and, for a
@@ -427,13 +430,16 @@ export function useLiveShare(
       });
       if (generation.current !== mine) return;
       setProgress(null);
+      // `share.info` never asks the server; Share does. Off: say so and keep
+      // Share pressable, so the next press asks again. Past the server's
+      // check (live or declined at consent): it is on.
+      if (outcome.kind === "failed" && outcome.code === "shares_off") {
+        setServerOff(true);
+        setState(LOCAL);
+        return;
+      }
+      if (outcome.kind !== "failed") setServerOff(false);
       if (outcome.kind === "failed") {
-        // `share.info` never asks the server, so Share finds it off.
-        if (outcome.code === "shares_off") {
-          setServerOff(true);
-          setState(LOCAL);
-          return;
-        }
         const message = flow.shareFailedNotice(outcome.code);
         if (message) setNotice(message);
       }

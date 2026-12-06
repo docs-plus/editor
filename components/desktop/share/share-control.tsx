@@ -247,10 +247,11 @@ export function ShareControl({
       </button>
       {state.kind === "local" ? (
         <>
+          {/* Never disabled for the server's switch: each press asks the
+              server again, so Share comes back once sharing is on there. */}
           <button
             type="button"
             className="dk-share-button"
-            disabled={live.serverOff}
             aria-describedby={live.serverOff ? offId : undefined}
             onClick={() => live.share()}
           >

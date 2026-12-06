@@ -182,9 +182,9 @@ export function createShareService(deps: ShareServiceDeps) {
   }
 
   /**
-   * The server's sharing switch as it last answered (Share, Join, a reset),
-   * or null before it has: read with no request, so opening a document
-   * never reaches the network (plan Goal 1).
+   * The server's sharing switch as it last answered a Share (`begin`), or
+   * null before it has: read with no request, so opening a document never
+   * reaches the network (plan Goal 1). Each Share asks again.
    */
   function knownShares(): boolean | null {
     return lastShares;
