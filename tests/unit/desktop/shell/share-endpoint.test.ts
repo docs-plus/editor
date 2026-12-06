@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test";
 import {
   KNOWN_SHARE_ENDPOINTS,
   resolveShareEndpoint,
+  sharingOn,
 } from "@/desktop/main/share-endpoint";
 
 const RELEASE = { testBuild: false } as const;
@@ -66,5 +67,24 @@ describe("resolveShareEndpoint", () => {
       expect(
         resolveShareEndpoint(url, { testBuild: true, testLinkHost: "x.test" }),
       ).toBeNull();
+  });
+});
+
+describe("sharingOn", () => {
+  it("a release build shares by default; TINYDOCY_SHARING=0 turns it off", () => {
+    expect(sharingOn(undefined, RELEASE)).toBe(true);
+    expect(sharingOn("", RELEASE)).toBe(true);
+    expect(sharingOn("1", RELEASE)).toBe(true);
+    expect(sharingOn("0", RELEASE)).toBe(false);
+    expect(sharingOn(" 0 ", RELEASE)).toBe(false);
+  });
+
+  it("a test or dev build shares only with TINYDOCY_SHARING=1", () => {
+    const test = { testBuild: true } as const;
+    expect(sharingOn(undefined, test)).toBe(false);
+    expect(sharingOn("", test)).toBe(false);
+    expect(sharingOn("yes", test)).toBe(false);
+    expect(sharingOn("0", test)).toBe(false);
+    expect(sharingOn("1", test)).toBe(true);
   });
 });

@@ -1067,7 +1067,7 @@ The owner reviewed P1–P4 as built, on the design review page (`docs/design/202
 4. **Before the first lazy menu chunk loads**, the style shortcuts in a list item or quote (⌘⌥0, ⌘⌥1–6) behave as on `main` and don't unwrap the item. After that, every surface lifts only the selected items. The lift is injected from the lazy chunks, so the editor chunk stays at 0 B growth (contract A21).
 5. **Esc before the bubble's code has ever loaded** does not cancel a bubble still waiting out its 250 ms delay. Accepted, because a fix needs eager code.
 6. **Tablet option (b)** (§13.2), confirmed as built.
-7. **The Appearance submenu's chevron** points outward while a flipped submenu opens inward. `main` does the same. It is a follow-up (§17), not a blocker.
+7. **The Appearance submenu's chevron** points outward while a flipped submenu opens inward. `main` does the same. It is a follow-up (§17), not a blocker. **Done** (#353, #373): every submenu's chevron points at the side its submenu opened on, in LTR and RTL (§17).
 
 ---
 
@@ -1155,7 +1155,7 @@ They can each run in a worktree once P0 lands. P1 owns the bubble folder.
 - **Phones:** the presence and footer pills over the text (F18). These belong to the shell; propose a phone placement in the phones spec.
 - **Phones at 320 px:** the tab strip shows the active title as one letter ("B…") (`phone320-dark-02-selection`). Shell follow-up.
 - **The Hyperlink hover card has no "Open" action** (§7.5). Request to `@docs.plus`.
-- **Submenu chevrons follow the side they open on** (§13.5, decision 7).
+- **Done: submenu chevrons follow the side they open on** (§13.5, decision 7; #353, #373; re-checked on `main` `dd1bf8f`, 2026-12-06, shots in `docs/design/t3-appearance-chevron-side/`).
   - Today ⋯ › Appearance draws its chevron toward the inline end, even when Floating UI flips the submenu to the other side near the window edge. `main` does the same, in both directions.
   - Fix: read the submenu's resolved side (`data-side` on the popup) and flip the chevron to match, in the lazy menu chunk.
   - Add an e2e test at a window narrow enough to flip it, in LTR and RTL.

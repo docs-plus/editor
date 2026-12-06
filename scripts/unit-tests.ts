@@ -26,6 +26,7 @@ export const SERIAL_FILES = [
   "tests/unit/extensions/markdown-linear.test.ts",
   "tests/unit/extensions/markdown-paste.test.ts",
   "tests/unit/extensions/paste-rule-budget.test.ts",
+  "tests/unit/extensions/table-find-width.test.ts",
   "tests/unit/extensions/table-fill.test.ts",
   "tests/unit/extensions/table-span.test.ts",
   "tests/unit/helpers/spawn-hocus.test.ts",

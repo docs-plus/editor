@@ -64,3 +64,20 @@ export function resolveShareEndpoint(
   const linkHost = normalizeShareHost(options.testLinkHost);
   return linkHost ? { server: sync.origin, linkHost } : null;
 }
+
+/**
+ * Whether sharing is on (`TINYDOCY_SHARING`): release builds share by
+ * default, through the production pair above, and `TINYDOCY_SHARING=0`
+ * turns it off. Test builds and unbundled dev runs (test hooks on) share
+ * only with `TINYDOCY_SHARING=1`, so they never reach production unasked.
+ * Either way Share and Join stay off without a paired server and link host.
+ */
+export function sharingOn(
+  flag: string | undefined,
+  options: { testBuild: boolean },
+): boolean {
+  const value = flag?.trim();
+  if (value === "0") return false;
+  if (value === "1") return true;
+  return !options.testBuild;
+}

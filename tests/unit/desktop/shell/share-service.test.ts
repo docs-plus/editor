@@ -488,7 +488,26 @@ describe("never losing an owner secret (#304 review)", () => {
           headers: { "content-type": "text/plain" },
         }),
     });
+    expect(off.knownShares()).toBeNull();
     expect(await off.info()).toEqual({ ok: false, code: "shares_off" });
+    // Remembered, with no further request, for `share.info`.
+    expect(off.knownShares()).toBe(false);
+  });
+
+  test("knownShares is the switch the server last reported, never asked for", async () => {
+    let calls = 0;
+    const http = directHttp();
+    const counted = service({
+      fetch: async (url, init) => {
+        calls++;
+        return http.handle(new Request(url, init), IP);
+      },
+    });
+    expect(counted.knownShares()).toBeNull();
+    expect(calls).toBe(0);
+    expect((await counted.info()).ok).toBe(true);
+    expect(counted.knownShares()).toBe(true);
+    expect(calls).toBe(1);
   });
 
   test("two begins for one document create one share", async () => {

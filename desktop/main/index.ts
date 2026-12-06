@@ -6,7 +6,8 @@
  *    (that is what hung #106's Windows runs).
  * 2. `userData` (test builds take `TINYDOCY_USER_DATA`), then the single-instance
  *    lock, which Electron keys on `userData`. A second instance hands its
- *    `argv` to the first and exits before registering anything.
+ *    `argv` to the first and exits before registering anything. The first
+ *    starts the crash reporter (local dumps only, strategy §4.6) at once.
  * 3. The privileged `app://` scheme, and macOS `open-file` / `open-url`
  *    listeners inside `will-finish-launching` (else first-launch opens are
  *    lost).
@@ -23,6 +24,7 @@ import { join } from "node:path";
 import {
   app,
   BrowserWindow,
+  crashReporter,
   dialog,
   nativeTheme,
   net,
@@ -53,6 +55,12 @@ import { nodeBackupFs } from "./backup/node-backup-fs";
 import { offerReinstallRestore } from "./backup/reinstall";
 import { restoreFromBackup } from "./backup/restore";
 import { createAskConsent } from "./consent-window";
+import {
+  localCrashDumpsDir,
+  pruneCrashDumps,
+  setCrashDumpsDir,
+  startCrashReporter,
+} from "./crash-reports";
 import {
   DEEP_LINK_PROBES,
   DEEP_LINK_WINDOW_MS,
@@ -91,7 +99,7 @@ import { hardenSession, openExternally } from "./session-hardening";
 import { createSettingsServices, startExportAll } from "./settings-services";
 import { SettingsWindow } from "./settings-window";
 import { createShareAssets } from "./share-assets";
-import { resolveShareEndpoint } from "./share-endpoint";
+import { resolveShareEndpoint, sharingOn } from "./share-endpoint";
 import { ConsentBroker, createShareHandlers } from "./share-handlers";
 import { createShareService } from "./share-service";
 import { installSpellcheckGuard } from "./spellcheck";
@@ -144,10 +152,14 @@ function localDay(date: Date): string {
 /** Set by the build (`desktop/build/build.ts`) from the renderer's build env. */
 const SYNC_URL = process.env.TINYDOCY_SYNC_URL ?? "ws://127.0.0.1:1234";
 /**
- * Live sharing (P4.4a) lands dark: off unless `TINYDOCY_SHARING=1`, until
- * the upload (P4.4b, d) completes the flow.
+ * Live sharing (P4.4): on by default in release builds, which pair only
+ * with production (`wss://ws.tiny.docs.plus`, `tiny.docs.plus` links);
+ * `TINYDOCY_SHARING=0` turns it off. Test and dev builds: only with
+ * `TINYDOCY_SHARING=1` (`sharingOn`).
  */
-const SHARING_FLAG = process.env.TINYDOCY_SHARING === "1";
+const SHARING_FLAG = sharingOn(process.env.TINYDOCY_SHARING, {
+  testBuild: testHooks !== null,
+});
 /**
  * The server and link host sharing uses, as one pair (#333 review): with
  * none, Share and Join stay off even with the flag on.
@@ -179,6 +191,20 @@ if (!isPrimary) {
 
 function start(): void {
   diagnostics.log("main_start");
+  // Before `ready` and after `userData` is set: dumps go to its folder,
+  // except on Windows, where they stay local beside the library.
+  const crashDumps = localCrashDumpsDir(
+    process.platform,
+    process.env,
+    Boolean(testHooks?.userData) && !testHooks?.localCrashDumps,
+  );
+  const logCrash = (event: string) => diagnostics.log(event);
+  if (crashDumps) setCrashDumpsDir(crashDumps, app, logCrash);
+  startCrashReporter(crashReporter, logCrash);
+  // Off the startup path: it only reads and deletes old dumps.
+  void pruneCrashDumps(app.getPath("crashDumps")).then((count) => {
+    if (count > 0) diagnostics.log("crash_dumps_pruned", { count });
+  });
   // #430: quits the exit watcher had to end since the last launch.
   const exitWatcherLog = join(app.getPath("userData"), EXIT_WATCHER_LOG);
   const forcedExits = takeForcedExits(exitWatcherLog);
