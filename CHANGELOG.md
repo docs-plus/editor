@@ -21,18 +21,25 @@ since the previous tag.
   on that span, and the real input is invisible, so nothing showed.
 - The box and tick are now drawn on the label (`::before` and `::after`),
   keyed on the item's `data-checked`, with the same size, colours, dark mode
-  and right-to-left side as before. The invisible input lies over the box,
-  so a press lands on it and Tiptap cancels its mousedown: in Firefox, a
-  press in a right-to-left task list otherwise moved the selection and the
-  click never reached the label. A keyboard-focused checkbox shows a focus
-  ring. A read-only editor still never toggles a task.
-- `tests/e2e/task-list.spec.ts` checks the box is drawn and sized, sits on
-  the inline-start side, toggles its own task only, keeps the accessible
-  label, and has a focus ring. It passes in Chromium, Firefox and WebKit.
-  The classic metrics snapshot and the Linux Chromium visual baselines were
-  made while the boxes were missing; they now include them (a task row is
-  22 px tall again).
-- Editor chunk group +35 B gz and library group +2 B, both builds; both
+  and right-to-left side as before, centred on the task's first line at
+  every text size (the old offset sat the box about 5 px low in classic).
+  A read-only editor still never toggles a task, and shows no pointer.
+- Only the box takes a press. The invisible input lies over it, so Tiptap
+  cancels its mousedown: in Firefox, a press in a right-to-left task list
+  otherwise moved the selection and the click never reached the label. A
+  press in the gap before the text or above the box places the caret like
+  text instead of toggling (Firefox and WebKit also moved the caret
+  there). On touch the target grows to 24 px wide and up to 24 px tall,
+  never past one line.
+- Done tasks stay apart from open ones in forced colours (a Highlight box
+  with a HighlightText tick) and in print (the box's fill and tick print
+  without background graphics). Increased contrast gives the open box the
+  page's border colour (3:1 or better) and a 3 px focus ring.
+- `tests/e2e/task-list.spec.ts` checks each of these, plus the accessible
+  label and the focus ring, and passes in Chromium, Firefox and WebKit (now
+  in the hand-run `webkit` project too). The Linux Chromium visual
+  baselines were made while the boxes were missing; they now include them.
+- Editor chunk group +274 B gz in both builds and library group +1 B, both
   recorded in the ledgers.
 
 #### Deploy

@@ -538,15 +538,18 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   builds on `main` at 92cbe06: default +33,802 B (411,690 B gz),
  *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
  *   24,018 + 1,716 = 25,734. From here CI measures both builds.
- * - Task-list checkboxes drawn on the label (#501): +35 B. CSS only:
+ * - Task-list checkboxes drawn on the label (#501): +274 B. CSS only:
  *   Tiptap's node view hides the label's span, so the box and tick moved
- *   to the label's `::before` and `::after`, the invisible input lies over
- *   the box, and keyboard focus draws a ring (#500). Clean builds on `main`
- *   at 1207a20: default +33,802 → +33,837 B (411,690 → 411,725 B gz),
- *   production's flags +41,018 → +41,053 B (418,906 → 418,941 B gz); P = D,
- *   so `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 25,734 + 35 = 25,769.
+ *   to the label's `::before` and `::after`, centred on the first line;
+ *   only the invisible input over the box takes the pointer (24 px on
+ *   touch), a read-only editor shows no pointer, and keyboard focus draws
+ *   a ring; forced colours, increased contrast and print get their own
+ *   rules (#500). Clean builds on `main` at 80fec89: default +33,802 →
+ *   +34,076 B (411,690 → 411,964 B gz), production's flags +41,018 →
+ *   +41,292 B (418,906 → 419,180 B gz); P = D, so
+ *   `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays. 25,734 + 274 = 26,008.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 25_769;
+export const EDITOR_CHUNK_LEDGER_BYTES = 26_008;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
