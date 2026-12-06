@@ -233,6 +233,9 @@ jobs:
       # Comments, on in production as here: My documents mounts them
       # (`library-comments.spec.ts`); the sandbox never does.
       NEXT_PUBLIC_COMMENTS: "on"
+      # Sharing from My documents (W10) is dark in production too;
+      # `library-share.spec.ts` shares, joins and stops against its own Hocus.
+      NEXT_PUBLIC_LIBRARY_SHARING: "1"
       # Same raised limits as playwright.config.ts: three workers open many
       # sockets and documents from one IP.
       DOC_CREATION_RATE_LIMIT: "2000"
