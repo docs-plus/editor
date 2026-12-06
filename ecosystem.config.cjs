@@ -109,8 +109,9 @@ module.exports = {
         // it fills large ragged tables on load (#423; off by default with
         // Redis, which can run more than one).
         HOCUS_TABLE_FILL_ON_LOAD: "1",
-        // Only the public site may open collaboration sockets from a browser.
-        HOCUS_ALLOWED_ORIGINS: "https://tiny.docs.plus",
+        // Only the public site may open collaboration sockets from a browser,
+        // and the desktop app's window (`app://tinydocy`) a live document's.
+        HOCUS_ALLOWED_ORIGINS: "https://tiny.docs.plus,app://tinydocy",
         // Room for the long-document showcase (about 1.4 MB); images are
         // downscaled to 256 KB, so ordinary documents stay far below this.
         MAX_DOC_SIZE_BYTES: "2097152",
