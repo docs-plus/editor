@@ -24,9 +24,9 @@ import { DocSessionProvider } from "@/lib/platform/doc-session-context";
 import { sandboxDocSession } from "@/lib/platform/web/sandbox-doc-session";
 
 /**
- * For `?doc=` links (`use-sandbox-doc-links.ts`): handed over from this
- * chunk, where the outline already brings it, so the shell never imports
- * editor code.
+ * For `?doc=` links (`useSandboxDocLinks` in `editor-app.tsx`): handed
+ * over from this chunk, where the outline already brings it, so the shell
+ * never imports editor code.
  */
 export { goToHeading } from "@/lib/heading-navigation";
 
