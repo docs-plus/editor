@@ -9,6 +9,31 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the caret stays in view after a long paste in the Default look (#481)
+
+#### Fixed
+
+- **After a long paste or insert, the caret could end up off screen.**
+  Top-level blocks that have never rendered take an estimated height
+  (`content-visibility: auto`), and ProseMirror scrolls to the caret using
+  those estimates. A frame later the blocks near the screen render at their
+  real height and push the caret down. The estimates fit the classic look,
+  but a Default paragraph is about half as tall again, so after 40 pasted
+  paragraphs the caret ended up as much as a screen below the visible area.
+  Firefox showed it even with scroll anchoring on. In Chromium, scroll
+  anchoring usually hid it.
+- `CaretBlockVisible` now settles the scroll. After a scroll that moves the
+  caret to another top-level block, it measures the caret's distance from
+  the editor's top each frame. When layout moves the caret, it runs the
+  scroll again, until the caret holds still for two frames (at most 12
+  frames). Typing in the caret's block never starts it. A scroll by the
+  user moves the editor and the caret together, so the settle doesn't
+  undo it.
+- Every look but classic estimates blocks in the page's own lines, so the
+  estimates follow text size and spacing: 4 lines a paragraph (`4lh`),
+  1 a heading (`1lh`), and `9em` for lists, quotes, code and tables.
+  Classic keeps its rem values.
+
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 
 Documentation only; no app or server change.
