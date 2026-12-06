@@ -51,7 +51,7 @@ $measures: (
 // when it differs from the Default style's 16 px and Standard); Full never
 // docks. Known gap: the frame measures the main area, this the viewport,
 // which differ only beside a files sidebar (library hosts).
-// `classic` keeps today's skeleton.
+// `classic` keeps the previous look's skeleton.
 $text-sizes: (14, 16, 18, 20, 24, 28, 32);
 
 @each $size in $text-sizes {

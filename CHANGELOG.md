@@ -34,12 +34,17 @@ since the previous tag.
   - The e2e suites now run in the new look unless a test seeds
     `classic-kept` (`tests/e2e/helpers/look.ts`); the visual baselines are
     unchanged.
+  - `BOOT_SCRIPT_SHA256` is gone: nothing used it, since the desktop and
+    library CSPs hash the built page's inline scripts.
 
 #### Deploy
 
 - Client only. **Returning visitors' page look changes on their next
   visit:** text at 16 px with 1.6 line spacing in a 624 px card instead of
-  15 px, 1.15 and 648 px. Nothing to do on the host.
+  15 px, 1.15 and 648 px. Those whose operating system asks for more
+  contrast also get the high-contrast page (`data-contrast="more"`), which
+  the boot script skips only in the previous look. Nothing to do on the
+  host.
 
 ### Docs: status pages brought up to date with `main` (2026-12-06)
 

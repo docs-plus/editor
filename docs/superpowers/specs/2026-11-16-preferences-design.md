@@ -696,7 +696,7 @@ One inline script string serves both platforms. It runs first in `<body>`, as to
   - **If feasible**, a `<link rel="preload" as="font" type="font/woff2" crossorigin>` for the chosen bundled font's Latin file. That needs the bundler's hashed URL inside `boot-script.ts`. P2.9c-2 checks whether Turbopack exposes it to a server module. If it doesn't, there is no preload, and the `size-adjust` fallbacks (§5.13) keep the swap reflow small.
 
 - **Size.** About 1.3 KB minified, inline in every HTML response. Today's script is about 0.4 KB.
-- **Desktop CSP.** `script-src 'self' 'sha256-<boot>'`. The hash is computed at build from the exact string, and a build test asserts that the hash in the CSP matches the script. W4's strict library CSP uses the same hash.
+- **Desktop CSP.** `script-src 'self' 'sha256-<boot>'`. The hash is computed at build from the exact string, and a build test asserts that the hash in the CSP matches the script. W4's strict library CSP uses the same hash. *As built:* the desktop CSP (`desktop/main/csp.ts`) and the library CSP (`scripts/library-csp.ts`) hash every inline script of the built page, the boot script included, so `boot-script.ts` exports no hash of its own.
 - **One applier only.**
   - S1 verifies whether the preload can set attributes on `document.documentElement` before first paint (the DOM is shared with the isolated world).
   - If it can, the preload applies the attributes and sets `data-prefs="1"`, and the inline script returns at once when it sees `data-prefs`.
@@ -838,6 +838,7 @@ Desktop and the web library are new installs on new storage, so they get the new
 - **Once, and before paint.** The boot script reads `"classic"` as not a marker, shows Default and writes `"new"` in the same task, so there is no flash of the old look and the next load reads `"new"`. An older build (a rollback) then reads `"new"` too and shows Default.
 - **`classic-kept`.** The previous look stays in the code (its CSS, the Page popover's previous-look line, the leaving-classic pill and its Undo) under a marker that only a deliberate act would write. Today nothing in the app writes it; the e2e suites and the visual baselines seed it for the `classic` checks (`tests/e2e/helpers/look.ts`), and the classic pixel and metrics guards still compare it with the old `main`. An older build reads `classic-kept` as missing and, seeing the legacy keys, shows `classic`.
 - **Owner question: a way back.** The design gives none once migrated: the leaving-classic Undo only follows a change made in `classic`. Recommendation: no way back. `classic` existed to avoid a surprise on upgrade, which this decision accepts; a follow-up can remove the `classic` state, its CSS and its guards. If a way back is wanted, a Settings › Page line "Use the previous look" would write `classic-kept` and clear the page slot.
+- **OS contrast follows.** The OS "more contrast" setting applies outside `classic` only, so a moved browser whose OS asks for it also gets `data-contrast="more"`.
 - `PREFS_VERSION` is unchanged: a new version would discard every `tinydocy-ui` slot, the outline and toolbar slots included.
 
 ### 5.7 Forget and the kill switch

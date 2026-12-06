@@ -57,7 +57,7 @@ export const MAX_UI_PAYLOAD_CHARS = 64 * 1024;
 /** Owner Q1: 14–32 px, default 16, applied in rem of the browser's size. */
 export const TEXT_SIZES = [14, 16, 18, 20, 24, 28, 32] as const;
 export type TextSize = (typeof TEXT_SIZES)[number];
-/** What the stepper shows in `classic` (today's paragraph size). */
+/** What the stepper shows in `classic` (the previous look's paragraph size). */
 export const CLASSIC_TEXT_SIZE = 15;
 
 /** Line lengths in em of the text size; Full keeps text to 46 em. */
@@ -342,7 +342,7 @@ export const SYSTEM_CONTRAST_QUERY =
 /**
  * The `<html>` attributes for these preferences (absent = not set).
  * `data-contrast="more"` is the effective setting: the web override, or
- * the OS setting outside `classic` (which keeps today's exact look).
+ * the OS setting outside `classic` (which keeps the previous look exactly).
  */
 export function prefsAttributes(
   prefs: WebPrefs,
