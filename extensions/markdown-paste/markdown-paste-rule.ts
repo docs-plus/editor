@@ -84,6 +84,15 @@ function hintOnce(): void {
   );
 }
 
+/**
+ * Whether ProseMirror asks from inside a paste event, which always ends
+ * in `handlePaste`. The DOM's current event (`window.event`) tells it
+ * from a drop, which asks the same parser; anything else (a deferred
+ * paste on an old mobile clipboard, a test DOM without it) reads false.
+ */
+const isPasteEvent = () =>
+  typeof window !== "undefined" && window.event?.type === "paste";
+
 function editorOf(view: EditorView): Editor | undefined {
   return (view.dom as TiptapEditorHTMLElement).editor;
 }
@@ -131,7 +140,12 @@ export const markdownPasteRule = {
     )
       return null;
     pending.set(view, text);
-    return null;
+    // `handlePaste` swallows this paste, so give ProseMirror nothing to
+    // build: on null it makes a paragraph per line and parses them (13,000
+    // for 64 KiB of table rows: 180–220 ms of a Gecko paste event on CI),
+    // only for that slice to be dropped. A drop asks here too and inserts
+    // what it gets, so only a paste event gets the empty slice.
+    return isPasteEvent() ? model.Slice.empty : null;
   },
 
   handlePaste(view: EditorView, model: MarkdownModel): boolean {
