@@ -5,6 +5,7 @@ import {
   GECKO_ROLE_CRASH,
 } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { type Look, lookMarker } from "./helpers/look";
 
 /*
  * The page controls (P2.9c-2, preferences design §4.3–§4.7): ⋯ › View ›
@@ -12,8 +13,8 @@ import { EditorPage } from "./helpers/editor-page";
  * sheet from the Aa sheet. Each change applies at once through the
  * `<html>` attributes the page engine (P2.9c-1) maps.
  *
- * `EditorPage.goto` seeds `tinydocy-tabs`, which marks a returning browser
- * (`classic`); tests that want a new visitor seed the `new` look marker.
+ * Every browser opens in the new look; `open(page, "classic")` seeds the
+ * `classic-kept` marker for the previous look (`helpers/look.ts`).
  *
  * `PAGE_UI_SHOTS_DIR=<dir>` also saves the design-review screenshots.
  */
@@ -23,7 +24,7 @@ const PHONE = { width: 390, height: 844 };
 
 async function open(
   page: Page,
-  look: "new" | "classic",
+  look: Look,
   { dark = false }: { dark?: boolean } = {},
 ) {
   await page.addInitScript(
@@ -33,7 +34,7 @@ async function open(
       localStorage.setItem("tinydocy-look", look);
       localStorage.setItem("tinydocy-theme", dark ? "dark" : "light");
     },
-    { look, dark },
+    { look: lookMarker(look), dark },
   );
   const editor = new EditorPage(page);
   await editor.goto();

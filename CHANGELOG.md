@@ -9,6 +9,43 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Returning sandbox browsers move to the new page look (#453)
+
+#### Changed
+
+- **Owner decision (2026-12-06):** a browser that used the sandbox before
+  the page settings shipped gets the new page look (Default) on its next
+  visit, not the pixel-exact previous look (`classic`). New browsers
+  already got it.
+  - The boot script (`lib/prefs/boot-script.ts`) reads the `classic`
+    marker that earlier builds wrote to `tinydocy-look` for every returning
+    browser as missing and writes `new` in its place, before the first
+    paint, so there is no flash of the old look and the move happens once.
+  - A page style or setting chosen in Settings or the Page popover is a
+    stored page slot, which always wins over the marker, so it stays as
+    chosen. A browser that left the previous look and pressed its Undo
+    can't be told apart from one that never chose, and moves too.
+  - The previous look stays in the code under a new `classic-kept` marker,
+    which nothing in the app writes yet; the e2e suites and the visual
+    baselines seed it for the `classic` checks. Whether readers get a way
+    back to it is an open owner question.
+  - With storage blocked, or under `NEXT_PUBLIC_REMEMBER_CHOICES=0`, the
+    page now shows Default instead of the previous look.
+  - The e2e suites now run in the new look unless a test seeds
+    `classic-kept` (`tests/e2e/helpers/look.ts`); the visual baselines are
+    unchanged.
+  - `BOOT_SCRIPT_SHA256` is gone: nothing used it, since the desktop and
+    library CSPs hash the built page's inline scripts.
+
+#### Deploy
+
+- Client only. **Returning visitors' page look changes on their next
+  visit:** text at 16 px with 1.6 line spacing in a 624 px card instead of
+  15 px, 1.15 and 648 px. Those whose operating system asks for more
+  contrast also get the high-contrast page (`data-contrast="more"`), which
+  the boot script skips only in the previous look. Nothing to do on the
+  host.
+
 ### Fixed: a Hocus rolled back alone no longer pauses every editor (#443)
 
 #### Fixed

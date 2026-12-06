@@ -5,6 +5,7 @@ import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
 import { PAGE_STYLE_IDS, PAGE_WIDTHS } from "@/lib/prefs/schema";
 
+import type { Look } from "./helpers/look";
 import {
   freezePage,
   type PixelTheme,
@@ -16,8 +17,9 @@ import {
  * because rendering differs by OS, fonts and hardware, so baselines are
  * made where they are compared. 20 images (the cap is 40):
  *
- * - **classic**: a returning browser's page, light and dark, desktop and
- *   phone (the document card), pixel-identical (`maxDiffPixels: 0`).
+ * - **classic**: the previous look's page (a browser that kept it), light
+ *   and dark, desktop and phone (the document card), pixel-identical
+ *   (`maxDiffPixels: 0`).
  * - **page matrix**: every page style at every width, light, desktop
  *   (`threshold: 0.2`, `maxDiffPixels: 50`).
  *
@@ -85,15 +87,17 @@ function visibleContent(page: Page) {
   });
 }
 
-async function openClassic(
+async function openFixture(
   page: Page,
   theme: PixelTheme,
   viewport: { width: number; height: number },
+  look: Look = "classic",
 ) {
   await page.setViewportSize(viewport);
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   await preparePixelPage(page, test.info().project.use.baseURL as string, {
     theme,
+    look,
   });
 }
 
@@ -106,7 +110,7 @@ test.describe("visual baselines: classic page", () => {
       const name = `classic-${theme}-${label}.png`;
       test(`${theme}, ${label}`, async ({ page }, testInfo) => {
         baselineOrSkip(testInfo, name);
-        await openClassic(page, theme, viewport);
+        await openFixture(page, theme, viewport);
         // The phone bar mounts a moment after the page; the status strip
         // floats over the card above it. Shoot once it's there, as the
         // baseline was (a shot before it differs by ~2,500 pixels).
@@ -132,7 +136,6 @@ test.describe("visual baselines: page style and width matrix", () => {
         // The new look (not `classic`), with the style and width chosen.
         await page.addInitScript(
           ({ style, width }) => {
-            localStorage.setItem("tinydocy-look", "new");
             localStorage.setItem(
               "tinydocy-ui",
               JSON.stringify({
@@ -145,7 +148,7 @@ test.describe("visual baselines: page style and width matrix", () => {
           },
           { style, width },
         );
-        await openClassic(page, "light", { width: 1280, height: 900 });
+        await openFixture(page, "light", { width: 1280, height: 900 }, "new");
         // The prefs runtime has applied the stored page (the width shows
         // as an attribute only where it differs from the style's own).
         await page.waitForFunction(

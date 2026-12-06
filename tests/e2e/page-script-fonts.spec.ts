@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { type Look, lookMarker } from "./helpers/look";
 
 /*
  * The Arabic-script and Hebrew fallback faces (preferences design §5.13
@@ -23,7 +24,7 @@ const FILES = /vazirmatn|noto-naskh-arabic|noto-sans-hebrew|noto-serif-hebrew/;
 
 async function open(
   page: Page,
-  look: "new" | "classic",
+  look: Look,
   { font, dark = false }: { font?: string; dark?: boolean } = {},
 ) {
   const fonts: string[] = [];
@@ -46,7 +47,7 @@ async function open(
           }),
         );
     },
-    { look, font, dark },
+    { look: lookMarker(look), font, dark },
   );
   const editor = new EditorPage(page);
   await editor.goto();

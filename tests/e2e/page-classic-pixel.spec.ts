@@ -15,10 +15,11 @@ import {
 } from "./helpers/page-fixture";
 
 /**
- * Classic page state (P2.9c-1): a returning browser must see the document
- * exactly as `main` draws it. Loads the same fixture on `main` (served at
- * CLASSIC_BASELINE_URL) and on the branch (the test's baseURL) and compares
- * screenshots byte for byte. Off unless CLASSIC_BASELINE_URL is set:
+ * Classic page state (P2.9c-1): a browser that kept the previous look must
+ * see the document exactly as `main` draws it. Loads the same fixture
+ * (under the `classic-kept` marker) on `main` (served at
+ * CLASSIC_BASELINE_URL) and on the branch (the test's baseURL) and
+ * compares screenshots byte for byte. Off unless CLASSIC_BASELINE_URL is set:
  *
  *   CI= E2E_BASE_URL=http://localhost:3192 \
  *     CLASSIC_BASELINE_URL=http://localhost:3190 \

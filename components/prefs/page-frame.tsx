@@ -74,7 +74,7 @@ export function PageFrame({
     const update = () => {
       const readOnly = root.hasAttribute("data-reading");
       // `--page-dock-min` (`_page.scss`), computed to px; a browser
-      // without `@property` keeps today's 950 px.
+      // without `@property` keeps the previous look's 950 px.
       const dockMin =
         Number.parseFloat(
           getComputedStyle(frame).getPropertyValue("--page-dock-min"),

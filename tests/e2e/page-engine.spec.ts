@@ -12,20 +12,21 @@ import {
 
 import { resolveRgb } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { type Look, lookMarker } from "./helpers/look";
 
 /*
  * The page engine (P2.9c-1, preferences design §5.3–§5.10). Preferences
  * have no controls until P2.9c-2, so tests seed `tinydocy-ui` before load
  * or drive the dev-only `window.__tinydocyPrefs` hook.
  *
- * `EditorPage.goto` seeds `tinydocy-tabs`, which marks a returning browser
- * (`classic`). A new visitor is seeded with the `new` look marker instead,
- * which is what the boot script writes for one.
+ * Every browser opens in the new look (Default), returning or not; a test
+ * that needs the previous look (`classic`) seeds its `classic-kept` marker
+ * (`helpers/look.ts`, preferences design §5.6).
  */
 
 type Slots = Record<string, unknown>;
 
-async function seed(page: Page, look: "new" | "classic", slots: Slots = {}) {
+async function seed(page: Page, look: Look, slots: Slots = {}) {
   await page.addInitScript(
     ({ look, slots }) => {
       if (sessionStorage.getItem("seeded")) return;
@@ -42,7 +43,7 @@ async function seed(page: Page, look: "new" | "classic", slots: Slots = {}) {
         JSON.stringify({ v: 1, slots: entries }),
       );
     },
-    { look, slots },
+    { look: lookMarker(look), slots },
   );
 }
 
@@ -50,7 +51,7 @@ async function seed(page: Page, look: "new" | "classic", slots: Slots = {}) {
 const runtimeLoaded = (page: Page) =>
   page.waitForFunction(() => window.__tinydocyPrefs !== undefined);
 
-async function open(page: Page, look: "new" | "classic", slots?: Slots) {
+async function open(page: Page, look: Look, slots?: Slots) {
   await seed(page, look, slots);
   const editor = new EditorPage(page);
   await editor.goto();
@@ -277,7 +278,7 @@ test.describe("page engine", () => {
     }
     for (const state of pages) {
       const attributes = prefsAttributes(
-        parsePrefs({ page: state }, "classic"),
+        parsePrefs({ page: state }, "classic-kept"),
       );
       const properties = pageProperties(state);
       // Written the way the boot script and applyPrefs write them.
@@ -419,10 +420,10 @@ test.describe("page engine", () => {
     const system = await context.newPage();
     await open(system, "new");
     expect(await foreground(system)).toEqual([0, 0, 0]);
-    // A returning browser keeps today's look, OS setting or not (§5.6).
-    const returning = await context.newPage();
-    await open(returning, "classic");
-    expect(await foreground(returning)).not.toEqual([0, 0, 0]);
+    // A browser that kept the previous look keeps it, OS setting or not.
+    const kept = await context.newPage();
+    await open(kept, "classic");
+    expect(await foreground(kept)).not.toEqual([0, 0, 0]);
     await context.close();
   });
 
@@ -445,7 +446,36 @@ test.describe("page engine", () => {
     );
   });
 
-  test("a returning browser stays classic until it changes a setting", async ({
+  test("a returning browser an older build marked classic opens in the new look", async ({
+    page,
+  }) => {
+    // What an older build wrote for a browser with legacy keys (owner
+    // decision 2026-12-06: those browsers move to the new look once).
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("seeded")) return;
+      sessionStorage.setItem("seeded", "1");
+      localStorage.setItem("tinydocy-theme", "light");
+      localStorage.setItem("tinydocy-look", "classic");
+    });
+    const editor = new EditorPage(page);
+    await editor.goto();
+    await editor.waitForSync();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-page-style",
+      "default",
+    );
+    expect(
+      await page.evaluate(() => localStorage.getItem("tinydocy-look")),
+    ).toBe("new");
+    // Once: the next load reads the rewritten marker.
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-page-style",
+      "default",
+    );
+  });
+
+  test("a browser that kept classic stays classic until it changes a setting", async ({
     page,
   }) => {
     await open(page, "classic");

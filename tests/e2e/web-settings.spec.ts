@@ -5,6 +5,7 @@ import {
   GECKO_ROLE_CRASH,
 } from "./helpers/a11y";
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
+import { type Look, lookMarker } from "./helpers/look";
 import { storedCopies } from "./helpers/offline-store";
 import { paletteFocus } from "./helpers/palette";
 
@@ -18,8 +19,8 @@ import { paletteFocus } from "./helpers/palette";
  * The dialog lands dark (`NEXT_PUBLIC_WEB_SETTINGS`): `open()` sets
  * `window.__TINYDOCY_WEB_SETTINGS`, which `next dev` honours.
  *
- * `EditorPage.goto` seeds `tinydocy-tabs`, which marks a returning browser
- * (`classic`); tests that want a new visitor seed the `new` look marker.
+ * Every browser opens in the new look; `open(page, "classic")` seeds the
+ * `classic-kept` marker for the previous look (`helpers/look.ts`).
  *
  * `SETTINGS_SHOTS_DIR=<dir>` also saves the design-review screenshots.
  */
@@ -29,7 +30,7 @@ const PHONE = { width: 390, height: 844 };
 
 async function open(
   page: Page,
-  look: "new" | "classic",
+  look: Look,
   { dark = false, docId }: { dark?: boolean; docId?: string } = {},
 ) {
   await page.addInitScript(
@@ -42,7 +43,7 @@ async function open(
       localStorage.setItem("tinydocy-look", look);
       localStorage.setItem("tinydocy-theme", dark ? "dark" : "light");
     },
-    { look, dark },
+    { look: lookMarker(look), dark },
   );
   const editor = new EditorPage(page);
   await editor.goto(docId);
@@ -198,7 +199,7 @@ test.describe("web Settings dialog", () => {
     expect(stored.name).toBe("Quick Otter");
   });
 
-  test("a returning browser keeps the classic look until a change", async ({
+  test("a browser that kept the classic look keeps it until a change", async ({
     page,
   }) => {
     await open(page, "classic");

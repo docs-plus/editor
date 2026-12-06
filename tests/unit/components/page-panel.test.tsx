@@ -111,7 +111,7 @@ async function openAdjust(panel: HTMLElement) {
 
 describe("Page panel", () => {
   it("in classic: the previous-look line, 15 px and nothing selected", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const panel = await render();
     expect(panel.textContent).toContain("You're using the previous look.");
     expect(panel.textContent).toContain("For all documents in this browser.");
@@ -125,7 +125,7 @@ describe("Page panel", () => {
   });
 
   it("A+ leaves classic for Default at 16 px", async () => {
-    localStorage.setItem("tinydocy-look", "classic");
+    localStorage.setItem("tinydocy-look", "classic-kept");
     const panel = await render();
     const group = named(panel, "group", "Text size");
     await click(named(group, "button", "Larger text"));
