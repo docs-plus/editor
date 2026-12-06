@@ -110,6 +110,9 @@ const DIAGRAM_KEYWORDS = ["diagram", "mermaid", "chart"];
 /** Only H1–H3 in the unfiltered list, so Lists and Insert show at once. */
 const SEARCH_ONLY = /^style\.heading[4-6]$/;
 
+/** Registry entries in those groups that make no block: a task's toggle. */
+const NOT_BLOCKS: ReadonlySet<string> = new Set(["list.toggleTask"]);
+
 function aliases(action: AnyAction): readonly string[] {
   const level = /^style\.heading(\d)$/.exec(action.id)?.[1];
   return level ? [`h${level}`] : (ALIASES[action.id] ?? []);
@@ -255,7 +258,7 @@ export function buildSlashItems(
     const section =
       SECTION_OF[action.group] ??
       (action.id.startsWith("insert.") ? "Insert" : null);
-    if (!section) continue;
+    if (!section || NOT_BLOCKS.has(action.id)) continue;
     if (template && action.id === "insert.mermaid" && templates.length) {
       diagrams.push(
         ...templates.map((option) => templateItem(template, option)),

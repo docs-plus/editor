@@ -88,6 +88,8 @@
   "action.list.bullet.label": "Bullet list",
   "action.list.ordered.label": "Numbered list",
   "action.list.task.label": "Task list",
+  "action.list.toggleTask.keywords": "check, tick, done, complete, checkbox",
+  "action.list.toggleTask.label": "Toggle task",
   "action.mark.bold.label": "Bold",
   "action.mark.inlineCode.label": "Inline code",
   "action.mark.italic.label": "Italic",
