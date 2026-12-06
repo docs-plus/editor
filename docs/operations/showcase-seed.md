@@ -35,7 +35,7 @@ What the sandbox can't show yet, and what the command does instead:
 
 | Content feature | In the sandbox |
 | --- | --- |
-| Links to other showcase documents | Written as `<site>/?doc=<id>#<heading data-toc-id>`. They switch tabs once the sandbox reads `?doc=` (a separate change). |
+| Links to other showcase documents | Written as `<site>/?doc=<id>#<heading data-toc-id>`. Opening one switches to that tab and lands on the heading (#497). |
 | Smart chips (`docChip`) | Library-only: the sandbox's Hocus refuses them. Each chip becomes its label as linked text pointing at the same target. The summary counts them. |
 | Comment threads | Sandbox documents may hold only the editor's content (`ALLOWED_ROOTS.sandbox`), and the sandbox doesn't mount comments. Threads are built and anchored on a copy to check the content, and are not written. |
 

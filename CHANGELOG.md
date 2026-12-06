@@ -33,7 +33,8 @@ since the previous tag.
   under 24 KiB of Yjs and all eight under 96 KiB.
 - **`bun scripts/showcase-preview.ts [slug…]`** prints the showcase as
   Markdown through the headless export, with its comment threads.
-  Screenshots in light and dark: `docs/design/showcase-seed/`.
+  Screenshots, one top view per document in light and dark:
+  `docs/design/showcase-seed/`.
 - **`bun run seed:showcase`** (`scripts/seed-showcase.ts`,
   `lib/showcase/writer/`): an operator command that fills a sandbox with
   the showcase documents and lists them as tabs right after Playground.
