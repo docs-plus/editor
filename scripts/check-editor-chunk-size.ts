@@ -538,16 +538,17 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   builds on `main` at 92cbe06: default +33,802 B (411,690 B gz),
  *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
  *   24,018 + 1,716 = 25,734. From here CI measures both builds.
- * - Sandbox `?doc=` links (`t3/sandbox-doc-deep-link`): +44 B (P), +13 B
- *   (D). The sandbox passes the editor a link host with `navigate` only,
- *   and its editor module re-exports `goToHeading` (already in the group)
- *   for the shell's heading jump; the parser, the hook and the tab switch
- *   live in the shell's first-load chunk. Clean builds on `main` at
- *   1207a20: default +33,802 → +33,815 B (411,690 → 411,703 B gz),
- *   production's flags +41,018 → +41,062 B (418,906 → 418,950 B gz).
- *   25,734 + 44 = 25,778.
+ * - Sandbox `?doc=` links (#497): +30 B (P), +5 B (D). The sandbox
+ *   passes the editor a link host with `navigate` only, and its editor
+ *   module re-exports `goToHeading` (already in the group) for the
+ *   shell's heading jump; the parser, the hook, the tab switch and the
+ *   landing mark the Continue chip reads live in the shell's first-load
+ *   chunk, which now also holds `lib/scroll-takeover.ts`. Clean builds on
+ *   `main` at 1207a20: default +33,802 → +33,807 B (411,690 → 411,695 B
+ *   gz), production's flags +41,018 → +41,048 B (418,906 → 418,936 B gz).
+ *   25,734 + 30 = 25,764.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 25_778;
+export const EDITOR_CHUNK_LEDGER_BYTES = 25_764;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -568,9 +569,9 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  *
- * Sandbox `?doc=` links: P 44 − D 13 = +31 B, 7,216 → 7,247.
+ * Sandbox `?doc=` links (#497): P 30 − D 5 = +25 B, 7,216 → 7,241.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_247;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_241;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

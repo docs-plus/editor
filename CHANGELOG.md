@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Added: open a listed sandbox document from a `?doc=` link
+### Added: open a listed sandbox document from a `?doc=` link (#497)
 
 #### Added
 
@@ -34,12 +34,12 @@ since the previous tag.
 
 #### Changed
 
-- **Bundle ledgers:** the editor chunk group grows 44 B gz with
-  production's flags (P) and 13 B in the default build (D), measured with
+- **Bundle ledgers:** the editor chunk group grows 30 B gz with
+  production's flags (P) and 5 B in the default build (D), measured with
   clean builds on `main` at 1207a20: `EDITOR_CHUNK_LEDGER_BYTES` 25,734 →
-  25,778 B, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,247 B. The
-  library chunk group grows 1 B (122,799 → 122,800 B):
-  `LIBRARY_CHUNK_LEDGER_BYTES` 101,655 → 101,656 B.
+  25,764 B, `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 7,216 → 7,241 B. The
+  library chunk group grows 3 B (122,799 → 122,802 B):
+  `LIBRARY_CHUNK_LEDGER_BYTES` 101,655 → 101,658 B.
 
 #### Deploy
 
