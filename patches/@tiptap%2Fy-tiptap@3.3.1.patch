@@ -1,28 +1,46 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e653a3a8be 100644
+index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..8da7202d572edd813390fa5c57e6b68e71b11822 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -594,8 +594,69 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -576,7 +576,7 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
+ //#endregion
+ //#region src/lib/utils/positions/isMisresolvedAfterStructuralChange.ts
+ /** Detects a position that moved into a different block. */
+-const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs) => {
++const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs, knownExpected) => {
+ 	if (resolvedAbs === null) return false;
+ 	const $old = oldDoc.resolve(oldAbs);
+ 	const $new = newDoc.resolve(resolvedAbs);
+@@ -587,17 +587,122 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+ 	const bothAtStart = $old.parentOffset === 0 && $new.parentOffset === 0;
+ 	const suspicious = $old.parentOffset !== $new.parentOffset || $old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs);
+ 	if (bothAtStart || suspicious) {
+-		const expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
++		const expected = knownExpected === void 0 ? findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs) : knownExpected;
+ 		return expected !== null && expected !== resolvedAbs;
+ 	}
+ 	return false;
  };
  //#endregion
  //#region src/lib/utils/positions/restoreRelativeSelection.ts
 +/**
-+ * A text block's inline nodes other than text, as text offset and type,
-+ * and the offset of block position `offset` in the block's text. A hard
-+ * break or a mention takes a position but no text.
++ * A text block's text (text nodes only), its other inline nodes as text
++ * offset and type, and the offset of block position `offset` in its text.
++ * A hard break or a mention takes a position but no text.
 + */
 +const inlineLayout = (block, offset) => {
 +	let pos = 0;
-+	let text = 0;
++	let text = "";
 +	let textOffset = 0;
 +	const nodes = [];
 +	block.forEach((child) => {
-+		if (pos < offset) textOffset = text + (child.isText ? Math.min(child.nodeSize, offset - pos) : 0);
-+		if (child.isText) text += child.nodeSize;
-+		else nodes.push(`${text}:${child.type.name}`);
++		if (pos < offset) textOffset = text.length + (child.isText ? Math.min(child.nodeSize, offset - pos) : 0);
++		if (child.isText) text += child.text;
++		else nodes.push(`${text.length}:${child.type.name}`);
 +		pos += child.nodeSize;
 +	});
 +	return {
++		text,
 +		textOffset,
 +		nodes: nodes.join(" ")
 +	};
@@ -44,35 +62,82 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
 +	return [first, last];
 +};
 +/**
-+ * A position whose text block kept its text while inline nodes were added
-+ * or deleted in it keeps its offset in that text, on the same side of the
-+ * inline nodes there. Upstream put it back at its old offset in the block,
-+ * one place off per node before it, even where Yjs had it right. Applies
-+ * only when Yjs and the recovery agree on the block; null leaves the
-+ * position to the recovery.
++ * The offset in a text block's new text of offset `t` in its old text,
++ * given Yjs's offset `y`. The texts differ by at most one edit, found from
++ * either end (repeated letters can place it anywhere between): Yjs's
++ * offset when one placement agrees with it, else the one every placement
++ * agrees on, else null.
 + */
-+const placeByTextOffset = (newDoc, oldDoc, oldAbs, resolved) => {
++const mapTextOffset = (oldText, newText, t, y) => {
++	if (oldText === newText) return t;
++	const min = Math.min(oldText.length, newText.length);
++	const same = (i, j) => oldText.charCodeAt(i) === newText.charCodeAt(j);
++	let prefix = 0;
++	while (prefix < min && same(prefix, prefix)) prefix++;
++	let suffixAfterPrefix = 0;
++	while (suffixAfterPrefix < min - prefix && same(oldText.length - 1 - suffixAfterPrefix, newText.length - 1 - suffixAfterPrefix)) suffixAfterPrefix++;
++	let suffix = 0;
++	while (suffix < min && same(oldText.length - 1 - suffix, newText.length - 1 - suffix)) suffix++;
++	let prefixBeforeSuffix = 0;
++	while (prefixBeforeSuffix < min - suffix && same(prefixBeforeSuffix, prefixBeforeSuffix)) prefixBeforeSuffix++;
++	const shift = newText.length - oldText.length;
++	if (y === t && t <= prefix || y === t + shift && t >= oldText.length - suffix) return y;
++	if (t <= prefixBeforeSuffix) return t;
++	if (t >= oldText.length - suffixAfterPrefix) return t + shift;
++	return null;
++};
++/**
++ * The text block around a restored position changed its inline nodes (a
++ * hard break or a mention added or deleted): its layouts before and after
++ * and the position's offset in the new text, else null. An untouched block
++ * is the same node, so the common case does no work.
++ */
++const inlineNodesMoved = (newDoc, oldDoc, oldAbs, resolved) => {
 +	const $old = oldDoc.resolve(oldAbs);
 +	const $new = newDoc.resolve(resolved);
-+	if (!$old.parent.isTextblock || !$new.parent.isTextblock || $old.parent.textContent !== $new.parent.textContent) return null;
++	if ($old.parent === $new.parent || !$old.parent.isTextblock || !$new.parent.isTextblock) return null;
 +	const before = inlineLayout($old.parent, $old.parentOffset);
 +	const after = inlineLayout($new.parent, $new.parentOffset);
 +	if (before.nodes === after.nodes) return null;
-+	const expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
-+	if (expected === null || newDoc.resolve(expected).start() !== $new.start()) return null;
-+	if (after.textOffset === before.textOffset) return resolved;
-+	const side = $old.parentOffset - positionsAtTextOffset($old.parent, before.textOffset)[0];
-+	const [first, last] = positionsAtTextOffset($new.parent, before.textOffset);
-+	return $new.start() + Math.min(first + side, last);
++	const target = mapTextOffset(before.text, after.text, before.textOffset, after.textOffset);
++	return target === null ? null : {
++		$old,
++		$new,
++		before,
++		after,
++		target
++	};
++};
++/**
++ * The position goes to its offset in the new text and, unless an inline
++ * node was added or deleted at that offset, keeps its side of the inline
++ * nodes there (the line it is on, for hard breaks). Where one was, either
++ * side will do and Yjs's is kept. Upstream put it back at its old offset
++ * in the block, one place off per inline node added or deleted before it.
++ */
++const placeByTextOffset = ({ $old, $new, before, after, target }, resolved) => {
++	const [oldFirst, oldLast] = positionsAtTextOffset($old.parent, before.textOffset);
++	const [first, last] = positionsAtTextOffset($new.parent, target);
++	if (after.textOffset === target && last - first !== oldLast - oldFirst) return resolved;
++	return $new.start() + Math.min(first + $old.parentOffset - oldFirst, last);
 +};
  const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
  	if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) return resolved;
-+	const byText = resolved === null ? null : placeByTextOffset(newDoc, oldDoc, oldAbs, resolved);
-+	if (byText !== null) return byText;
- 	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
- 	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
+-	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
+-	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
++	let expected;
++	const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved);
++	if (moved !== null) {
++		expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
++		// Unless the recovery finds the block elsewhere (none found: upstream keeps Yjs's).
++		if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) return placeByTextOffset(moved, resolved);
++	}
++	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved, expected))) return resolved;
++	const recovered = expected === void 0 ? findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs) : expected;
  	return recovered !== null ? recovered : resolved;
-@@ -758,22 +819,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
+ };
+ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -758,22 +863,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
  	}
  };
  //#endregion
@@ -95,7 +160,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  //#region src/lib/utils/conversion/createNodeFromYElement.ts
  const isAbsentFromSnapshots = (type, snapshot, prevSnapshot) => snapshot !== void 0 && prevSnapshot !== void 0 && type._item !== null && !isVisible(type._item, snapshot) && !isVisible(type._item, prevSnapshot);
  const getSnapshotChildren = (el, snapshot, prevSnapshot, contentSnapshot) => {
-@@ -812,8 +857,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+@@ -812,8 +901,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
  			return;
  		}
  		if (!(type instanceof yjs.XmlText)) return;
@@ -104,7 +169,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1119,6 +1162,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1119,6 +1206,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -363,7 +428,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1139,6 +1434,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1139,6 +1478,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  	const pChildren = normalizePNodeContent(pNode);
  	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
@@ -371,7 +436,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  	const yChildCnt = yChildren.length;
  	const minCnt = lib0_math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1250,7 +1546,6 @@ var ProsemirrorBinding = class {
+@@ -1250,7 +1590,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -379,7 +444,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1260,9 +1555,6 @@ var ProsemirrorBinding = class {
+@@ -1260,9 +1599,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -389,7 +454,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1321,7 +1613,6 @@ var ProsemirrorBinding = class {
+@@ -1321,7 +1657,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -397,7 +462,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof yjs.XmlElement)) throw lib0_error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1331,7 +1622,6 @@ var ProsemirrorBinding = class {
+@@ -1331,7 +1666,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -405,7 +470,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1430,8 +1720,7 @@ var ProsemirrorBinding = class {
+@@ -1430,8 +1764,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -415,7 +480,7 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1549,7 +1838,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1549,7 +1882,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);
@@ -425,30 +490,48 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..ccc10c529c8a6e986b0a5b27ee8a89e6
  				pluginState.isUndoRedoOperation = change !== void 0 && !!change.isChangeOrigin && !!change.isUndoRedoOperation;
  				if (binding.prosemirrorView === null || change === void 0 || change.snapshot == null && change.prevSnapshot == null) return pluginState;
 diff --git a/dist/index.js b/dist/index.js
-index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c6814581551a 100644
+index 186b363b7d87eb2e935882ca3b72919378df1041..076cc3ab21fba9fba1776c9fae451b9469744577 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -561,8 +561,69 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -543,7 +543,7 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
+ //#endregion
+ //#region src/lib/utils/positions/isMisresolvedAfterStructuralChange.ts
+ /** Detects a position that moved into a different block. */
+-const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs) => {
++const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs, knownExpected) => {
+ 	if (resolvedAbs === null) return false;
+ 	const $old = oldDoc.resolve(oldAbs);
+ 	const $new = newDoc.resolve(resolvedAbs);
+@@ -554,17 +554,122 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+ 	const bothAtStart = $old.parentOffset === 0 && $new.parentOffset === 0;
+ 	const suspicious = $old.parentOffset !== $new.parentOffset || $old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs);
+ 	if (bothAtStart || suspicious) {
+-		const expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
++		const expected = knownExpected === void 0 ? findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs) : knownExpected;
+ 		return expected !== null && expected !== resolvedAbs;
+ 	}
+ 	return false;
  };
  //#endregion
  //#region src/lib/utils/positions/restoreRelativeSelection.ts
 +/**
-+ * A text block's inline nodes other than text, as text offset and type,
-+ * and the offset of block position `offset` in the block's text. A hard
-+ * break or a mention takes a position but no text.
++ * A text block's text (text nodes only), its other inline nodes as text
++ * offset and type, and the offset of block position `offset` in its text.
++ * A hard break or a mention takes a position but no text.
 + */
 +const inlineLayout = (block, offset) => {
 +	let pos = 0;
-+	let text = 0;
++	let text = "";
 +	let textOffset = 0;
 +	const nodes = [];
 +	block.forEach((child) => {
-+		if (pos < offset) textOffset = text + (child.isText ? Math.min(child.nodeSize, offset - pos) : 0);
-+		if (child.isText) text += child.nodeSize;
-+		else nodes.push(`${text}:${child.type.name}`);
++		if (pos < offset) textOffset = text.length + (child.isText ? Math.min(child.nodeSize, offset - pos) : 0);
++		if (child.isText) text += child.text;
++		else nodes.push(`${text.length}:${child.type.name}`);
 +		pos += child.nodeSize;
 +	});
 +	return {
++		text,
 +		textOffset,
 +		nodes: nodes.join(" ")
 +	};
@@ -470,35 +553,82 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
 +	return [first, last];
 +};
 +/**
-+ * A position whose text block kept its text while inline nodes were added
-+ * or deleted in it keeps its offset in that text, on the same side of the
-+ * inline nodes there. Upstream put it back at its old offset in the block,
-+ * one place off per node before it, even where Yjs had it right. Applies
-+ * only when Yjs and the recovery agree on the block; null leaves the
-+ * position to the recovery.
++ * The offset in a text block's new text of offset `t` in its old text,
++ * given Yjs's offset `y`. The texts differ by at most one edit, found from
++ * either end (repeated letters can place it anywhere between): Yjs's
++ * offset when one placement agrees with it, else the one every placement
++ * agrees on, else null.
 + */
-+const placeByTextOffset = (newDoc, oldDoc, oldAbs, resolved) => {
++const mapTextOffset = (oldText, newText, t, y) => {
++	if (oldText === newText) return t;
++	const min = Math.min(oldText.length, newText.length);
++	const same = (i, j) => oldText.charCodeAt(i) === newText.charCodeAt(j);
++	let prefix = 0;
++	while (prefix < min && same(prefix, prefix)) prefix++;
++	let suffixAfterPrefix = 0;
++	while (suffixAfterPrefix < min - prefix && same(oldText.length - 1 - suffixAfterPrefix, newText.length - 1 - suffixAfterPrefix)) suffixAfterPrefix++;
++	let suffix = 0;
++	while (suffix < min && same(oldText.length - 1 - suffix, newText.length - 1 - suffix)) suffix++;
++	let prefixBeforeSuffix = 0;
++	while (prefixBeforeSuffix < min - suffix && same(prefixBeforeSuffix, prefixBeforeSuffix)) prefixBeforeSuffix++;
++	const shift = newText.length - oldText.length;
++	if (y === t && t <= prefix || y === t + shift && t >= oldText.length - suffix) return y;
++	if (t <= prefixBeforeSuffix) return t;
++	if (t >= oldText.length - suffixAfterPrefix) return t + shift;
++	return null;
++};
++/**
++ * The text block around a restored position changed its inline nodes (a
++ * hard break or a mention added or deleted): its layouts before and after
++ * and the position's offset in the new text, else null. An untouched block
++ * is the same node, so the common case does no work.
++ */
++const inlineNodesMoved = (newDoc, oldDoc, oldAbs, resolved) => {
 +	const $old = oldDoc.resolve(oldAbs);
 +	const $new = newDoc.resolve(resolved);
-+	if (!$old.parent.isTextblock || !$new.parent.isTextblock || $old.parent.textContent !== $new.parent.textContent) return null;
++	if ($old.parent === $new.parent || !$old.parent.isTextblock || !$new.parent.isTextblock) return null;
 +	const before = inlineLayout($old.parent, $old.parentOffset);
 +	const after = inlineLayout($new.parent, $new.parentOffset);
 +	if (before.nodes === after.nodes) return null;
-+	const expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
-+	if (expected === null || newDoc.resolve(expected).start() !== $new.start()) return null;
-+	if (after.textOffset === before.textOffset) return resolved;
-+	const side = $old.parentOffset - positionsAtTextOffset($old.parent, before.textOffset)[0];
-+	const [first, last] = positionsAtTextOffset($new.parent, before.textOffset);
-+	return $new.start() + Math.min(first + side, last);
++	const target = mapTextOffset(before.text, after.text, before.textOffset, after.textOffset);
++	return target === null ? null : {
++		$old,
++		$new,
++		before,
++		after,
++		target
++	};
++};
++/**
++ * The position goes to its offset in the new text and, unless an inline
++ * node was added or deleted at that offset, keeps its side of the inline
++ * nodes there (the line it is on, for hard breaks). Where one was, either
++ * side will do and Yjs's is kept. Upstream put it back at its old offset
++ * in the block, one place off per inline node added or deleted before it.
++ */
++const placeByTextOffset = ({ $old, $new, before, after, target }, resolved) => {
++	const [oldFirst, oldLast] = positionsAtTextOffset($old.parent, before.textOffset);
++	const [first, last] = positionsAtTextOffset($new.parent, target);
++	if (after.textOffset === target && last - first !== oldLast - oldFirst) return resolved;
++	return $new.start() + Math.min(first + $old.parentOffset - oldFirst, last);
 +};
  const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
  	if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) return resolved;
-+	const byText = resolved === null ? null : placeByTextOffset(newDoc, oldDoc, oldAbs, resolved);
-+	if (byText !== null) return byText;
- 	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
- 	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
+-	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
+-	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
++	let expected;
++	const moved = resolved === null ? null : inlineNodesMoved(newDoc, oldDoc, oldAbs, resolved);
++	if (moved !== null) {
++		expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
++		// Unless the recovery finds the block elsewhere (none found: upstream keeps Yjs's).
++		if (expected === null || newDoc.resolve(expected).start() === moved.$new.start()) return placeByTextOffset(moved, resolved);
++	}
++	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved, expected))) return resolved;
++	const recovered = expected === void 0 ? findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs) : expected;
  	return recovered !== null ? recovered : resolved;
-@@ -725,22 +786,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
+ };
+ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -725,22 +830,6 @@ const createTextNodesFromYText = (text, schema, meta, snapshot, prevSnapshot, co
  	}
  };
  //#endregion
@@ -521,7 +651,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  //#region src/lib/utils/conversion/createNodeFromYElement.ts
  const isAbsentFromSnapshots = (type, snapshot, prevSnapshot) => snapshot !== void 0 && prevSnapshot !== void 0 && type._item !== null && !isVisible(type._item, snapshot) && !isVisible(type._item, prevSnapshot);
  const getSnapshotChildren = (el, snapshot, prevSnapshot, contentSnapshot) => {
-@@ -779,8 +824,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+@@ -779,8 +868,6 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
  			return;
  		}
  		if (!(type instanceof Y.XmlText)) return;
@@ -530,7 +660,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  		const textNodes = createTextNodesFromYText(type, schema, meta, snapshot, prevSnapshot, computeYChange);
  		if (textNodes === null) hasSkippedChild = true;
  		textNodes === null || textNodes === void 0 || textNodes.forEach((textNode) => children.push(textNode));
-@@ -1086,6 +1129,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+@@ -1086,6 +1173,258 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
  	};
  };
  //#endregion
@@ -789,7 +919,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  //#region src/lib/utils/reconciliation/updateYFragment.ts
  /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
  const updateYFragment = (y, yDomFragment, pNode, meta) => {
-@@ -1106,6 +1401,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+@@ -1106,6 +1445,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
  	const pChildren = normalizePNodeContent(pNode);
  	const pChildCnt = pChildren.length;
  	const yChildren = yDomFragment.toArray();
@@ -797,7 +927,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  	const yChildCnt = yChildren.length;
  	const minCnt = math.min(pChildCnt, yChildCnt);
  	let reconciled = false;
-@@ -1217,7 +1513,6 @@ var ProsemirrorBinding = class {
+@@ -1217,7 +1557,6 @@ var ProsemirrorBinding = class {
  		this._invalidContentError = null;
  		this.projectionError = null;
  		this.hasSharedContent = false;
@@ -805,7 +935,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  		this.type = yXmlFragment;
  		this.mapping = mapping;
  		this._observeFunction = this._typeChanged.bind(this);
-@@ -1227,9 +1522,6 @@ var ProsemirrorBinding = class {
+@@ -1227,9 +1566,6 @@ var ProsemirrorBinding = class {
  				var _this$projectionError;
  				(_this$projectionError = this.projectionError) !== null && _this$projectionError !== void 0 || (this.projectionError = error);
  			};
@@ -815,7 +945,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  		}
  		if (yXmlFragment.doc === null) throw new Error("The Yjs fragment must belong to a document");
  		this.doc = yXmlFragment.doc;
-@@ -1288,7 +1580,6 @@ var ProsemirrorBinding = class {
+@@ -1288,7 +1624,6 @@ var ProsemirrorBinding = class {
  	}
  	createDocumentContent() {
  		this.projectionError = null;
@@ -823,7 +953,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  		const fragmentContent = this.type.toArray().map((type) => {
  			if (!(type instanceof Y.XmlElement)) throw error.methodUnimplemented();
  			return createNodeFromYElement(type, this.view.state.schema, this);
-@@ -1298,7 +1589,6 @@ var ProsemirrorBinding = class {
+@@ -1298,7 +1633,6 @@ var ProsemirrorBinding = class {
  		this.hasSharedContent || (this.hasSharedContent = this.type.length > 0);
  		const isPlaceholder = content.childCount === 0 && !this.hasSharedContent;
  		if (this.reportInvalidContent && !isPlaceholder && !topNodeType.validContent(content)) this.reportInvalidContent(/* @__PURE__ */ new RangeError("Shared content does not fit the document schema"));
@@ -831,7 +961,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  		return content;
  	}
  	/** Returns the projection error only when the content just stopped fitting the schema. */
-@@ -1397,8 +1687,7 @@ var ProsemirrorBinding = class {
+@@ -1397,8 +1731,7 @@ var ProsemirrorBinding = class {
  					if (!t._item.deleted || isVisible(t._item, currentSnapshot) || isVisible(t._item, previousSnapshot)) return createNodeFromYElement(t, this.view.state.schema, {
  						mapping: /* @__PURE__ */ new Map(),
  						isOMark: /* @__PURE__ */ new Map(),
@@ -841,7 +971,7 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..543261e31dee3d0b3b68a6813573c681
  					}, currentSnapshot, previousSnapshot, computeYChange);
  					else return null;
  				}).filter((n) => n !== null);
-@@ -1516,7 +1805,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
+@@ -1516,7 +1849,7 @@ const ySyncPlugin = (yXmlFragment, { colors = defaultColors, colorMapping = /* @
  			apply: (tr, pluginState) => {
  				const change = tr.getMeta(ySyncPluginKey);
  				if (change !== void 0) pluginState = Object.assign({}, pluginState, change);

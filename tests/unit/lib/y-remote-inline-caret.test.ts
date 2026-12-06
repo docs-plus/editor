@@ -19,9 +19,9 @@ import { randInt, seededRng } from "../../helpers/comment-fuzz-ops";
  * wrong block (`isMisresolvedAfterStructuralChange`) and put it back at its
  * old offset, one place early: with the caret at the end of `quickbrown`
  * and a break added at offset 2, your next keystroke made `qu|ickbrow!n`.
- * The patch trusts Yjs when the caret is still in the block the recovery
- * would pick, at the same offset in its text, and only the block's inline
- * nodes moved (`movedOnlyByInlineNodes`,
+ * The patch keeps the caret's offset in the block's text when the caret
+ * is still in the block the recovery would pick, the text before it is
+ * unchanged and the block's inline nodes changed (`placeByTextOffset`,
  * `patches/@tiptap%2Fy-tiptap@3.3.1.patch`).
  *
  * Both windows share one server, so every edit reaches the other window
@@ -193,6 +193,58 @@ describe("a collaborator's inline node before your caret", () => {
     });
   }
 
+  it("keeps your next keystroke at the caret when the same remote change also edits text", () => {
+    // One remote transaction adds the node and edits the text, as a
+    // collaborator's offline edits do when they arrive in one update. The
+    // caret's offset in the text is mapped through the text edit; upstream's
+    // recovery matched the block by its text's prefix and restored the old
+    // block offset, and Yjs alone can lose the caret's letter when the node
+    // splits the text it sits in.
+    for (const [caret, at, node, edit, expected] of [
+      // Text edited after the caret.
+      [5, 2, "|", "XY@10", "qu|ick!brownXY"],
+      [5, 2, "@", "XY@10", "qu@ick!brownXY"],
+      [5, 2, "|", "del@9", "qu|ick!brow"],
+      [5, 2, "|", "XY@7", "qu|ick!brXYown"],
+      // Text edited before the caret.
+      [5, 2, "|", "XY@0", "XYqu|ick!brown"],
+      [5, 2, "|", "XY@1", "qXYu|ick!brown"],
+      [5, 2, "|", "XY@4", "qu|icXYk!brown"],
+      [5, 7, "|", "XY@1", "qXYuick!br|own"],
+      [10, 9, "|", "XY@3", "quiXYckbrow|n!"],
+      [5, 2, "|", "del@0", "u|ick!brown"],
+    ] as const) {
+      const { a, b } = twoWindows([paragraph("quickbrown")]);
+      a.editor.commands.setTextSelection(BODY + caret);
+      b.editor
+        .chain()
+        .command(({ tr }) => {
+          tr.insert(
+            BODY + at,
+            node === "|"
+              ? b.editor.schema.nodes.hardBreak.create()
+              : b.editor.schema.nodes.docChip.create(CHIP.attrs),
+          );
+          const [what, where] = edit.split("@");
+          const pos = tr.mapping.map(BODY + Number(where));
+          if (what === "del") tr.delete(pos, pos + 1);
+          else tr.insertText(what, pos);
+          return true;
+        })
+        .run();
+      press(a, "!");
+      expectConverged(a, b);
+      expect({ caret, at, node, edit, text: bodyShape(a) }).toEqual({
+        caret,
+        at,
+        node,
+        edit,
+        text: expected,
+      });
+      for (const site of open.splice(0)) site.destroy();
+    }
+  });
+
   it("keeps your next keystrokes at the caret after several breaks, one at a time and at once", () => {
     const { a, b } = twoWindows([paragraph("quickbrown")]);
     a.editor.commands.setTextSelection(BODY + 8);
@@ -280,39 +332,61 @@ describe("a collaborator's inline node before your caret", () => {
     ]);
   });
 
-  it("keeps your caret's offset in the text on any schedule of inline nodes added and deleted", () => {
+  it("keeps your caret's offset in the text, and its side of the nodes there, on any schedule", () => {
     for (let seed = 1; seed <= 200; seed += 1) {
       const rng = seededRng(seed);
       const { a, b } = twoWindows([paragraph("quickbrown")]);
       const block = (site: CollabEditorFixture) =>
         site.editor.state.doc.child(1);
-      /** The caret's offset in its block's text. */
-      const textOffset = () => {
+      /**
+       * A's caret: its offset in its block's text, how many inline nodes
+       * sit at that offset, and how many of them are before the caret (the
+       * line it is on, for breaks).
+       */
+      const caret = () => {
         const { $from } = a.editor.state.selection;
-        return $from.parent.textBetween(0, $from.parentOffset, "", () => "")
-          .length;
+        const offset = $from.parent.textBetween(
+          0,
+          $from.parentOffset,
+          "",
+          () => "",
+        ).length;
+        let text = 0;
+        let nodes = 0;
+        let before = 0;
+        $from.parent.forEach((child, pos) => {
+          if (child.isText) text += child.nodeSize;
+          else if (text === offset) {
+            nodes += 1;
+            if (pos < $from.parentOffset) before += 1;
+          }
+        });
+        return { offset, nodes, before };
       };
+      const newNode = (kind: number) =>
+        kind === 0
+          ? b.editor.schema.nodes.hardBreak.create()
+          : b.editor.schema.nodes.docChip.create(CHIP.attrs);
       a.editor.commands.setTextSelection(
         BODY + randInt(rng, 0, block(a).content.size),
       );
       const steps: string[] = [];
       for (let step = 0; step < 12; step += 1) {
-        const op = randInt(rng, 0, 3);
+        const op = randInt(rng, 0, 4);
         const size = block(b).content.size;
+        const was = caret();
         if (op === 3) {
           // A types at its caret: its text offset moves on by one.
-          const offset = textOffset();
           const text = block(a).textContent;
           press(a, "x");
-          steps.push(`type@${offset}`);
+          steps.push(`type@${was.offset}`);
           expect({ seed, steps, text: block(a).textContent }).toEqual({
             seed,
             steps,
-            text: `${text.slice(0, offset)}x${text.slice(offset)}`,
+            text: `${text.slice(0, was.offset)}x${text.slice(was.offset)}`,
           });
           continue;
         }
-        const offset = textOffset();
         if (op === 2) {
           const leaves: number[] = [];
           block(b).forEach((child, pos) => {
@@ -322,15 +396,53 @@ describe("a collaborator's inline node before your caret", () => {
           const pos = leaves[randInt(rng, 0, leaves.length - 1)];
           deleteAt(b, BODY + pos);
           steps.push(`delete@${pos}`);
+        } else if (op === 4) {
+          // One transaction: a node anywhere, and text added or deleted
+          // after A's caret (a collaborator's offline edits in one update),
+          // at a later offset in the text. Text added at the caret's own
+          // offset, on the far side of a node next to it, is a tie the text
+          // can't break: Yjs decides, as for a node added at the caret.
+          const later: number[] = [];
+          const target = block(b);
+          for (let pos = 1; pos <= size; pos += 1) {
+            if (target.textBetween(0, pos, "", () => "").length > was.offset) {
+              later.push(pos);
+            }
+          }
+          const at = randInt(rng, 0, size);
+          const kind = randInt(rng, 0, 1);
+          const edit =
+            later.length > 0 ? later[randInt(rng, 0, later.length - 1)] : -1;
+          const typed = randInt(rng, 0, 1) === 0;
+          b.editor
+            .chain()
+            .command(({ tr }) => {
+              tr.insert(BODY + at, newNode(kind));
+              if (edit === -1) return true;
+              const pos = tr.mapping.map(BODY + edit);
+              if (typed) tr.insertText("YZ", pos);
+              else if (tr.doc.resolve(pos).nodeBefore?.isText)
+                tr.delete(pos - 1, pos);
+              return true;
+            })
+            .run();
+          steps.push(
+            `${kind === 0 ? "|" : "@"}@${at}+${typed ? "YZ" : "del"}@${edit}`,
+          );
         } else {
           const pos = randInt(rng, 0, size);
           insertAt(b, BODY + pos, op === 0 ? "|" : "@");
           steps.push(`${op === 0 ? "|" : "@"}@${pos}`);
         }
-        expect({ seed, steps, offset: textOffset() }).toEqual({
+        const now = caret();
+        // The same offset in the text, and, unless a node was added or
+        // deleted at that offset, the same side of the nodes there.
+        expect({ seed, steps, ...now }).toEqual({
           seed,
           steps,
-          offset,
+          offset: was.offset,
+          nodes: now.nodes,
+          before: now.nodes === was.nodes ? was.before : now.before,
         });
       }
       expectConverged(a, b);
