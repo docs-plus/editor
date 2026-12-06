@@ -22,18 +22,25 @@ since the previous tag.
   text" on both sides).
   - Each session now keeps a synchronous record in `localStorage`, per
     document and client id, of the highest clock it handed to an open
-    socket (`lib/offline/sent-record.ts`). It is written when the socket
-    flushes its offline queue (`connect`) and as each device-copy save
-    captures the document, so whatever the copy holds and was sent is on
-    record before the copy lands. The copy's own save is debounced, so it
-    can't hold this: frames flushed at a reconnect go out after it.
+    socket (`lib/offline/sent-record.ts`). It is written on every
+    transaction sent while connected (before the provider sends it), when
+    the socket flushes its offline queue (`connect`), and as each
+    device-copy save captures the document (0 for the current id when it
+    sent nothing, so a load that never connected is bounded too). The
+    copy's own save is debounced, so it can't hold this: frames flushed at
+    a reconnect go out after it, and another tab can save a copy holding
+    this tab's live text before this tab saves. A record behind the copy
+    would re-issue text that landed and undo a peer's delete of it. The
+    typing budget is unchanged (`perf` project, 10 and 50 headings).
   - An id taken in from the device copy starts from its record, so its
     offline clocks the earlier load never sent are re-issued at the first
     sync, as within one page load. Without a record (copies saved before
     this change, storage blocked or full) it falls back to the re-send's
     check, as before.
-  - Only the session holding an id's Web Lock writes its record, and only
-    ever raises it; a failed write removes the key, since a missing record
+  - Only the session whose id it is writes its record (its current id, or
+    an earlier load's id it holds the Web Lock for), and only ever raises
+    it; nothing is written without Web Locks, where no load takes an id
+    in. A failed write removes the key, since a missing record
     is safe and a stale low one would re-issue landed text. Records expire
     with the copies (14 days) and go with them: a closed or swept
     document's, "Delete offline copies", `NEXT_PUBLIC_OFFLINE_CACHE=0`, and

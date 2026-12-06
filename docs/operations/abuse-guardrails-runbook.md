@@ -397,10 +397,13 @@ Search logs for these JSON event names:
     predates it. A page load that takes an id in from the device copy
     starts it from the earlier load's synchronous record
     (`lib/offline/sent-record.ts`, `localStorage` keys
-    `tinydocy-sent/<client>/<document>`), written when the socket flushes
-    and as each copy save captures the document, so a reload or a
-    discarded tab is covered too. Without a record (copies saved before
-    it, storage blocked or full) that id falls back to the re-send's check.
+    `tinydocy-sent/<client>/<document>`), written on every send while
+    connected, when the socket flushes and as each copy save captures the
+    document, so a reload or a discarded tab is covered too. Without a
+    record (copies saved before it, storage blocked or full) that id falls
+    back to the re-send's check. Browsers without Web Locks write no
+    records (no load takes an id in there); elsewhere a page load's keys
+    stay until its copy goes or 14 days pass.
   - Not caught yet:
     - a plant with the person's exact placement and deleted content over
       frames that were in flight when the socket dropped (they were sent),
