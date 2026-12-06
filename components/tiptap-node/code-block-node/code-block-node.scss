@@ -62,9 +62,12 @@
   // icons (each keeps its aria-label), as the package does for touch. The
   // summary is English package text: in an RTL page it keeps its own
   // direction, so it starts with its first word and the ellipsis cuts its
-  // end, while it still sits at the head's start. The side is set from the
-  // `dir` attribute: `start` would follow the text's own direction under
-  // `plaintext`, and the CSS pipeline lowers `:dir()` to `:lang()`.
+  // end, while it still sits at the head's start: the grid places the
+  // summary's box (as wide as its text, at most the column) at the start
+  // of the head's own direction, the nearest `dir`, also a list, quote or
+  // cell's stored one. Text alignment can't: `start` follows the text's
+  // own direction under `plaintext`, Chromium resolves `match-parent` the
+  // same way, and the CSS pipeline lowers `:dir()` to `:lang()`.
   .mermaid-diagram__head {
     container: mermaid-head / inline-size;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -76,23 +79,26 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     unicode-bidi: plaintext;
-    text-align: left;
-
-    :where([dir="rtl"]) & {
-      text-align: right;
-    }
+    justify-self: start;
+    max-width: 100%;
   }
 
-  // The head's text is 12 px in every look, so the width is in px: below
-  // it the labelled actions and the summary no longer fit side by side.
-  // Touch already gets icons on 44 px targets from the package.
+  // The head's text is 12 px in every look, so the width is in px (of the
+  // head's content box; 504 px with its padding): below it the labelled
+  // actions and the folded summary no longer fit side by side. Only a
+  // folded head has the summary, so an open one keeps its labels. Touch
+  // already gets icons on 44 px targets from the package.
   @container mermaid-head (width < 480px) {
-    .mermaid-diagram__actions .mermaid-diagram__text {
+    .mermaid-diagram[data-source="folded"]
+      .mermaid-diagram__actions
+      .mermaid-diagram__text {
       display: none;
     }
 
     @media not (pointer: coarse) {
-      .mermaid-diagram__actions button {
+      .mermaid-diagram[data-source="folded"]
+        .mermaid-diagram__actions
+        button {
         justify-content: center;
         min-width: 24px;
         min-height: 24px;

@@ -28,7 +28,8 @@ from 32 px to 56 px. With touch's 44 px icon buttons it wraps from about
    summary `min-width: 0; overflow: hidden; white-space: nowrap;
    text-overflow: ellipsis`.
 2. Below a head width where labelled actions and the summary no longer fit
-   (about 480 px at the head's 12 px text), show the actions as icons, as
+   (about 480 px of the head's content box at its 12 px text), show a
+   folded head's actions as icons, as
    the touch rule already does. A container query on the head keeps it
    per block: `container: mermaid-head / inline-size` and
    `@container mermaid-head (width < 480px) { .mermaid-diagram__text { display: none } }`.

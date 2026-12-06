@@ -151,9 +151,6 @@ export function expectOneRowHead(
   const { head, summary, actions, fold } = layout;
   expect(head.height).toBeCloseTo(layout.rowHeight, 0);
   expect(summary.rect.height).toBeCloseTo(summary.lineHeight, 0);
-  expect(summary.whiteSpace).toBe("nowrap");
-  expect(summary.textOverflow).toBe("ellipsis");
-  expect(summary.overflowX).toBe("hidden");
   expect(summary.startsVisible).toBe(true);
   // Beside the actions, never under them, its text at the head's start.
   if (rtl) {
@@ -162,6 +159,10 @@ export function expectOneRowHead(
     expect(summary.rect.right).toBeLessThanOrEqual(actions.left + 0.5);
   }
   expectTextAtStart(layout, rtl);
+  // Layout first, so a failure shows the wrap rather than the style.
+  expect(summary.whiteSpace).toBe("nowrap");
+  expect(summary.textOverflow).toBe("ellipsis");
+  expect(summary.overflowX).toBe("hidden");
   expect(fold.name).toBe("Show source");
   expect(fold.reachable).toBe(true);
   expect(fold.width).toBeGreaterThanOrEqual(minTarget);
@@ -175,13 +176,16 @@ export function expectOneRowHead(
 
 /**
  * The summary's text starts at the head's start side: flush with its box
- * there, whether it fits or overflows the other end.
+ * there, whether it fits or overflows the other end, and the box sits at
+ * the head's start, inside its 12 px padding.
  */
 export function expectTextAtStart(layout: HeadLayout, rtl: boolean) {
-  const { summary } = layout;
-  if (rtl && summary.textWidth <= summary.clientWidth) {
+  const { summary, head } = layout;
+  if (rtl && summary.textWidth <= summary.clientWidth + 1) {
     expect(summary.textRect.right).toBeCloseTo(summary.rect.right, 0);
   } else {
     expect(summary.textRect.left).toBeCloseTo(summary.rect.left, 0);
   }
+  if (rtl) expect(head.right - summary.rect.right).toBeLessThanOrEqual(16);
+  else expect(summary.rect.left - head.left).toBeLessThanOrEqual(16);
 }

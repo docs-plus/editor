@@ -167,8 +167,9 @@ for (const look of ["new", "classic"] as const) {
         const wide = await measureHead(block);
         expect(wide.head.height).toBeCloseTo(32, 0);
         expect(wide.summary.text).toBe("Mermaid source · 3 lines hidden");
+        // The box is as wide as its text; clientWidth rounds it down.
         expect(wide.summary.textWidth).toBeLessThanOrEqual(
-          wide.summary.clientWidth,
+          wide.summary.clientWidth + 1,
         );
         expect(wide.summary.rect.height).toBeCloseTo(
           wide.summary.lineHeight,
@@ -201,11 +202,53 @@ for (const look of ["new", "classic"] as const) {
         await page.setViewportSize({ width: 1280, height: 720 });
       }
 
-      // The fold button still opens the source from the narrow head.
+      // A block whose direction differs from the page's (a list, quote or
+      // cell with a stored `dir`, inside the editor) lays its head out in
+      // its own direction: the summary sits at that side, wide or narrow.
+      for (const [pageDir, blockDir] of [
+        ["rtl", "ltr"],
+        ["ltr", "rtl"],
+      ] as const) {
+        await page.evaluate(
+          ([pageDir, blockDir]) => {
+            document.documentElement.setAttribute("dir", pageDir);
+            document
+              .querySelector(".tiptap .mermaid-diagram")
+              ?.parentElement?.setAttribute("dir", blockDir);
+          },
+          [pageDir, blockDir] as const,
+        );
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: 720 });
+          await block.hover();
+          const nested = await measureHead(block);
+          expect(
+            nested.head.height,
+            `${blockDir} in ${pageDir}, ${width} px`,
+          ).toBeCloseTo(32, 0);
+          expectTextAtStart(nested, blockDir === "rtl");
+        }
+        await page.evaluate(() =>
+          document
+            .querySelector(".tiptap .mermaid-diagram")
+            ?.parentElement?.removeAttribute("dir"),
+        );
+      }
+      await page.evaluate(() =>
+        document.documentElement.setAttribute("dir", "ltr"),
+      );
+
+      // The fold button still opens the source from the narrow head, and
+      // the open head (no summary beside them) keeps its labelled actions.
       await page.setViewportSize({ width: 390, height: 720 });
       await block.hover();
       await block.getByRole("button", { name: "Show source" }).click();
       await expect(block).toHaveAttribute("data-source", "open");
+      expect((await measureHead(block)).actionLabels).toEqual([
+        "Syntax",
+        "Copy",
+        "Hide source",
+      ]);
     });
   }
 }
