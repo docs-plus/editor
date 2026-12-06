@@ -9,6 +9,38 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Added: bundle fences on the build production ships (#475)
+
+#### Added
+
+- **`Bundle fences (production flags)`** (CI job `fences`): builds with
+  `deploy/production.env` applied as `scripts/deploy.sh` applies it (as
+  `.env.production.local`), on a runner of its own, and runs the editor and
+  library chunk fences and the desktop-only code check on that build with
+  `--production-flags` (`scripts/production-flags.ts` reads the file). The
+  fences follow production's flags from now on; before, CI measured only the
+  default build, with every dark feature off.
+
+#### Changed
+
+- **The ledgers count the build production ships.** Clean builds on `main`
+  at 92cbe06 measured production's flags 1,716 B over the editor fence
+  (+41,018 B against +39,302 B; the default build +33,802 B) and 79 B over
+  the library fence (122,799 B against 122,720 B), from PRs that turned
+  flags on with no line. Both are recorded: `EDITOR_CHUNK_LEDGER_BYTES`
+  24,018 → 25,734 B, `LIBRARY_CHUNK_LEDGER_BYTES` 101,576 → 101,655 B.
+- **The default build keeps a fence of its own:** the production fence less
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` (7,216 B, what production's flags
+  add), so dark code can't grow it unrecorded either. A PR records its
+  production-build growth as the ledger line and moves that constant by the
+  difference between the two builds (details spec §1 rule 5).
+
+#### Deploy
+
+- Nothing to deploy. Owner: add `Bundle fences (production flags)` to the
+  **Protect main** ruleset's required checks (recommended; deploy runbook,
+  "CI checks and the merge queue").
+
 ### Added: W10's retry test and the first share's backup reminder (#486)
 
 #### Added

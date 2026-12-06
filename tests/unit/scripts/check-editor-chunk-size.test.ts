@@ -10,6 +10,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  EDITOR_CHUNK_BUDGET_BYTES,
+  EDITOR_CHUNK_LEDGER_BYTES,
+  EDITOR_CHUNK_MAIN_GROWTH_BYTES,
+  EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES,
+  editorChunkBudget,
   homeEntryChunks,
   measureEditorChunk,
   WEB_SETTINGS_ONLY_STRINGS,
@@ -125,5 +130,25 @@ describe("the web Settings dialog stays dark (W13)", () => {
       `chunks/b.js: "${WEB_SETTINGS_ONLY_STRINGS[0]}"`,
       'css/c.css: "wst-dialog"',
     ]);
+  });
+});
+
+// CI measures the default build and production's (#475): the ledger counts
+// the build production ships, and the default build's fence is that less
+// what production's flags add, so neither has slack the other spent.
+describe("the two builds' fences", () => {
+  it("fences the production-flags build at main plus the ledger", () => {
+    expect(editorChunkBudget(true)).toBe(EDITOR_CHUNK_BUDGET_BYTES);
+    expect(EDITOR_CHUNK_BUDGET_BYTES).toBe(
+      EDITOR_CHUNK_MAIN_GROWTH_BYTES + EDITOR_CHUNK_LEDGER_BYTES,
+    );
+  });
+
+  it("fences the default build at that less production's flag bytes", () => {
+    expect(EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES).toBeGreaterThan(0);
+    expect(editorChunkBudget(false)).toBe(
+      EDITOR_CHUNK_BUDGET_BYTES - EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES,
+    );
+    expect(editorChunkBudget(false)).toBeLessThan(editorChunkBudget(true));
   });
 });

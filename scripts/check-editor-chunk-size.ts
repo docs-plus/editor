@@ -14,11 +14,21 @@
  * chunks the editor loads later (colour popover, Mermaid, lowlight) are
  * not in the group and do not count.
  *
+ * CI measures two builds (#475): the default one, every dark feature off,
+ * and one with production's flags (`deploy/production.env`, as
+ * `scripts/deploy.sh` builds). The ledger below counts the build production
+ * ships; the default build's fence is that less
+ * `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES`, so neither can grow unrecorded.
+ *
  * Usage: `bun scripts/check-editor-chunk-size.ts [--dir .next]` after
- * `bun run build`. Exits 1 when over budget or when the chunk is not found.
+ * `bun run build`, or with `--production-flags` after a build with
+ * production's flags (`scripts/production-flags.ts` says how). Exits 1 when
+ * over budget or when the chunk is not found.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { checkFlags, PRODUCTION_FLAGS_FILE } from "./production-flags";
 
 /** Gzipped bytes of the editor chunk group at `58a9d22`. */
 export const EDITOR_CHUNK_BASELINE_BYTES = 377_888;
@@ -520,8 +530,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   418,536 B gz); CI's flag-off build is unchanged (+33,426 B).
  *   23,636 + 5 = 23,641; in `integrate/2026-12-06-batch-3`: 24,013 + 5 =
  *   24,018.
+ * - Production's other flags, recorded by no PR (#475): +1,716 B. Comments,
+ *   presence, shares, web Settings, touch organise and the rest of
+ *   `deploy/production.env` grow the group in the build production ships;
+ *   CI measured only the default build, so the PRs that turned them on
+ *   recorded no line (#460 found 1,723 B over on `main` at 44183df). Clean
+ *   builds on `main` at 92cbe06: default +33,802 B (411,690 B gz),
+ *   production's flags +41,018 B (418,906 B gz), against a +39,302 B fence.
+ *   24,018 + 1,716 = 25,734. From here CI measures both builds.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 24_018;
+export const EDITOR_CHUNK_LEDGER_BYTES = 25_734;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -529,6 +547,27 @@ export const EDITOR_CHUNK_LEDGER_BYTES = 24_018;
  */
 export const EDITOR_CHUNK_BUDGET_BYTES =
   EDITOR_CHUNK_MAIN_GROWTH_BYTES + EDITOR_CHUNK_LEDGER_BYTES;
+
+/**
+ * What production's flags add to the group over the default build (#475):
+ * the default build's fence is the fence above less these bytes. Clean
+ * builds on `main` at 92cbe06: +41,018 − +33,802 = 7,216 B (the library as
+ * the editor's second importer, comments, touch organise, phone keyboards
+ * and the rest of `deploy/production.env`).
+ *
+ * A PR that grows the production build by P and the default build by D (CI
+ * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
+ * line, and this by P − D. A change to `deploy/production.env` alone is
+ * all P.
+ */
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 7_216;
+
+/** The fence for a build: production's flags, or the default build. */
+export function editorChunkBudget(production: boolean): number {
+  return production
+    ? EDITOR_CHUNK_BUDGET_BYTES
+    : EDITOR_CHUNK_BUDGET_BYTES - EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES;
+}
 
 /** Only `document-editor.tsx` renders this string. */
 const EDITOR_MARKER = "Main content area, start typing to enter text.";
@@ -625,7 +664,7 @@ export function measureEditorChunk(nextDir: string): EditorChunkReport {
 /**
  * Strings only the web Settings dialog (W13) ships: its host, its
  * stylesheet, its dev hook and its own copy. A build without
- * `NEXT_PUBLIC_WEB_SETTINGS=1` (production today, and CI's) must contain
+ * `NEXT_PUBLIC_WEB_SETTINGS=1` (CI's default build) must contain
  * none of them, so the dialog stays dark (as the library's
  * `LIBRARY_ONLY_STRINGS`).
  */
@@ -656,7 +695,13 @@ export function webSettingsLeaks(nextDir: string): string[] {
 function main() {
   const dirFlag = process.argv.indexOf("--dir");
   const nextDir = dirFlag === -1 ? ".next" : process.argv[dirFlag + 1];
-  if (process.env.NEXT_PUBLIC_WEB_SETTINGS?.trim() !== "1") {
+  const { production, env } = checkFlags();
+  console.log(
+    production
+      ? `Build: production's flags (${PRODUCTION_FLAGS_FILE})`
+      : "Build: default (code defaults, no production flags)",
+  );
+  if (env.NEXT_PUBLIC_WEB_SETTINGS?.trim() !== "1") {
     const leaks = webSettingsLeaks(nextDir);
     if (leaks.length > 0) {
       console.error(
@@ -669,17 +714,23 @@ function main() {
   }
   const { files, gzipBytes } = measureEditorChunk(nextDir);
   const growth = gzipBytes - EDITOR_CHUNK_BASELINE_BYTES;
+  const budget = editorChunkBudget(production);
   const bytes = (n: number) => `${n.toLocaleString("en-US")} B`;
   console.log(
     `Editor chunk group (${files.length} files): ${bytes(gzipBytes)} gz`,
   );
   for (const file of files) console.log(`  ${file}`);
   console.log(
-    `Baseline ${bytes(EDITOR_CHUNK_BASELINE_BYTES)}, growth ${growth >= 0 ? "+" : ""}${bytes(growth)}, budget +${bytes(EDITOR_CHUNK_BUDGET_BYTES)} (${bytes(EDITOR_CHUNK_BUDGET_BYTES - growth)} left)`,
+    `Baseline ${bytes(EDITOR_CHUNK_BASELINE_BYTES)}, growth ${growth >= 0 ? "+" : ""}${bytes(growth)}, budget +${bytes(budget)} (${bytes(budget - growth)} left)`,
   );
-  if (growth > EDITOR_CHUNK_BUDGET_BYTES) {
+  if (growth > budget) {
     console.error(
-      "Editor chunk is over budget. Lazy-load the new surface or trim it.",
+      [
+        `Editor chunk is ${bytes(growth - budget)} over budget. Lazy-load what is cheap to keep lazy, or record`,
+        "a ledger line (details spec §1 rule 5): with clean builds both ways, raise",
+        "EDITOR_CHUNK_LEDGER_BYTES by the production build's growth and",
+        "EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES by that less the default build's.",
+      ].join("\n"),
     );
     process.exit(1);
   }
