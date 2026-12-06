@@ -86,6 +86,7 @@ import {
   type LibraryEvent,
   openLibraryDb,
 } from "@/lib/platform/web/library/library-db";
+import type { LibrarySharing } from "@/lib/platform/web/library/library-sharing";
 import {
   inAppBrowserCopy,
   showAndroidInstall,
@@ -172,6 +173,30 @@ const SendCopySheet = dynamic(
   () => import("./send-copy-sheet").then((module) => module.SendCopySheet),
   { ssr: false },
 );
+
+/**
+ * Sharing from My documents (W10): one lazy chunk, and nothing at all in a
+ * build without `NEXT_PUBLIC_LIBRARY_SHARING=1` (the check is inlined).
+ */
+const LibraryShare =
+  process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+    ? dynamic(
+        () =>
+          import("./share/library-share").then((module) => module.LibraryShare),
+        { ssr: false },
+      )
+    : () => null;
+
+const LibraryStopWithKey =
+  process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+    ? dynamic(
+        () =>
+          import("./share/library-share").then(
+            (module) => module.LibraryStopWithKey,
+          ),
+        { ssr: false },
+      )
+    : () => null;
 
 /** W7's import dialog loads when it opens. */
 const ImportDialog = dynamic(
@@ -300,6 +325,8 @@ type Library = {
   images: ImageStoreHost | null | "failed";
   /** The tab's content store (appends note their title in the index). */
   store: DocStore;
+  /** Sharing (W10): null while it loads, or in a build without it. */
+  sharing: LibrarySharing | null;
 };
 
 type ImagesModule =
@@ -401,12 +428,24 @@ function useLibraryConnection() {
         // state, at open and compaction (image store spec §3.4).
         const rawBlobs = new IdbBlobStore({ library: db });
         const blobs = withPendingRefs(rawBlobs);
+        // Sharing (W10) loads with the index; a joined document's writer
+        // waits for it before deciding whether the document may be seeded.
+        let sharingKit: Promise<LibrarySharing | null> | null = null;
         const session = createWebDocSession({
           store,
           describe: describeDoc,
           setTitle: setTitleText,
           onStoredState: recountStoredStates(blobs),
           onHealth,
+          ...(process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1"
+            ? {
+                awaitsFirstSync: (docId: string) =>
+                  (sharingKit ?? Promise.resolve(null)).then(
+                    (kit) => kit?.host.awaitsFirstSync(docId) ?? false,
+                    () => false,
+                  ),
+              }
+            : {}),
         });
         checkMarker(db.evictionSentinel);
         index = await IdbDocumentIndex.open({
@@ -424,6 +463,20 @@ function useLibraryConnection() {
         });
         const cancelGc = scheduleImageGc(rawBlobs);
         const opened: IdbDocumentIndex = index;
+        if (process.env.NEXT_PUBLIC_LIBRARY_SHARING === "1")
+          sharingKit = import("@/lib/platform/web/library/library-sharing")
+            .then((module) =>
+              module.createLibrarySharing({
+                db,
+                index: opened,
+                session,
+                store,
+                blobs,
+                locks: browserLocks(),
+              }),
+            )
+            // Without its chunk the library still works, unshared.
+            .catch(() => null);
         // Batches still queued are written before another tab's upgrade
         // closes this connection (§2.2 As built).
         const unhook = db.addCloseHook(async () => {
@@ -464,24 +517,39 @@ function useLibraryConnection() {
         };
         if (cancelled) close();
         else {
-          setLibrary({ db, session, index: opened, images: null, store });
+          setLibrary({
+            db,
+            session,
+            index: opened,
+            images: null,
+            store,
+            sharing: null,
+          });
+          void sharingKit?.then((sharing) => {
+            if (cancelled || !sharing) return;
+            setLibrary((current) => current && { ...current, sharing });
+            // A share a closed tab left half made is stopped (§8.1).
+            void sharing.host.recoverPending().catch(() => 0);
+          });
           // With the editor's chunk, which needs the same media kit; a
-          // failed load is retried once, then asks for a reload.
-          loadImagesHost()
-            .catch(() => loadImagesHost(true))
-            .then(
-              ({ createWebLibraryImages }) => {
-                if (cancelled) return;
-                const images = createWebLibraryImages(blobs);
-                setLibrary((current) => current && { ...current, images });
-              },
-              () => {
-                if (cancelled) return;
-                setLibrary(
-                  (current) => current && { ...current, images: "failed" },
-                );
-              },
-            );
+          // failed load is retried once, then asks for a reload. A live
+          // document's images come from its share (W10).
+          Promise.all([
+            loadImagesHost().catch(() => loadImagesHost(true)),
+            sharingKit,
+          ]).then(
+            ([{ createWebLibraryImages }, sharing]) => {
+              if (cancelled) return;
+              const images = createWebLibraryImages(sharing?.images ?? blobs);
+              setLibrary((current) => current && { ...current, images });
+            },
+            () => {
+              if (cancelled) return;
+              setLibrary(
+                (current) => current && { ...current, images: "failed" },
+              );
+            },
+          );
           // Delete my library (§6.5) closes everything first.
           setCloseLibrary(() => shutdown);
         }
@@ -916,6 +984,8 @@ function Shell({
   // Send a copy belongs to its document (M24 review): a Back gesture
   // closes it for good, as Rename.
   const [sendOpen, setSendOpen] = useViewSheet(viewKey);
+  // Stop a link with a key… (W10, Q2 = a), from the This browser card.
+  const [stopKeyOpen, setStopKeyOpen] = useState(false);
   const promptAvailable = useInstallPrompt();
   const persistedAfterInstall = useAppInstalledPersist(engine);
   const canInstall = showAndroidInstall({
@@ -971,6 +1041,14 @@ function Shell({
             }
           : undefined
       }
+      onStopWithKey={
+        library.sharing
+          ? () => {
+              setCardOpen(false);
+              setStopKeyOpen(true);
+            }
+          : undefined
+      }
       folder={folder}
       reminder={
         reminder.card
@@ -1017,6 +1095,28 @@ function Shell({
         : []),
     ]);
   };
+  // Sharing (W10): the open document's chip, in the tab that writes it.
+  const shareControl =
+    view.kind === "doc" &&
+    open &&
+    openLive &&
+    library.sharing &&
+    !readOnly &&
+    !libraryClosed ? (
+      <LibraryShare
+        sharing={library.sharing}
+        session={library.session}
+        docId={view.id}
+        title={entryTitle(open)}
+        phone={phone}
+        onOpen={(id) => actions.open(id)}
+        onJoinCancelled={(id) => {
+          // Nothing arrived: the empty copy goes to Trash.
+          void library.index.trash([id]);
+          onHome();
+        }}
+      />
+    ) : null;
   const showFab =
     phone &&
     view.kind === "home" &&
@@ -1097,14 +1197,17 @@ function Shell({
             onMore={view.kind === "doc" ? onDocMore : undefined}
             actions={
               view.kind === "doc" && open ? (
-                <button
-                  type="button"
-                  className="lwp-icon"
-                  aria-label="Share"
-                  onClick={() => setSendOpen(true)}
-                >
-                  <ShareIcon aria-hidden="true" />
-                </button>
+                <>
+                  {shareControl}
+                  <button
+                    type="button"
+                    className="lwp-icon"
+                    aria-label="Share"
+                    onClick={() => setSendOpen(true)}
+                  >
+                    <ShareIcon aria-hidden="true" />
+                  </button>
+                </>
               ) : null
             }
           />
@@ -1129,6 +1232,7 @@ function Shell({
                   ? placeTitle(place, snapshot)
                   : ""}
             </span>
+            {shareControl}
             <BrowserChip
               warning={storageWarning}
               open={cardOpen}
@@ -1197,6 +1301,13 @@ function Shell({
           docId={view.id}
           title={entryTitle(open)}
           onClose={() => setSendOpen(false)}
+        />
+      ) : null}
+      {stopKeyOpen && library.sharing ? (
+        <LibraryStopWithKey
+          sharing={library.sharing}
+          open={stopKeyOpen}
+          onClose={() => setStopKeyOpen(false)}
         />
       ) : null}
       {installOpen ? (

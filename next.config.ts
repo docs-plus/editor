@@ -91,6 +91,12 @@ const nextConfig: NextConfig = {
       (process.env.LIBRARY_HOST?.trim()
         ? `https://${process.env.LIBRARY_HOST.trim()}`
         : ""),
+    // Sharing from My documents (W10): `1` adds Share, Manage sharing and
+    // joining to the library, and opens its CSP to the Hocus origins. It
+    // needs NEXT_PUBLIC_LIBRARY=1 and NEXT_PUBLIC_SHARES=1; a build without
+    // it drops the share UI and host from the library.
+    NEXT_PUBLIC_LIBRARY_SHARING:
+      process.env.NEXT_PUBLIC_LIBRARY_SHARING?.trim() ?? "",
     // The Markdown paste worker's content-hashed URL (scripts/build-workers.ts).
     NEXT_PUBLIC_PASTE_WORKER_URL: workerUrl("markdownPaste"),
   },

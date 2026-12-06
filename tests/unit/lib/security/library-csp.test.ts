@@ -45,6 +45,20 @@ describe("buildLibraryContentSecurityPolicy", () => {
     expect(directive(csp, "script-src")).toEqual(["'self'"]);
   });
 
+  it("opens connect-src to the Hocus origins only while sharing is on (W10)", () => {
+    const csp = buildLibraryContentSecurityPolicy({
+      nodeEnv: "production",
+      scriptHashes: [HASH],
+      connectOrigins: ["wss://ws.tiny.docs.plus", "https://ws.tiny.docs.plus"],
+    });
+    expect(directive(csp, "connect-src")).toEqual([
+      "'self'",
+      "wss://ws.tiny.docs.plus",
+      "https://ws.tiny.docs.plus",
+    ]);
+    expect(directive(csp, "script-src")).toEqual(["'self'", `'${HASH}'`]);
+  });
+
   it("lets the dev server evaluate and hot-reload", () => {
     const csp = buildLibraryContentSecurityPolicy({
       nodeEnv: "development",

@@ -86,11 +86,17 @@ interface LibraryContentSecurityPolicyOptions {
    * safer than running any inline script) and `proxy.ts` logs it.
    */
   scriptHashes: readonly string[] | null;
+  /**
+   * Sharing from My documents (W10): the Hocus socket and its HTTP origin
+   * (the share endpoints), and nothing else. Empty while it is off.
+   */
+  connectOrigins?: readonly string[];
 }
 
 /**
  * My documents' CSP (web library §5.5, W-D8): no third-party script host,
- * no GA, no X widgets (X posts render as link cards), and no socket. Any
+ * no GA, no X widgets (X posts render as link cards), and no socket but
+ * the Hocus one while sharing is on (W10). Any
  * script on this origin could read every document, so inline scripts are
  * allowed by hash only. Hashes, unlike nonces, keep working for the copy
  * the service worker stores.
@@ -98,6 +104,7 @@ interface LibraryContentSecurityPolicyOptions {
 export function buildLibraryContentSecurityPolicy({
   nodeEnv,
   scriptHashes,
+  connectOrigins = [],
 }: LibraryContentSecurityPolicyOptions): string {
   const development = nodeEnv === "development";
   const scriptSources = [
@@ -118,7 +125,7 @@ export function buildLibraryContentSecurityPolicy({
     "media-src 'self' blob: https:",
     "font-src 'self' data:",
     // Development needs the dev server's own socket (HMR) on another port.
-    `connect-src 'self'${development ? " ws: http://localhost:*" : ""}`,
+    `connect-src ${["'self'", ...connectOrigins].join(" ")}${development ? " ws: http://localhost:*" : ""}`,
     "worker-src 'self'",
     "manifest-src 'self'",
     `frame-src ${frameHosts.join(" ")}`,
