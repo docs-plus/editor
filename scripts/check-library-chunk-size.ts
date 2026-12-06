@@ -173,8 +173,12 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   line. The y-tiptap patch's sync plugin is shared with the library's
  *   editor; an earlier take measured +1 B, the final one −1 B (clean
  *   production-flags builds on `main` at 80fec89: 122,799 → 122,798 B).
+ * - Sandbox `?doc=` links (#497): +1 B. No library code changed; the
+ *   shared modules its chunks load moved (the landing mark's key in
+ *   `lib/constants.ts`). Clean builds with production's flags on `main`
+ *   at 80fec89: 122,799 → 122,800 B.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 101_655;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 101_656;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;
