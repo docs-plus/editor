@@ -168,10 +168,12 @@ test("320px: the empty title grows with its wrapped placeholder, focused or not"
       const next = title?.nextElementSibling;
       if (!title || !next) throw new Error("title missing");
       const box = title.getBoundingClientRect();
-      const lineHeight = Number.parseFloat(getComputedStyle(title).lineHeight);
+      const style = getComputedStyle(title);
+      const lineHeight = Number.parseFloat(style.lineHeight);
+      const fontSize = Number.parseFloat(style.fontSize);
       const caret = window.__tiptap_editor?.view.coordsAtPos(1);
       return {
-        lineHeight,
+        leading: (lineHeight - fontSize) / 2,
         lines: Math.round(box.height / lineHeight),
         overlap: box.bottom - next.getBoundingClientRect().top,
         caretTop: caret ? caret.top - box.top : null,
@@ -182,10 +184,11 @@ test("320px: the empty title grows with its wrapped placeholder, focused or not"
   const focused = await measure();
   expect(focused.lines).toBe(2);
   expect(focused.overlap).toBeLessThanOrEqual(0);
-  // The caret starts the first line: at its top, or centred in the line's
-  // leading where the line is taller than the caret (the Default look).
+  // The caret starts the first line: at its top, or down by the line's
+  // half-leading where the line is taller than the text (Default's 1.2
+  // title line puts a 30 px caret 1 px down; 1 px more for rounding).
   expect(focused.caretTop).toBeGreaterThanOrEqual(0);
-  expect(focused.caretTop).toBeLessThan(focused.lineHeight / 4);
+  expect(focused.caretTop).toBeLessThanOrEqual(focused.leading + 1);
   expect(focused.caretLeft).toBeCloseTo(0, 0);
   // Not focused (the title's own placeholder): the same.
   await page.evaluate(() => window.__tiptap_editor?.commands.blur());
