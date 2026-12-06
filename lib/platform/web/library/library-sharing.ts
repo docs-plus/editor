@@ -6,7 +6,9 @@
  * - `IdbSecretStore` keeps each share's secrets in the library's `remotes`
  *   store (§8.2: as they are; any key would sit on the same origin).
  * - The shared share client (`share-client.ts`) talks to the build's Hocus
- *   server, never a page's choice; links point at the sandbox (`/s/<id>`).
+ *   server: a production build ignores the e2e hook (`window.__HOCUS_URL`),
+ *   and the library's CSP allows only that server. Links point at the
+ *   sandbox (`/s/<id>`).
  * - The in-page share host answers the `share.*` calls the desktop flow
  *   makes (`web-share-host.ts`).
  * - Live images: a joiner's missing image is fetched from the share,
@@ -27,6 +29,16 @@ import type { LibraryDb } from "./library-db";
 import { createLibraryLiveAssets } from "./library-live-assets";
 import type { WebDocSession } from "./web-doc-session";
 import { createWebShareHost, type WebShareHost } from "./web-share-host";
+
+/**
+ * The sync server shares use: the build's in production, where a script
+ * can't redirect them; tests may point a dev build elsewhere.
+ */
+export function shareServerUrl(): string {
+  if (process.env.NODE_ENV === "production")
+    return process.env.NEXT_PUBLIC_HOCUS_URL ?? "";
+  return getHocuspocusWsUrl();
+}
 
 export type LibrarySharingDeps = {
   db: LibraryDb;
@@ -61,7 +73,7 @@ export function syncServerOrigin(url: string): string | null {
 export function createLibrarySharing(
   deps: LibrarySharingDeps,
 ): LibrarySharing | null {
-  const server = syncServerOrigin(getHocuspocusWsUrl());
+  const server = syncServerOrigin(shareServerUrl());
   const links = sandboxOrigin();
   if (!server || !links) return null;
   const { db, index, session } = deps;
