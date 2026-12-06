@@ -28,6 +28,15 @@ since the previous tag.
     the replay applies only what never committed, and nothing at all when
     another tab has written since: it never brings back what another tab
     deleted or undoes a newer move.
+  - Limits: any write by another tab since (even opening a document
+    there) drops this tab's whole entry, and of two tabs that journaled
+    against the same marker only the one replayed first applies. An entry
+    over 256 K characters (a move of about 2,400 documents at once) is not
+    kept. Entries carry a version and are checked field by field; a
+    corrupt one is dropped and never stops My documents from opening.
+  - Deploy window: a tab still on the code before this fix writes without
+    the marker, so a newer tab's replay can undo a delete or move it made
+    after the newer tab's last write. It closes once every tab reloads.
 
 ### Fixed: a rename in My documents survives an immediate reload (#479)
 

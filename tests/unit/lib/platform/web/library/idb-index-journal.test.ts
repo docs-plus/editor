@@ -10,7 +10,10 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import { IdbDocumentIndex } from "@/lib/platform/web/library/idb-document-index";
 import type { LibraryDb } from "@/lib/platform/web/library/library-db";
-import { createIndexJournal } from "@/lib/platform/web/library/unload-journal";
+import {
+  createIndexJournal,
+  INDEX_JOURNAL_PREFIX,
+} from "@/lib/platform/web/library/unload-journal";
 import { createFakeBrowser, type FakeBrowser } from "@/tests/helpers/fake-idb";
 import { memoryStorage } from "@/tests/helpers/memory-storage";
 import { FakeLifecycle } from "@/tests/helpers/web-lease-fakes";
@@ -192,6 +195,72 @@ describe("IdbDocumentIndex: unload journal (#484)", () => {
     expect(
       b.index.snapshot().items.filter((item) => item.id === doc?.id),
     ).toHaveLength(1);
+  });
+
+  it("opens over a corrupt entry, drops it and still replays the others", async () => {
+    const browser = createFakeBrowser();
+    const storage = memoryStorage();
+    const a = await openPage(browser, storage);
+    const folder = a.index.createFolder({ name: "Work" });
+    await a.index.settled();
+    a.writes("cut");
+    a.index.renameFolder(folder?.id ?? "", "Projects");
+    a.unload();
+    // A minute older than `a`'s entry (fresh, so replayed, and first).
+    const corrupt = (tab: string, data: unknown) =>
+      storage.setItem(
+        `${INDEX_JOURNAL_PREFIX}lib/${tab}`,
+        JSON.stringify({ at: Date.now() - 60_000, data }),
+      );
+    corrupt("bad-docs", {
+      v: 1,
+      base: 0,
+      changes: [{ seq: 1, change: { docs: [1] } }],
+    });
+    corrupt("bad-drops", {
+      v: 1,
+      base: 0,
+      changes: [{ seq: 1, change: { dropDocs: 7 } }],
+    });
+    corrupt("bad-root", { docs: [1] });
+
+    const b = await openPage(browser, storage);
+    expect(folderNames(b.index)).toEqual(["Projects"]);
+    expect(storage.values.size).toBe(0);
+  });
+
+  it("drops an entry of another journal version unapplied", async () => {
+    const browser = createFakeBrowser();
+    const storage = memoryStorage();
+    const a = await openPage(browser, storage);
+    const folder = a.index.createFolder({ name: "Work" });
+    await a.index.settled();
+    a.writes("cut");
+    a.index.renameFolder(folder?.id ?? "", "Projects");
+    a.unload();
+    const [key, raw] = [...storage.values][0] ?? ["", "{}"];
+    const stored = JSON.parse(raw) as { data: { v: number } };
+    stored.data.v = 2;
+    storage.setItem(key, JSON.stringify(stored));
+
+    const b = await openPage(browser, storage);
+    expect(folderNames(b.index)).toEqual(["Work"]);
+    expect(storage.values.size).toBe(0);
+  });
+
+  it("opens and stores as usual where localStorage throws", async () => {
+    const browser = createFakeBrowser();
+    const broken = memoryStorage(true);
+    const a = await openPage(browser, broken);
+    const folder = a.index.createFolder({ name: "Work" });
+    await a.index.settled();
+    a.writes("cut");
+    a.index.renameFolder(folder?.id ?? "", "Projects");
+    expect(() => a.unload()).not.toThrow();
+
+    const b = await openPage(browser, broken);
+    // Nothing journaled: the cut-off rename is lost, as before #484.
+    expect(folderNames(b.index)).toEqual(["Work"]);
   });
 
   it("journals nothing when every write is stored", async () => {

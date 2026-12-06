@@ -81,7 +81,7 @@ import {
   type StoreName,
   staleFlag,
 } from "./library-schema";
-import type { IndexJournal } from "./unload-journal";
+import type { IndexJournal, IndexJournalEntry } from "./unload-journal";
 import { docLockName, withMaintenance } from "./web-lease";
 
 /** Every store a purged document has rows in. */
@@ -464,6 +464,7 @@ export class IdbDocumentIndex implements LibraryIndex {
   private journalUnsaved(journal: IndexJournal): void {
     if (this.destroyed || this.unacked.length === 0) return;
     const entry: IndexJournalData = {
+      v: INDEX_JOURNAL_VERSION,
       base: this.writerRev,
       changes: this.unacked.map(({ seq, change }) => ({
         seq,
@@ -1476,8 +1477,16 @@ function markWriter(
   });
 }
 
+/**
+ * The shape of the journaled changes. Bump it whenever `Change` changes:
+ * an entry of another version (a tab on older code) is dropped unread,
+ * never misapplied.
+ */
+const INDEX_JOURNAL_VERSION = 1;
+
 /** One tab's journal entry: its marker counter, then its changes. */
 type IndexJournalData = {
+  v: typeof INDEX_JOURNAL_VERSION;
   /** The marker counter before the first change (as the tab knew it). */
   base: number;
   changes: { seq: number; change: ChangeJson }[];
@@ -1496,17 +1505,51 @@ function changeFromJson(json: ChangeJson): Change {
   return docs ? { ...rest, docs: new Map(docs) } : rest;
 }
 
-function isJournalData(value: unknown): value is IndexJournalData {
-  const data = value as Partial<IndexJournalData> | null;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isString = (value: unknown): value is string => typeof value === "string";
+const isDocPatchEntry = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.length === 2 &&
+  isString(value[0]) &&
+  isRecord(value[1]);
+/** Absent, or an array whose every item passes `item`. */
+const optionalArray = (value: unknown, item: (v: unknown) => boolean) =>
+  value === undefined || (Array.isArray(value) && value.every(item));
+
+/**
+ * Whether `value` has `ChangeJson`'s shape, field by field: a corrupt or
+ * hand-edited entry is refused here, and a row IndexedDB still rejects
+ * aborts its transaction (`guard`).
+ */
+function isChangeJson(value: unknown): value is ChangeJson {
   return (
-    typeof data?.base === "number" &&
-    Array.isArray(data.changes) &&
-    data.changes.every(
+    isRecord(value) &&
+    optionalArray(value.newDocs, isRecord) &&
+    optionalArray(value.docs, isDocPatchEntry) &&
+    optionalArray(value.folders, isRecord) &&
+    optionalArray(value.tags, isRecord) &&
+    optionalArray(value.dropTags, isString) &&
+    optionalArray(value.addDocTags, isRecord) &&
+    optionalArray(value.dropDocTags, isRecord) &&
+    optionalArray(value.dropDocs, isString) &&
+    optionalArray(value.dropFolders, isString) &&
+    (value.listViews === undefined || isRecord(value.listViews)) &&
+    (value.relaxed === undefined || typeof value.relaxed === "boolean")
+  );
+}
+
+function isJournalData(value: unknown): value is IndexJournalData {
+  return (
+    isRecord(value) &&
+    value.v === INDEX_JOURNAL_VERSION &&
+    typeof value.base === "number" &&
+    Array.isArray(value.changes) &&
+    value.changes.every(
       (entry) =>
-        typeof entry?.seq === "number" &&
-        typeof entry.change === "object" &&
-        entry.change !== null &&
-        (entry.change.docs === undefined || Array.isArray(entry.change.docs)),
+        isRecord(entry) &&
+        typeof entry.seq === "number" &&
+        isChangeJson(entry.change),
     )
   );
 }
@@ -1529,9 +1572,61 @@ function pendingChanges(
 }
 
 /**
+ * Applies one journaled tab's writes that never committed, in one
+ * transaction. Resolves with the purged documents' ids when it applied
+ * anything, null when the entry is unreadable or nothing was due.
+ */
+async function replayEntry(
+  library: LibraryDb,
+  entry: IndexJournalEntry,
+): Promise<string[] | null> {
+  if (!isJournalData(entry.data)) return null;
+  const data = entry.data;
+  const changes = data.changes.map(({ seq, change }) => ({
+    seq,
+    change: changeFromJson(change),
+  }));
+  return library.run<string[] | null>(
+    storesFor(changes.map(({ change }) => change)),
+    "readwrite",
+    "strict",
+    (tx, { done, guard }) => {
+      const meta = tx.objectStore(STORES.meta);
+      const request = meta.get(INDEX_WRITER_KEY);
+      request.onsuccess = guard(() => {
+        const value = (request.result as MetaRow | undefined)?.value;
+        const mark = isWriterMark(value) ? value : null;
+        const seqs = new Set(
+          pendingChanges(data, entry.tab, mark).map(({ seq }) => seq),
+        );
+        const due = changes.filter(({ seq }) => seqs.has(seq));
+        const last = due.at(-1);
+        if (!last) {
+          done(null);
+          return;
+        }
+        for (const { change } of due) writeChange(tx, library, change, guard);
+        // As the dead tab's last write: a second replay of this entry
+        // (another tab opening at once) applies nothing.
+        meta.put({
+          key: INDEX_WRITER_KEY,
+          value: {
+            rev: (mark?.rev ?? 0) + 1,
+            tab: entry.tab,
+            seq: last.seq,
+          } satisfies IndexWriterMark,
+        });
+        done(due.flatMap(({ change }) => change.dropDocs ?? []));
+      });
+    },
+  );
+}
+
+/**
  * Replays every journaled tab's writes that never committed, one entry
- * per transaction, before the index reads the rows (#484). Each entry is
- * removed once decided; one that fails to apply is dropped as well.
+ * per transaction, before the index reads the rows (#484). Every entry is
+ * removed once tried, whether it applied, had nothing due, was unreadable
+ * or failed: a bad entry never stops the library from opening.
  */
 export async function replayIndexJournal(
   library: LibraryDb,
@@ -1541,55 +1636,14 @@ export async function replayIndexJournal(
   const purged: string[] = [];
   if (library.readOnly) return { applied, purged };
   for (const entry of journal.readAll()) {
-    if (isJournalData(entry.data)) {
-      const data = entry.data;
-      const changes = data.changes.map(({ seq, change }) => ({
-        seq,
-        change: changeFromJson(change),
-      }));
-      try {
-        const done = await library.run<string[] | null>(
-          storesFor(changes.map(({ change }) => change)),
-          "readwrite",
-          "strict",
-          (tx, { done, guard }) => {
-            const meta = tx.objectStore(STORES.meta);
-            const request = meta.get(INDEX_WRITER_KEY);
-            request.onsuccess = guard(() => {
-              const value = (request.result as MetaRow | undefined)?.value;
-              const mark = isWriterMark(value) ? value : null;
-              const seqs = new Set(
-                pendingChanges(data, entry.tab, mark).map(({ seq }) => seq),
-              );
-              const due = changes.filter(({ seq }) => seqs.has(seq));
-              const last = due.at(-1);
-              if (!last) {
-                done(null);
-                return;
-              }
-              for (const { change } of due)
-                writeChange(tx, library, change, guard);
-              // As the dead tab's last write: a second replay of this
-              // entry (another tab opening at once) applies nothing.
-              meta.put({
-                key: INDEX_WRITER_KEY,
-                value: {
-                  rev: (mark?.rev ?? 0) + 1,
-                  tab: entry.tab,
-                  seq: last.seq,
-                } satisfies IndexWriterMark,
-              });
-              done(due.flatMap(({ change }) => change.dropDocs ?? []));
-            });
-          },
-        );
-        if (done) {
-          applied = true;
-          purged.push(...done);
-        }
-      } catch {
-        // Not applied (storage refused): the newer stored state stands.
+    try {
+      const done = await replayEntry(library, entry);
+      if (done) {
+        applied = true;
+        purged.push(...done);
       }
+    } catch {
+      // Unreadable, or storage refused it: the stored state stands.
     }
     journal.clear(entry.tab, entry.raw);
   }

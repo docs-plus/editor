@@ -6,7 +6,9 @@ import { describe, expect, it } from "bun:test";
 
 import {
   clearUnloadJournal,
+  createIndexJournal,
   createUnloadJournal,
+  INDEX_JOURNAL_PREFIX,
   UNLOAD_JOURNAL_MAX_AGE_MS,
   UNLOAD_JOURNAL_MAX_BYTES,
   UNLOAD_JOURNAL_PREFIX,
@@ -77,11 +79,12 @@ describe("unload journal", () => {
     expect(storage.values.size).toBe(0);
   });
 
-  it("removes every entry for Delete my library, and nothing else", () => {
+  it("removes every entry, documents' and index's, for Delete my library, and nothing else", () => {
     const storage = memoryStorage();
     const journal = createUnloadJournal(storage, LIB);
     journal.write("a", bytes(1));
     journal.write("b", bytes(2));
+    createIndexJournal(storage, LIB).write("tab-1", { base: 0 });
     storage.setItem("tinydocy-library-id", "lib");
     clearUnloadJournal(storage);
     expect([...storage.values.keys()]).toEqual(["tinydocy-library-id"]);
@@ -95,7 +98,55 @@ describe("unload journal", () => {
       expect(journal.ids()).toEqual([]);
       journal.clear("a", "x");
       journal.remove("a");
+      const index = createIndexJournal(storage, LIB);
+      index.write("tab-1", { base: 0 });
+      expect(index.readAll()).toEqual([]);
+      index.clear("tab-1", "x");
       clearUnloadJournal(storage);
     }
+  });
+});
+
+describe("index journal (#484)", () => {
+  it("keeps one entry per tab, read back oldest first", () => {
+    const storage = memoryStorage();
+    let now = 1_000;
+    const journal = createIndexJournal(storage, LIB, () => now);
+    journal.write("late", { n: 1 });
+    now -= 500;
+    journal.write("early", { n: 2 });
+    journal.write("early", { n: 3 });
+    expect(journal.readAll().map(({ tab, data }) => [tab, data])).toEqual([
+      ["early", { n: 3 }],
+      ["late", { n: 1 }],
+    ]);
+    expect([...storage.values.keys()].sort()).toEqual([
+      `${INDEX_JOURNAL_PREFIX}${LIB}/early`,
+      `${INDEX_JOURNAL_PREFIX}${LIB}/late`,
+    ]);
+  });
+
+  it("removes an entry only while it is the one read", () => {
+    const journal = createIndexJournal(memoryStorage(), LIB);
+    journal.write("tab", { n: 1 });
+    const [first] = journal.readAll();
+    journal.write("tab", { n: 2 });
+    journal.clear("tab", first?.raw ?? "");
+    expect(journal.readAll().map(({ data }) => data)).toEqual([{ n: 2 }]);
+  });
+
+  it("skips an entry over the cap (in characters of JSON)", () => {
+    const storage = memoryStorage();
+    createIndexJournal(storage, LIB).write("tab", {
+      text: "x".repeat(UNLOAD_JOURNAL_MAX_BYTES),
+    });
+    expect(storage.values.size).toBe(0);
+  });
+
+  it("drops another library's index entries unread", () => {
+    const storage = memoryStorage();
+    createIndexJournal(storage, "old-library").write("tab", { n: 1 });
+    expect(createIndexJournal(storage, LIB).readAll()).toEqual([]);
+    expect(storage.values.size).toBe(0);
   });
 });
