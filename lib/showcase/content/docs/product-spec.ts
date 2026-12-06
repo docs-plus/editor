@@ -8,6 +8,7 @@ import {
   diagram,
   doc,
   h,
+  highlight,
   image,
   italic,
   li,
@@ -17,6 +18,7 @@ import {
   p,
   pWith,
   quote,
+  size,
   sub,
   sup,
   t,
@@ -27,9 +29,9 @@ import {
   ul,
   underline,
   video,
-  WRAP_RIGHT,
+  wrap,
 } from "../blocks";
-import { IDS, SLUGS, WIREFRAME_IMAGE } from "../ids";
+import { IDS, SLUGS } from "../ids";
 import { BUNDLED_MEDIA } from "../media";
 
 const ID = IDS.productSpec;
@@ -143,25 +145,17 @@ export function productSpec(): ShowcaseDoc {
         li("Identify a tree offline, from a leaf or from its bark and shape."),
         li("Keep the screen awake only while the walk card is open."),
       ),
-      p(
-        "The walk card is the whole screen: the stops on one side, today’s trees and a short checklist on the other.",
-      ),
       image({
-        src: WIREFRAME_IMAGE,
+        src: BUNDLED_MEDIA.wireframe.src,
         alt: "Wireframe of the walk card: the route’s stops on the left, the walk title and a three-item checklist on the right.",
-        caption: "Walk card wireframe, round three (Priya)",
-        // Resized narrower than the page, as dragging its corner does.
-        width: 400,
-        height: 225,
-      }),
-      video(BUNDLED_MEDIA.dawnToDusk.src, {
-        caption: BUNDLED_MEDIA.dawnToDusk.credit,
+        caption: BUNDLED_MEDIA.wireframe.credit,
+        // Resized and wrapped left, as the media toolbar does.
         width: 240,
         height: 135,
-        ...WRAP_RIGHT,
+        ...wrap("left"),
       }),
       p(
-        "The walk card follows the light. Its colours move from dawn to dusk with the local time, so the screen is bright enough at noon and never glares in the evening. Dark mode still wins when the phone asks for it.",
+        "The walk card is the whole screen: the stops on one side, today’s trees and a short checklist on the other. Round three moves the checklist under the walk title, so a walker can tick a tree off with one thumb without covering the next stop. Stops stay in walking order, never alphabetical, and the next one is always at the top.",
       ),
       p(
         "Reaching a stop plays one soft chime, at most once a minute, and never when the phone is on silent:",
@@ -249,6 +243,53 @@ export function productSpec(): ShowcaseDoc {
         " and the open data source at ",
         t("example.com/open-trees", link("https://example.com/open-trees")),
         ".",
+      ),
+      video(BUNDLED_MEDIA.dawnToDusk.src, {
+        caption: BUNDLED_MEDIA.dawnToDusk.credit,
+        width: 240,
+        height: 135,
+        ...wrap("right"),
+      }),
+      p(
+        "The card follows the light. Its colours move from dawn to dusk with the local time, so the screen is bright enough at noon and never glares in the evening. Dark mode still wins when the phone asks for it.",
+      ),
+      p("Each tree family keeps one colour, on its map pin and in the guide:"),
+      ul(
+        li(
+          p(
+            t("Planes and sycamores", bold, color("brown")),
+            ": bark that flakes",
+          ),
+        ),
+        li(
+          p(t("Limes and lindens", bold, color("yellow")), ": scented in June"),
+        ),
+        li(p(t("Willows and alders", bold, color("blue")), ": near water")),
+        li(
+          p(t("Lilacs and redbuds", bold, color("purple")), ": spring flowers"),
+        ),
+        li(
+          p(
+            t("Cherries and crab apples", bold, color("pink")),
+            ": blossom first",
+          ),
+        ),
+      ),
+      p(
+        "Walk badges use a highlight instead: ",
+        t("step-free", highlight("teal")),
+        ", ",
+        t("bark and buds only", highlight("brown")),
+        " for winter walks, and ",
+        t("after dark", highlight("purple")),
+        ".",
+      ),
+      p(
+        t(
+          "Every colour passes WCAG AA on the card in light and dark, and pins also differ by shape, so the key never relies on colour alone.",
+          size("xs"),
+          color("gray"),
+        ),
       ),
     ),
     comments: [

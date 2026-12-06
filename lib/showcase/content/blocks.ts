@@ -149,30 +149,28 @@ export const codeBlock = (language: string, source: string): JSONContent => ({
 export const diagram = (source: string): JSONContent =>
   codeBlock("mermaid", source);
 
-export const image = (attrs: {
-  src: string;
-  alt: string;
-  caption?: string;
-  width?: number;
-  height?: number;
-}): JSONContent => withAttrs({ type: "image" }, attrs);
+export const image = (
+  attrs: {
+    src: string;
+    alt: string;
+    caption?: string;
+    width?: number;
+    height?: number;
+  } & Partial<Record<keyof ReturnType<typeof wrap>, string>>,
+): JSONContent => withAttrs({ type: "image" }, attrs);
 
 /**
- * Media layout, as the media toolbar's presets store it: "Wrap right"
- * floats the player beside the text that follows.
+ * Media layout, as the media toolbar's "Wrap left" and "Wrap right" presets
+ * store it: the player floats beside the text that follows.
  */
-export const WRAP_RIGHT = {
-  display: "block",
-  float: "right",
-  clear: "none",
-  margin: "0.25in",
-} as const;
+export const wrap = (side: "left" | "right") =>
+  ({ display: "block", float: side, clear: "none", margin: "0.25in" }) as const;
 
 type MediaOptions = {
   caption: string;
   width?: number;
   height?: number;
-} & Partial<Record<keyof typeof WRAP_RIGHT, string>>;
+} & Partial<Record<keyof ReturnType<typeof wrap>, string>>;
 
 /** A third-party player (YouTube, Vimeo, SoundCloud, Spotify, X post). */
 export const embed = (

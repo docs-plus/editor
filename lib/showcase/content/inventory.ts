@@ -12,6 +12,12 @@
  */
 import type { Mark, Node as PMNode } from "@tiptap/pm/model";
 
+import {
+  FONT_SIZE_TOKENS,
+  HIGHLIGHT_TOKENS,
+  TEXT_COLOR_TOKENS,
+} from "@/lib/text-style-tokens";
+
 /** Schema nodes the showcase leaves out, and why. */
 export const SHOWCASE_EXCLUDED_NODES: Readonly<Record<string, string>> = {
   imageUpload:
@@ -67,9 +73,6 @@ const diagramKind =
     node.textContent.trimStart().startsWith(kind);
 
 const HEADING_LEVELS = [1, 2, 3, 4, 5, 6] as const;
-const HIGHLIGHTS = ["yellow", "green", "red", "orange", "blue", "gray", "pink"];
-const TEXT_COLORS = ["red", "orange", "green", "gray", "teal"];
-const FONT_SIZES = ["sm", "lg", "xl"];
 const CODE_LANGUAGES = ["typescript", "sql", "json", "bash", "diff", "python"];
 const DIAGRAMS = [
   "flowchart",
@@ -132,15 +135,16 @@ export const SHOWCASE_FEATURES: readonly ShowcaseFeature[] = [
     feature: `Mark: ${name}`,
     matches: (node: PMNode) => hasMark(node, name),
   })),
-  ...HIGHLIGHTS.map((token) => ({
+  // Every token the toolbar offers, so a new one fails until it's shown.
+  ...HIGHLIGHT_TOKENS.map((token) => ({
     feature: `Highlight: ${token}`,
     matches: markAttr("highlight", "color", token),
   })),
-  ...TEXT_COLORS.map((token) => ({
+  ...TEXT_COLOR_TOKENS.map((token) => ({
     feature: `Text colour: ${token}`,
     matches: markAttr("textColor", "color", token),
   })),
-  ...FONT_SIZES.map((token) => ({
+  ...FONT_SIZE_TOKENS.map((token) => ({
     feature: `Font size: ${token}`,
     matches: markAttr("fontSize", "size", token),
   })),
@@ -241,10 +245,10 @@ export const SHOWCASE_FEATURES: readonly ShowcaseFeature[] = [
       String(node.attrs.src).startsWith("/showcase/") &&
       Boolean(node.attrs.caption),
   })),
-  {
-    feature: "Media wrapped by text (Wrap right)",
-    matches: (node) => node.attrs.float === "right",
-  },
+  ...(["left", "right"] as const).map((side) => ({
+    feature: `Media wrapped by text (Wrap ${side})`,
+    matches: (node: PMNode) => node.attrs.float === side,
+  })),
   {
     feature: "Image resized",
     matches: (node) => named(node, "image") && node.attrs.width != null,

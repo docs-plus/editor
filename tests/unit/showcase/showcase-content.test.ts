@@ -164,10 +164,13 @@ describe("showcase content", () => {
         }
       });
 
-      test("embeds and plays only the vetted media in media.ts", () => {
+      test("embeds, shows and plays only the vetted media in media.ts", () => {
         for (const node of allNodes(nodeOf(doc))) {
           const name = node.type.name;
-          if (EMBED_NODES.has(name) || name === "video" || name === "audio") {
+          if (
+            EMBED_NODES.has(name) ||
+            ["image", "video", "audio"].includes(name)
+          ) {
             expect({ name, src: node.attrs.src, vetted: true }).toEqual({
               name,
               src: node.attrs.src,
@@ -197,7 +200,7 @@ describe("showcase content", () => {
     },
   );
 
-  test("bundles every video and audio file, each a small download", async () => {
+  test("bundles every image, video and audio file, each a small download", async () => {
     for (const { src } of Object.values(BUNDLED_MEDIA)) {
       const file = Bun.file(`public${src}`);
       expect({ src, exists: await file.exists() }).toEqual({

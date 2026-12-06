@@ -107,10 +107,10 @@ export function weeklySync(): ShowcaseDoc {
         "Ama has a shortlist for the launch walks: Riverside, Harbourview and Old Town. All three have step-free routes and somewhere warm to finish.",
       ),
       p(
-        "The Harbourview walk ends at the water, so Ama wants a minute of listening there before everyone heads off. This is the sound she means:",
+        "The Harbourview walk ends along the water, so Ama wants the same quiet music at the café afterwards for every launch walk. Her pick:",
       ),
-      embed("soundcloud", EMBEDS.oceanWaves.src, {
-        caption: EMBEDS.oceanWaves.credit,
+      embed("soundcloud", EMBEDS.homeWasYou.src, {
+        caption: EMBEDS.homeWasYou.credit,
       }),
 
       h(2, ID.decisions, "Decisions"),

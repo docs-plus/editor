@@ -154,6 +154,3 @@ export const IDS = {
     "thanks",
   ]),
 } as const;
-
-/** The one image: bundled with the app, so it loads same-origin, offline too. */
-export const WIREFRAME_IMAGE = "/playground/welcome.png";
