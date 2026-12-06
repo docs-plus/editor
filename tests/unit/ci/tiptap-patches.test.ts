@@ -29,7 +29,12 @@ import { join } from "node:path";
  *   reading, Yjs's offset while its anchor survived
  *   (`relativePositionKept`) and upstream's recovery go first. A
  *   selection's ends share one budget of table cells (`MAX_EDIT_CELLS`);
- *   past it, upstream's recovery places them.
+ *   past it, upstream's recovery places them. A caret whose text block a
+ *   collaborator split or joined (Enter or a paste of paragraphs before
+ *   it, Backspace at a block's start, #523), where Yjs leaves it at the
+ *   split or loses it, is mapped the same way through the text blocks the
+ *   change made around it, a block boundary counting as one more token
+ *   (`blockSplitOrJoined`, `blocksAround`).
  *
  * `bun update` never moves a patched package ("kept … (patched)") and
  * exits 0, so a Tiptap bump would silently leave it behind. Each bump
@@ -74,6 +79,10 @@ const MARKERS: Record<
       "const collapsed = relSel.absAnchor === relSel.absHead && anchor === head;",
       "head = collapsed ? anchor : recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, () => relativePositionKept(binding.doc, relSel.head), budget);",
       "if ($expected === null || $expected.start() === moved.$new.start()) {",
+      "const split = blockSplitOrJoined(newDoc, oldDoc, oldAbs, resolved);",
+      "const offset = mapThroughEdit(around.prev, around.next, around.at, around.y, kept(), recovered, budget);",
+      "if (offset > 0) tokens[offset - 1] = BLOCK_BREAK;",
+      "if (lost && oldKept.has(found.node)) for (const dir of [-1, 1]) {",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly
     // or deferred through `pendingTextMerges`), deleting one another window
