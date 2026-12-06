@@ -13,6 +13,7 @@ import { TableMap } from "@tiptap/pm/tables";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 
+import { getHeadlessSchema } from "@/lib/headless/headless-schema";
 import { fillSize, fillTable, isLargeFill } from "@/lib/table-fill";
 import { fillRaggedTables } from "@/lib/table-fill-load";
 import { linearTableMap } from "@/lib/table-fill-map";
@@ -23,6 +24,8 @@ import {
   type TableSpec,
 } from "@/tests/helpers/table-map-tables";
 import { budget, fastestOf } from "@/tests/helpers/time-budget";
+
+const HEADLESS = getHeadlessSchema();
 
 /** A random table spec: rows of cells' attributes and kinds. */
 function randomRows(seed: number): TableSpec {
@@ -171,7 +174,10 @@ describe("Hocus's load-time fill on a long table under a rowspan (#423)", () => 
       const ms = fastestOf(() => {
         const doc = docs.pop() ?? stored(30_000, ragged);
         const start = performance.now();
-        status = fillRaggedTables(doc, { maxDocBytes: 2 * 1024 * 1024 }).status;
+        status = fillRaggedTables(doc, {
+          schema: HEADLESS,
+          maxDocBytes: 2 * 1024 * 1024,
+        }).status;
         return performance.now() - start;
       }, budget(400));
       console.log(
