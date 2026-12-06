@@ -59,6 +59,12 @@ export type LoadedDoc = {
   maxSeq: number;
   /** `docs.schema`: the document schema the content was last migrated to. */
   schema: number;
+  /**
+   * (Desktop) The document was in the Trash when loaded, so the shell can
+   * keep it read-only before the library's lists load (#480). Stores that
+   * have no Trash leave it out.
+   */
+  trashed?: boolean;
 };
 
 /** One `append`: a (merged) update plus the metadata the store indexes. */

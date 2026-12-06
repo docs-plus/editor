@@ -67,7 +67,21 @@ describe("load and append", () => {
       updates: [],
       maxSeq: 0,
       schema: 0,
+      trashed: false,
     });
+  });
+
+  test("a load says whether the document is in the Trash (#480)", () => {
+    library.trashDoc(docId);
+    expect(library.load(docId, "w1").trashed).toBe(true);
+    library.restoreDoc(docId);
+    expect(library.load(docId, "w1").trashed).toBe(false);
+    // In a trashed folder: in the Trash too.
+    const folder = library.createFolder({ name: "F" });
+    if (!folder) throw new Error("no folder");
+    const inside = library.createDoc({ title: "In F", folderId: folder.id });
+    library.trashFolder(folder.id);
+    expect(library.load(inside.id, "w1").trashed).toBe(true);
   });
 
   test("appends come back in order with increasing seqs", () => {

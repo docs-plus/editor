@@ -29,6 +29,12 @@ export type LoadedContent = {
   updates: Uint8Array[];
   maxSeq: number;
   schema: number;
+  /**
+   * In the Trash (alone or in a trashed folder) when loaded, read from the
+   * same row as `schema`: a window reopened at launch is read-only from its
+   * first frame, before the library's lists load (#480).
+   */
+  trashed: boolean;
 };
 
 export type AppendInput = {
@@ -73,7 +79,9 @@ function lastDocSeq(db: SqliteDriver, docId: string): number {
 }
 
 export function load(db: SqliteDriver, docId: string): LoadedContent {
-  const doc = db.prepare("SELECT schema FROM docs WHERE id = ?").get(docId);
+  const doc = db
+    .prepare("SELECT schema, trashed_at FROM docs WHERE id = ?")
+    .get(docId);
   if (!doc) throw new StorageError("not_found", "no such document");
   const snap = db
     .prepare("SELECT data, upto_seq FROM snapshots WHERE doc_id = ?")
@@ -90,6 +98,7 @@ export function load(db: SqliteDriver, docId: string): LoadedContent {
     updates: rows.map((row) => row.data as Uint8Array),
     maxSeq: typeof last === "number" ? last : upto,
     schema: doc.schema as number,
+    trashed: doc.trashed_at !== null,
   };
 }
 

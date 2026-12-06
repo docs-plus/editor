@@ -94,7 +94,7 @@ import {
 import { DesktopLinkedFrom } from "./desktop-linked-from";
 import type { DesktopLinks } from "./desktop-links";
 import { DesktopTitlebar } from "./desktop-titlebar";
-import { trashedEntry, useDocListing } from "./doc-listing";
+import { type TrashAtOpen, trashedEntry, useDocListing } from "./doc-listing";
 import { DocPageFrame } from "./doc-page-frame";
 import { ExportPill } from "./export-pill";
 import type { ExportMeta } from "./file-actions";
@@ -180,6 +180,11 @@ export interface DesktopShellProps {
   bridge?: TinydocyBridge;
   /** Live documents' image fetching (P4.4d; the packaged app only). */
   liveAssets?: LiveAssets;
+  /**
+   * Storage's Trash answer at each load (`withTrashAtOpen`, #480): read
+   * until the library's first load is in.
+   */
+  trashAtOpen?: TrashAtOpen;
 }
 
 export interface DesktopOnboarding {
@@ -384,6 +389,7 @@ export function DesktopShell(props: DesktopShellProps) {
     onboarding,
     bridge,
     liveAssets,
+    trashAtOpen,
   } = props;
   const playgroundId = onboarding?.playgroundId ?? null;
   const narrow = useNarrow();
@@ -1077,6 +1083,7 @@ export function DesktopShell(props: DesktopShellProps) {
           bridge={bridge}
           liveAssets={liveAssets}
           session={session}
+          trashAtOpen={trashAtOpen}
         />
         {/* Portals into the document's page card, after the last block. */}
         {view.kind === "doc" && backlinks ? (
@@ -1472,6 +1479,7 @@ function ShellLayout({
   bridge,
   liveAssets,
   session,
+  trashAtOpen,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -1497,6 +1505,7 @@ function ShellLayout({
   resetPlayground: () => void;
   bridge?: TinydocyBridge;
   session: DocSession;
+  trashAtOpen?: TrashAtOpen;
 }) {
   const { actions, fileActions, snapshot, index } = useLibrary();
   const showSidebar = narrow ? sidebarOpen : !sidebarHidden;
@@ -1742,6 +1751,7 @@ function ShellLayout({
             templateIds={templateIds}
             comments={comments}
             join={live}
+            trashAtOpen={trashAtOpen}
           />
         </section>
       </div>
@@ -1786,6 +1796,7 @@ function MainArea({
   templateIds,
   comments,
   join,
+  trashAtOpen,
 }: {
   view: DesktopView;
   images?: ImageStoreHost;
@@ -1797,16 +1808,19 @@ function MainArea({
   comments?: DocumentComments;
   /** The document's join, for the first-sync skeleton's banner (P4.5). */
   join?: JoinWait;
+  trashAtOpen?: TrashAtOpen;
 }): ReactNode {
   const { snapshot } = useLibrary();
   const docId = view.kind === "doc" ? view.id : null;
   // The Playground is never in the library's lists, nor in the Trash; a
   // template is listed apart. A document joined or made a moment ago isn't
   // listed yet: it waits on the skeleton, never called trashed (#446).
+  // Before the lists load, storage's answer at open decides (#480).
   const listing = useDocListing(
     snapshot,
     docId,
     docId !== null && (docId === playgroundId || templateIds.has(docId)),
+    trashAtOpen,
   );
   if (view.kind === "place") {
     return (
