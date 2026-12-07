@@ -650,18 +650,26 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (D); together on batch 7 clean builds measure +1,100 B (production's
  *   flags, 422,299 → 423,399 B gz) and +1,117 B (default, 414,191 →
  *   415,308 B gz), which the ledger records. 29,127 + 1,100 = 30,227.
+ * - Mermaid head on one row at phone width (#526, #515): +131 B in both
+ *   builds (CSS: the head's
+ *   shrinkable column and container, the summary's ellipsis and its place
+ *   at the head's start, its hit area across the first column, icon-only actions on a narrow
+ *   head). Clean
+ *   builds on `main` at aa6d3a7, then the branch: production's flags
+ *   423,397 → 423,528 B gz, default 415,305 → 415,436 B gz. 30,227 + 131
+ *   = 30,358.
  * - The remote caret through a collaborator's block split or join
- *   (#523): +947 B with production's flags, +932 B in the default build.
+ *   (#523): +935 B with production's flags, +918 B in the default build.
  *   The y-tiptap patch's `blockSplitOrJoined` and `blocksAround` map a
  *   caret whose block a collaborator split (Enter, a paste of paragraphs)
  *   or joined through the runs of text blocks the change replaced and
  *   made, with `mapThroughEdit`; a duplicate paragraph upstream's
  *   recovery finds is dropped (`unchangedElsewhere`). y-tiptap's sync
  *   plugin is eager. A fix, not feature work. Clean builds on `main` at
- *   aa6d3a7: production's flags 423,397 → 424,344 B gz, default 415,305
- *   → 416,237 B gz. 30,227 + 947 = 31,174.
+ *   aa6d3a7 with #526, then the branch: production's flags 423,528 →
+ *   424,463 B gz, default 415,436 → 416,354 B gz. 30,358 + 935 = 31,293.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 31_174;
+export const EDITOR_CHUNK_LEDGER_BYTES = 31_293;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -684,15 +692,16 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * (#506, #503), measured in batch 7: P 645 − D 399 = 246 B. 7,862 + 246 =
  * 8,108. Batch 8 (the remote caret's edit mapping #520, the table column
  * floor #519, the sankey floor #521), measured together: P 1,100 − D 1,117
- * = −17 B. 8,108 − 17 = 8,091. The remote caret through a block split
- * or join (#523): P 947 − D 932 = 15 B (8,106).
+ * = −17 B. 8,108 − 17 = 8,091. The Mermaid head (#526): P = D, 0 B.
+ * The remote caret through a block split or join (#523): P 935 − D 918 = 17 B.
+ * 8,091 + 17 = 8,108.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_106;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_108;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

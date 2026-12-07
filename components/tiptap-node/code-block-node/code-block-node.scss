@@ -55,6 +55,73 @@
     padding: 0;
   }
 
+  // The Mermaid head stays one row at any width (#515). The package's
+  // `1fr` column could not shrink below the folded summary's words, which
+  // wrapped one per line on phones beside the actions' column. The summary
+  // now truncates with an ellipsis, and a narrow head shows its actions as
+  // icons (each keeps its aria-label), as the package does for touch. The
+  // summary is English package text: in an RTL page it keeps its own
+  // direction, so it starts with its first word and the ellipsis cuts its
+  // end, while it still sits at the head's start: the grid places the
+  // summary's box (as wide as its text, at most the column) at the start
+  // of the head's own direction, the nearest `dir`, also a list, quote or
+  // cell's stored one. Text alignment can't: `start` follows the text's
+  // own direction under `plaintext`, Chromium resolves `match-parent` the
+  // same way, and the CSS pipeline lowers `:dir()` to `:lang()`.
+  .mermaid-diagram__head {
+    container: mermaid-head / inline-size;
+    grid-template-columns: minmax(0, 1fr) auto;
+    position: relative;
+  }
+
+  .mermaid-diagram__summary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    // Firefox: under `plaintext` in an RTL box one value puts the ellipsis
+    // on the left, away from the overflowing end. Chromium drops the
+    // two-value form and keeps the line above.
+    text-overflow: ellipsis ellipsis;
+    white-space: nowrap;
+    unicode-bidi: plaintext;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  // The whole first column still unfolds, as the package's stretched
+  // summary did: a hit area in the head's first cell (explicit end lines,
+  // or it spans the padding and covers the actions) passes clicks to the
+  // summary's own listener. The head, not the clipped summary, is its
+  // containing block.
+  .mermaid-diagram[data-source="folded"] .mermaid-diagram__summary::before {
+    content: "";
+    position: absolute;
+    grid-area: 1 / 1 / 2 / 2;
+    inset: 0;
+  }
+
+  // The head's text is 12 px in every look, so the width is in px (of the
+  // head's content box; 504 px with its padding): below it the labelled
+  // actions and the folded summary no longer fit side by side (they need
+  // about 440 px; the rest is room for wider system fonts, so a head in a
+  // list item or table cell at desktop width gets icons too). Open heads
+  // get the icons as well, so the fold button keeps its shape under the
+  // pointer when it toggles. Touch already gets icons on 44 px targets
+  // from the package.
+  @container mermaid-head (width < 480px) {
+    .mermaid-diagram__actions .mermaid-diagram__text {
+      display: none;
+    }
+
+    @media not (pointer: coarse) {
+      .mermaid-diagram__actions button {
+        justify-content: center;
+        min-width: 24px;
+        min-height: 24px;
+      }
+    }
+  }
+
   pre {
     code {
       background-color: transparent;

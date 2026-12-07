@@ -30,14 +30,14 @@ since the previous tag.
   block boundary as one more token, using #520's edit mapping
   (`blockSplitOrJoined`, `blocksAround`). Another paragraph with your
   paragraph's old text no longer pulls the caret there (upstream's
-  recovery matches a block by its text; an unchanged copy is dropped,
-  `unchangedElsewhere`), and a paste or deletion of any size before the
+  recovery matches a block by its text; an unchanged copy, found by
+  identity among every old block, is dropped, `unchangedElsewhere`), and a paste or deletion of any size before the
   caret is mapped without a table. A remote keystroke inside your
   paragraph costs four extra node lookups. A split or join in a
   50,000-character paragraph costs about 0.3 ms more. On a new
   10,000-case judge fuzz of splits, joins, pastes and cross-block
   deletions (a third with two paragraphs of the same text), 2,443 cases
-  are fixed and 127 got worse. Most of the worse
+  are fixed and 127 got worse (the identity lookup adds 5 fixed, 0 worse). Most of the worse
   cases are a caret inside a span the collaborator deleted, or repeated
   letters, where any of several places fits the change equally well. The
   in-block judge is unchanged (1 fixed, 0 worse in 10,000). Upstream has
@@ -46,12 +46,52 @@ since the previous tag.
 
 #### Deploy
 
-Nothing to do. The editor chunk group grows 947 B gz with production's
-flags and 932 B in the default build (y-tiptap's sync plugin is eager).
-This was measured with clean builds on `main` at aa6d3a7 and recorded in
-the D23 ledger: `EDITOR_CHUNK_LEDGER_BYTES` 30,227 → 31,174 B and
-`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,091 → 8,106 B. The library chunk
-group is unchanged (123,278 B gz).
+Nothing to do. The editor chunk group grows 935 B gz with production's
+flags and 918 B in the default build (y-tiptap's sync plugin is eager).
+This was measured with clean builds on `main` at aa6d3a7 with #526
+(423,528 → 424,463 B and 415,436 → 416,354 B) and recorded in the D23
+ledger: `EDITOR_CHUNK_LEDGER_BYTES` 30,358 → 31,293 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,091 → 8,108 B. The library chunk
+group is unchanged (123,279 B gz).
+
+### Fixed: a folded Mermaid head stays on one row on phones (#526)
+
+#### Fixed
+
+- **A folded Mermaid block's head wrapped onto four lines at phone
+  width** (#515): the package's head is a `1fr auto` grid whose second
+  column keeps the labelled actions' width while they are hidden, so at
+  390 px "Mermaid source · 3 lines hidden" got about 60 px and wrapped
+  one word per line (a 56 px head instead of 32 px). The summary's column
+  can now shrink and the summary truncates with an ellipsis, and a folded
+  head whose content box is narrower than 480 px (504 px with its padding;
+  a container query on the head, not the viewport) shows Syntax, Copy and
+  Show source as icons on 24 px targets, each
+  keeping its accessible name; touch keeps the package's 44 px icons. In
+  a right-to-left page the English summary keeps its own direction, so it
+  starts with "Mermaid" and still sits at the head's start, also in a
+  list or quote whose stored direction differs from the page's; Firefox
+  draws its ellipsis at the cut end too, and the whole summary column
+  still unfolds. Open heads get the same icons, so the fold button keeps
+  its shape and place under the pointer when it toggles. The Default page
+  at 1280 px is unchanged (its 524 px head is pixel-identical to `main` in
+  both looks, light and dark, both directions); narrower desktop pages at
+  small text sizes, list items and table cells get the icons too (the
+  480 px leaves room for wider system fonts). `mermaid-source-pane.spec.ts`
+  covers 1280, 390 and 320 px in both looks, light and dark, left to
+  right and right to left, and `mobile/mermaid-head-phone.spec.ts` the
+  phone projects with 44 px targets. An upstream note for
+  `@docs.plus/extension-mermaid` is in
+  `docs/upstream/extension-mermaid-head-wrap.md`.
+
+#### Changed
+
+- **Bundle ledger:** +131 B gz on the editor chunk group in both builds
+  (CSS). Clean builds on `main` at aa6d3a7 (batch 8), then the branch:
+  production's flags 423,397 → 423,528 B, default 415,305 → 415,436 B;
+  library unchanged (123,279 B). `EDITOR_CHUNK_LEDGER_BYTES` 30,227 →
+  30,358; `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 8,091 and
+  `LIBRARY_CHUNK_LEDGER_BYTES` 102,135.
 
 ### Changed: the "/" menu and shortcut sheet tests wait for their lazy chunk (#528)
 
@@ -88,6 +128,8 @@ group is unchanged (123,278 B gz).
 #### Deploy
 
 - Nothing to deploy.
+
+
 
 ### Fixed: a Mermaid sankey keeps its labels apart on a phone (#521)
 
