@@ -650,8 +650,16 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   (D); together on batch 7 clean builds measure +1,100 B (production's
  *   flags, 422,299 → 423,399 B gz) and +1,117 B (default, 414,191 →
  *   415,308 B gz), which the ledger records. 29,127 + 1,100 = 30,227.
+ * - Mermaid head on one row at phone width (#526, #515): +131 B in both
+ *   builds (CSS: the head's
+ *   shrinkable column and container, the summary's ellipsis and its place
+ *   at the head's start, its hit area across the first column, icon-only actions on a narrow
+ *   head). Clean
+ *   builds on `main` at aa6d3a7, then the branch: production's flags
+ *   423,397 → 423,528 B gz, default 415,305 → 415,436 B gz. 30,227 + 131
+ *   = 30,358.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 30_227;
+export const EDITOR_CHUNK_LEDGER_BYTES = 30_358;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -674,7 +682,7 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * (#506, #503), measured in batch 7: P 645 − D 399 = 246 B. 7,862 + 246 =
  * 8,108. Batch 8 (the remote caret's edit mapping #520, the table column
  * floor #519, the sankey floor #521), measured together: P 1,100 − D 1,117
- * = −17 B. 8,108 − 17 = 8,091.
+ * = −17 B. 8,108 − 17 = 8,091. The Mermaid head (#526): P = D, 0 B.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger

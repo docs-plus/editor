@@ -9,6 +9,45 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a folded Mermaid head stays on one row on phones (#526)
+
+#### Fixed
+
+- **A folded Mermaid block's head wrapped onto four lines at phone
+  width** (#515): the package's head is a `1fr auto` grid whose second
+  column keeps the labelled actions' width while they are hidden, so at
+  390 px "Mermaid source · 3 lines hidden" got about 60 px and wrapped
+  one word per line (a 56 px head instead of 32 px). The summary's column
+  can now shrink and the summary truncates with an ellipsis, and a folded
+  head whose content box is narrower than 480 px (504 px with its padding;
+  a container query on the head, not the viewport) shows Syntax, Copy and
+  Show source as icons on 24 px targets, each
+  keeping its accessible name; touch keeps the package's 44 px icons. In
+  a right-to-left page the English summary keeps its own direction, so it
+  starts with "Mermaid" and still sits at the head's start, also in a
+  list or quote whose stored direction differs from the page's; Firefox
+  draws its ellipsis at the cut end too, and the whole summary column
+  still unfolds. Open heads get the same icons, so the fold button keeps
+  its shape and place under the pointer when it toggles. The Default page
+  at 1280 px is unchanged (its 524 px head is pixel-identical to `main` in
+  both looks, light and dark, both directions); narrower desktop pages at
+  small text sizes, list items and table cells get the icons too (the
+  480 px leaves room for wider system fonts). `mermaid-source-pane.spec.ts`
+  covers 1280, 390 and 320 px in both looks, light and dark, left to
+  right and right to left, and `mobile/mermaid-head-phone.spec.ts` the
+  phone projects with 44 px targets. An upstream note for
+  `@docs.plus/extension-mermaid` is in
+  `docs/upstream/extension-mermaid-head-wrap.md`.
+
+#### Changed
+
+- **Bundle ledger:** +131 B gz on the editor chunk group in both builds
+  (CSS). Clean builds on `main` at aa6d3a7 (batch 8), then the branch:
+  production's flags 423,397 → 423,528 B, default 415,305 → 415,436 B;
+  library unchanged (123,279 B). `EDITOR_CHUNK_LEDGER_BYTES` 30,227 →
+  30,358; `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` stays 8,091 and
+  `LIBRARY_CHUNK_LEDGER_BYTES` 102,135.
+
 ### Changed: the "/" menu and shortcut sheet tests wait for their lazy chunk (#528)
 
 #### Changed
@@ -44,6 +83,8 @@ since the previous tag.
 #### Deploy
 
 - Nothing to deploy.
+
+
 
 ### Fixed: a Mermaid sankey keeps its labels apart on a phone (#521)
 
