@@ -53,6 +53,21 @@ the D23 ledger: `EDITOR_CHUNK_LEDGER_BYTES` 30,227 → 31,174 B and
 `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,091 → 8,106 B. The library chunk
 group is unchanged (123,278 B gz).
 
+### Changed: the "/" menu and shortcut sheet tests wait for their lazy chunk (#528)
+
+#### Changed
+
+- **Tests:** the first open of the "/" menu and the keyboard shortcut
+  sheet in a page waits up to 15 s (`LAZY_CHUNK_TIMEOUT_MS` in
+  `tests/e2e/helpers/lazy-chunk.ts`) instead of Playwright's 5 s. Under
+  `next dev` on CI every new page fetches the lazy chunk again from a dev
+  server busy with the other workers' pages; that open usually took 1.3 to
+  4.5 s and, after batch 8's timings re-packed the shards, ran past 5 s in
+  #526's merge queue run and #527's CI. The review found no product bug:
+  ⌘/ and "/" wait for the chunk and open when it lands, and production
+  serves it prebuilt.
+  Nothing to deploy.
+
 ### Changed: batch 8 lands #520, #519 and #521 on batch 7
 
 #### Changed

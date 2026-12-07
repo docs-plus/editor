@@ -103,3 +103,14 @@ export async function holdChunk(page: Page, marker: string) {
   );
   return { release, restore };
 }
+
+/**
+ * How long a test waits for UI that a lazy chunk draws the first time a
+ * page opens it (the "/" menu, the shortcut sheet). Under `next dev` on a
+ * CI runner every new page fetches the chunk again from a dev server busy
+ * with the other workers' pages: the first open usually took 1.3 to 4.5 s
+ * and, at the tail, past Playwright's 5 s. Warming the chunk once per
+ * worker wouldn't help (each test is a new browser context). A production
+ * build serves the chunks prebuilt and cached, so this is test time only.
+ */
+export const LAZY_CHUNK_TIMEOUT_MS = 15_000;
