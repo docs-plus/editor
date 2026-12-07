@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#523)
+### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 
 #### Fixed
 
@@ -31,17 +31,18 @@ since the previous tag.
   (`blockSplitOrJoined`, `blocksAround`). Another paragraph with your
   paragraph's old text no longer pulls the caret there (upstream's
   recovery matches a block by its text; an unchanged copy, found by
-  identity among every old block, is dropped, `unchangedElsewhere`), and a paste or deletion of any size before the
-  caret is mapped without a table. A remote keystroke inside your
-  paragraph costs four extra node lookups. A split or join in a
-  50,000-character paragraph costs about 0.3 ms more. On a new
-  10,000-case judge fuzz of splits, joins, pastes and cross-block
-  deletions (a third with two paragraphs of the same text), 2,443 cases
-  are fixed and 127 got worse (the identity lookup adds 5 fixed, 0 worse). Most of the worse
-  cases are a caret inside a span the collaborator deleted, or repeated
-  letters, where any of several places fits the change equally well. The
-  in-block judge is unchanged (1 fixed, 0 worse in 10,000). Upstream has
-  the same bug; the report is in
+  identity among every old block, is dropped, `unchangedElsewhere`), and a
+  paste or deletion of any size before the caret is mapped without a
+  table. A remote keystroke inside your paragraph costs four extra node
+  lookups. A split or join in a 50,000-character paragraph costs about 0.3
+  ms more. On a new 10,000-case judge fuzz of splits, joins, pastes and
+  cross-block deletions (a third with two paragraphs of the same text),
+  2,448 cases are fixed and 127 got worse. Most of the worse cases are a
+  caret inside a span the collaborator deleted, or repeated letters, where
+  any of several places fits the change equally well. The in-block judge
+  is unchanged (1 fixed, 0 worse in 10,000). Upstream has the same bug,
+  and a repeated item in your paragraph's own list can still pull the
+  caret (#529); the report is in
   `docs/upstream/y-tiptap-block-split-caret.md`.
 
 #### Deploy

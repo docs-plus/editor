@@ -41,7 +41,7 @@ The editor-chunk fence's ledger (`EDITOR_CHUNK_LEDGER_BYTES`) is 31,293 B,
 counted on the build production ships. Since #475 CI measures the fences on
 two builds: the default one and one with `deploy/production.env` applied
 (`Bundle fences (production flags)`); the default build's fence is the
-production fence less `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` (8,106 B).
+production fence less `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` (8,108 B).
 
 ### Phase 2 rows (through `v0.3.0`) and their follow-ups
 

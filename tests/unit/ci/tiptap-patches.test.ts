@@ -87,6 +87,7 @@ const MARKERS: Record<
       "if (offset > 0) tokens[offset - 1] = BLOCK_BREAK;",
       "if (lost && oldKept.has(found.node)) for (const dir of [-1, 1]) {",
       "if (recovered < 0 && expected !== null && unchangedElsewhere(newDoc, oldDoc, split.$old, expected)) expected = null;",
+      "for (let i = 0; i < oldDoc.childCount; i++) if (oldDoc.child(i) === node) return true;",
       "if (from === to || nextFrom === nextTo) {",
     ],
     // Upstream merges a block's texts on render (`mergeNextYText`, directly

@@ -136,20 +136,21 @@ steps. At 2,000 seeds per alphabet:
 
 | Letters | Cases | 3.3.1 wrong | Patch before wrong | After wrong | Fixed | Worse | Worse, outside every reading |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `a` | 2,000 | 924 | 919 | 559 | 392 | 32 | 16 |
+| `a` | 2,000 | 924 | 919 | 558 | 393 | 32 | 16 |
 | `ab` | 2,000 | 816 | 811 | 333 | 511 | 33 | 22 |
-| `aab` | 2,000 | 811 | 803 | 337 | 489 | 23 | 9 |
-| space | 2,000 | 955 | 951 | 573 | 403 | 25 | 15 |
+| `aab` | 2,000 | 811 | 803 | 334 | 492 | 23 | 9 |
+| space | 2,000 | 955 | 951 | 572 | 404 | 25 | 15 |
 | `quickbrown` | 2,000 | 805 | 785 | 151 | 648 | 14 | 11 |
-| **Total** | **10,000** | **4,311** | **4,269** | **1,953** | **2,443** | **127** | **73** |
+| **Total** | **10,000** | **4,311** | **4,269** | **1,948** | **2,448** | **127** | **73** |
 
 "Patch before" is TinyDocy's patch without this hunk. Fixed and Worse
-compare against it. Against 3.3.1 itself, 2,488 cases are fixed and 130
-are worse (76 of them outside every reading). 3.3.1's answer is outside
-every reading of the change in 3,408 cases, the earlier patch's in 3,356,
-and this hunk's in 671. Of the 3,107 documents with a copied paragraph,
-the earlier patch is wrong in 1,339 and this hunk in 650; without the
-duplicate check it was wrong in 816. The in-block judge (10,000 cases) is
+compare against it. 3.3.1's answer is outside every reading of the change
+in 3,408 cases, the earlier patch's in 3,356, and this hunk's in 666.
+Measured before the duplicate check looked blocks up by identity (which
+then fixed five more cases and made none worse): against 3.3.1 itself,
+2,488 cases were fixed and 130 worse (76 of them outside every reading),
+and of the 3,107 documents with a copied paragraph the earlier patch was
+wrong in 1,339 and this hunk in 650 (816 without any duplicate check). The in-block judge (10,000 cases) is
 unchanged: one case is fixed (a range end that Yjs lost) and none are
 worse.
 
