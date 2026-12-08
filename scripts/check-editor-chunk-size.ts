@@ -677,8 +677,15 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   work. Clean builds on `main` at 1b08ad9, then the branch: production's
  *   flags 424,463 → 424,471 B gz, default 416,354 → 416,368 B gz.
  *   31,293 + 8 = 31,301.
+ * - The `server_busy` notice (#534, the 8 MiB cap and the server's memory
+ *   budget): +61 B with production's flags, +62 B in the default build.
+ *   `DocumentNotice` gains the `server_busy` case with its English string
+ *   and the reason in its Reload set; the collab-session branch that stops
+ *   syncing on it loads with the page, outside this group. Clean builds on
+ *   `main` at 9f0973c, then the branch: production's flags 424,471 →
+ *   424,532 B gz, default 416,368 → 416,430 B gz. 31,301 + 61 = 31,362.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 31_301;
+export const EDITOR_CHUNK_LEDGER_BYTES = 31_362;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -706,13 +713,14 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * 8,091 + 17 = 8,108.
  * A repeated list item after a split (#529): P 8 − D 14 = −6 B.
  * 8,108 − 6 = 8,102.
+ * The `server_busy` notice (#534): P 61 − D 62 = −1 B. 8,102 − 1 = 8,101.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_102;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_101;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {

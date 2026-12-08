@@ -51,6 +51,12 @@ since the previous tag.
   tab multiplexes every document on one socket.
 - **Only an Auth frame stops a new socket's auth timer.** Any complete
   frame used to, so a socket could clear it with one junk frame.
+- **Bundle ledger:** +61 B gz on the editor chunk group with production's
+  flags, +62 B in the default build (the `server_busy` notice in
+  `DocumentNotice`). Clean builds on `main` at 9f0973c, then the branch:
+  production's flags 424,471 → 424,532 B, default 416,368 → 416,430 B.
+  `EDITOR_CHUNK_LEDGER_BYTES` 31,301 → 31,362;
+  `EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,102 → 8,101.
 
 #### Measured
 
