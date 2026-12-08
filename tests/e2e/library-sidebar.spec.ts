@@ -332,6 +332,26 @@ test.describe("keyboard checklist (plan §5.6, UX §8.3)", () => {
     await expect(page.getByTestId("doc-title")).toHaveValue("zebra crossing");
   });
 
+  test("a key pressed in the frame after Quick Open closes keeps its focus", async ({
+    page,
+  }) => {
+    // A loaded phone: every animation frame comes about 150 ms late, so the
+    // type-ahead lands before the library's frame-late focus return runs.
+    await page.addInitScript(() => {
+      window.requestAnimationFrame = (callback) =>
+        window.setTimeout(() => callback(performance.now()), 150);
+      window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+    });
+    await page.goto("/");
+    await f6ToSidebar(page);
+    expect(await activeKey(page)).toBe("folder:f-archive");
+    await openQuickOpen(page);
+    await page.keyboard.press("Escape");
+    // Straight away, with no wait for the dialog to go: Work, not Archive.
+    await typeTo(page, "work", "folder:f-work");
+    expect(await activeKey(page)).toBe("folder:f-work");
+  });
+
   test("SR1: Quick Open operators become chips, tag: autocompletes, tags and Trash show in rows", async ({
     page,
   }) => {
