@@ -9,6 +9,29 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a key pressed as a library dialog closes keeps its focus (#544)
+
+#### Fixed
+
+- **The library took focus back a frame after Quick Open, Move to… or a
+  row's menu closed**: `focusSoon` in
+  `components/library/library-context.tsx` focused the old row on the next
+  animation frame, even though Base UI had already returned focus. A key
+  pressed in that frame (type-ahead or an arrow in the tree) was undone. On
+  a loaded phone a frame can take 100 ms or more, and a CI run caught it
+  with Work selected and Archive focused. It now focuses only when focus
+  went nowhere (the body): a press outside on a browser where Base UI
+  skips the return (Chrome on Android), or a return that failed. A new
+  test in `library-sidebar.spec.ts` slows every frame to 450 ms and types
+  straight after Esc; the axe test drops the frame wait #541 gave it.
+- **Bundle ledger:** +19 B gz on the library chunk group (production's
+  flags, 123,278 → 123,297 B); `LIBRARY_CHUNK_LEDGER_BYTES` 102,135 →
+  102,154. Editor chunk unchanged.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: the Linked-from row-cap unit test inserts its links in one commit (#542)
 
 #### Fixed
