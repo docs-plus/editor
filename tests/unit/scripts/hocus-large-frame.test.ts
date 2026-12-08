@@ -79,6 +79,8 @@ describe("hocus-server frames at production's document cap", () => {
     const name = crypto.randomUUID();
     const writer = await connect(server, name);
 
+    // A fixed 5-byte client id: a random one under 2^28 encodes shorter and misses the size window.
+    writer.document.clientID = 2 ** 31;
     writer.document.transact(() => {
       const fragment = writer.document.getXmlFragment("default");
       fragment.insert(
