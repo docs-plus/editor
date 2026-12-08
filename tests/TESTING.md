@@ -1007,8 +1007,9 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
 | Playwright (Chromium) | the required check: merges the blob reports (`bun playwright merge-reports --reporter=github,html`), then passes only if every shard and both perf jobs passed, or they were skipped for a draft or docs-only pull request |
 
 - **Required checks:** the `main` ruleset requires `Lint, typecheck, unit
-  tests, build` and `Playwright (Chromium)`; keep both names, and every
-  shard and perf job behind the second. `tests/unit/ci/ci-workflow.test.ts`
+  tests, build`, `Playwright (Chromium)`, `Bundle fences (production flags)`
+  and `Desktop shell (gate)` (from `desktop-shell.yml`); keep these names,
+  and every shard and perf job behind `Playwright (Chromium)`. `tests/unit/ci/ci-workflow.test.ts`
   checks the job names, the shards, the gate's `needs` and runs the docs-only
   and verdict scripts. Merge queue setup: `docs/operations/deploy-runbook.md`.
 - **Draft pull requests:** while a pull request is a draft, `Changed files`

@@ -17,7 +17,9 @@ since the previous tag.
   `Bundle fences (production flags)` to the `Protect main` ruleset on
   2026-12-08, so editor-chunk growth with production's flags on can't merge
   without a ledger line. The deploy runbook, `tests/TESTING.md` and
-  `AGENTS.md` now say so.
+  `AGENTS.md` now say so, as does the `ci.yml` header comment.
+
+Nothing to deploy.
 
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 
