@@ -28,7 +28,8 @@ function closeCodeWithin(
       socket.close();
       resolve(null);
     }, waitMs);
-    socket.onopen = () => socket.send(frame);
+    // A copy: `send` takes an ArrayBuffer-backed view, lib0's may not be.
+    socket.onopen = () => socket.send(new Uint8Array(frame));
     socket.onclose = (event) => {
       clearTimeout(timer);
       resolve(event.code);
