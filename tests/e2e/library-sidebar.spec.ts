@@ -335,11 +335,12 @@ test.describe("keyboard checklist (plan §5.6, UX §8.3)", () => {
   test("a key pressed in the frame after Quick Open closes keeps its focus", async ({
     page,
   }) => {
-    // A loaded phone: every animation frame comes about 150 ms late, so the
-    // type-ahead lands before the library's frame-late focus return runs.
+    // A loaded phone: every animation frame comes 450 ms late, so the
+    // type-ahead lands before the library's frame-late focus return runs,
+    // and `typeTo`'s 650 ms pause puts the last check after that frame.
     await page.addInitScript(() => {
       window.requestAnimationFrame = (callback) =>
-        window.setTimeout(() => callback(performance.now()), 150);
+        window.setTimeout(() => callback(performance.now()), 450);
       window.cancelAnimationFrame = (id) => window.clearTimeout(id);
     });
     await page.goto("/");

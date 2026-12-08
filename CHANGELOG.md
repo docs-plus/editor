@@ -20,9 +20,10 @@ since the previous tag.
   pressed in that frame (type-ahead or an arrow in the tree) was undone. On
   a loaded phone a frame can take 100 ms or more, and a CI run caught it
   with Work selected and Archive focused (#541 made that test wait). It now
-  focuses only when focus went nowhere (the body), for example after a
-  press outside a menu. A new test in `library-sidebar.spec.ts` slows every
-  frame to 150 ms and types straight after Esc.
+  focuses only when focus went nowhere (the body): a press outside on a
+  browser where Base UI skips the return (Chrome on Android), or a return
+  that failed. A new test in `library-sidebar.spec.ts` slows every frame
+  to 450 ms and types straight after Esc.
 - **Bundle:** +19 B gz on the library chunk group (production's flags,
   123,278 → 123,297 B); `LIBRARY_CHUNK_LEDGER_BYTES` 102,135 → 102,154.
 
