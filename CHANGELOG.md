@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a key pressed as a library dialog closes keeps its focus (#544)
+
+#### Fixed
+
+- **The library took focus back a frame after Quick Open, Move to… or a
+  row's menu closed**: `focusSoon` in
+  `components/library/library-context.tsx` focused the old row on the next
+  animation frame, even though Base UI had already returned focus. A key
+  pressed in that frame (type-ahead or an arrow in the tree) was undone. On
+  a loaded phone a frame can take 100 ms or more, and a CI run caught it
+  with Work selected and Archive focused (#541 made that test wait). It now
+  focuses only when focus went nowhere (the body), for example after a
+  press outside a menu. A new test in `library-sidebar.spec.ts` slows every
+  frame to 150 ms and types straight after Esc.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Changed: every e2e first open of the palette waits for its chunks (#538)
 
 #### Changed
