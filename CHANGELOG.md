@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: the RTL palette test waits for the palette's first open (#537)
+
+#### Changed
+
+- **`rtl-interface-text.spec.ts` waited only 5 s for the palette**: a first
+  open loads the palette's lazy chunk, which can take over 5 s on a busy CI
+  dev server, and it failed both tries in #531's merge-queue run. It now
+  uses `paletteFocus` (15 s) like every other palette first open. Batch 9
+  also merges #530, #531, #532 and #533.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: the iPhone nightly's print test no longer times out (#531)
 
 #### Fixed
