@@ -32,11 +32,22 @@ const FRAME_KEYS = [
   "MAX_TABS_DOC_SIZE_BYTES",
   "HOCUS_MAX_PAYLOAD_BYTES",
   "HOCUS_BACKPRESSURE_LIMIT_BYTES",
+  "HOCUS_MAX_LOADED_DOC_BYTES",
 ] as const;
+
+/** The process's own values, put back after each test. */
+const savedEnv = new Map(FRAME_KEYS.map((key) => [key, process.env[key]]));
+
+function restoreEnv(): void {
+  for (const [key, value] of savedEnv) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
 
 type GuardrailConfig = typeof import("@/lib/security/guardrail-config");
 
-/** `guardrail-config` as Hocus reads it under `env`. */
+/** `guardrail-config` as Hocus reads it under `env` (and none of the rest). */
 async function configUnder(
   env: Partial<Record<(typeof FRAME_KEYS)[number], string>>,
 ): Promise<GuardrailConfig> {
@@ -47,7 +58,7 @@ async function configUnder(
 
 describe("production document size cap", () => {
   afterEach(() => {
-    for (const key of FRAME_KEYS) delete process.env[key];
+    restoreEnv();
     resetModules();
   });
 
@@ -67,6 +78,27 @@ describe("production document size cap", () => {
       PRODUCTION_CAP,
     );
     expect(PRODUCTION_DOC_CAP_BYTES).toBe(PRODUCTION_CAP);
+  });
+
+  it("sets a memory budget of 32 MiB, room for four documents at the cap", async () => {
+    expect(hocusEnv.HOCUS_MAX_LOADED_DOC_BYTES).toBe("33554432");
+    const config = await configUnder({
+      MAX_DOC_SIZE_BYTES: String(PRODUCTION_CAP),
+      HOCUS_MAX_LOADED_DOC_BYTES: String(hocusEnv.HOCUS_MAX_LOADED_DOC_BYTES),
+    });
+    expect(config.HOCUS_MAX_LOADED_DOC_BYTES).toBe(4 * PRODUCTION_CAP);
+    // Consistent: no startup warning.
+    expect(
+      config.sizeConfigWarnings({
+        largestDocCapBytes: config.LARGEST_DOC_CAP_BYTES,
+        maxPayloadBytes: config.HOCUS_MAX_PAYLOAD_BYTES,
+        maxLoadedBytes: config.HOCUS_MAX_LOADED_DOC_BYTES,
+      }),
+    ).toEqual([]);
+  });
+
+  it("allows 12 sockets per IP", () => {
+    expect(hocusEnv.WS_SOCKETS_PER_IP).toBe("12");
   });
 
   it("leaves the frame and outbound buffer caps to their defaults", () => {
@@ -90,7 +122,7 @@ describe("production document size cap", () => {
 
 describe("frame and outbound buffer cap defaults", () => {
   afterEach(() => {
-    for (const key of FRAME_KEYS) delete process.env[key];
+    restoreEnv();
     resetModules();
   });
 
@@ -113,6 +145,30 @@ describe("frame and outbound buffer cap defaults", () => {
     });
     expect(config.HOCUS_MAX_PAYLOAD_BYTES).toBe(2_097_152);
     expect(config.HOCUS_BACKPRESSURE_LIMIT_BYTES).toBe(8_388_608);
+  });
+
+  it("has no memory budget by default", async () => {
+    const config = await configUnder({});
+    expect(config.HOCUS_MAX_LOADED_DOC_BYTES).toBe(0);
+  });
+
+  it("warns at startup when a frame or the budget can't hold a document at its cap", async () => {
+    const config = await configUnder({});
+    const warnings = config.sizeConfigWarnings({
+      largestDocCapBytes: 8_388_608,
+      maxPayloadBytes: 4_194_304,
+      maxLoadedBytes: 1_000_000,
+    });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("HOCUS_MAX_PAYLOAD_BYTES");
+    expect(warnings[1]).toContain("HOCUS_MAX_LOADED_DOC_BYTES");
+    expect(
+      config.sizeConfigWarnings({
+        largestDocCapBytes: 8_388_608,
+        maxPayloadBytes: 8_454_144,
+        maxLoadedBytes: 0,
+      }),
+    ).toEqual([]);
   });
 
   it("give way to explicit values, the buffer following the frame cap", async () => {

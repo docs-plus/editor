@@ -119,6 +119,25 @@ module.exports = {
         // and HOCUS_BACKPRESSURE_LIMIT_BYTES default from it), so a client
         // can send or receive a whole document in one frame.
         MAX_DOC_SIZE_BYTES: "8388608",
+        // The memory budget: every loaded document together holds at most
+        // 32 MiB encoded (stored plus pending). Past it, loading another
+        // document and edits that add content are refused with
+        // `server_busy` (deletions pass; the tab list and Playground are
+        // outside it). Hocus spends about 60x a document's encoded size on
+        // ordinary text and about 130x on a hostile shape, so 32 MiB is
+        // about 2-4 GiB of RSS at worst. A tunable: size it to the host's
+        // free RAM, and lower it if Hocus grows too large
+        // (docs/operations/abuse-guardrails-runbook.md).
+        HOCUS_MAX_LOADED_DOC_BYTES: "33554432",
+        // Sockets per IP, counted at upgrade before any auth (default 3x
+        // WS_CONNECTION_LIMIT, 30). Bun holds a whole frame, up to the
+        // frame cap (8.06 MiB), before Hocus sees it, so each socket can
+        // pin one. A browser tab multiplexes every document on one socket;
+        // each /s/ page and each desktop window with a live document opens
+        // one more. 12 covers a person with many tabs, while the connection
+        // limits (10 sandbox and 10 share documents per IP) bound what they
+        // can open anyway.
+        WS_SOCKETS_PER_IP: "12",
         // Rewrites stored legacy highlight colours to tokens on load. Safe
         // since release N tabs are gone (on in production from 2026-11-15).
         HOCUS_REWRITE_LEGACY_HIGHLIGHTS: "1",
