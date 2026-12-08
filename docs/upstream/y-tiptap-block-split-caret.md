@@ -103,8 +103,9 @@ Upstream's recovery matches a block by its text and that text's
 occurrence, so with another paragraph holding the caret block's old text
 (`quickbrown` / `middle` / `quickbrown`), it finds that paragraph once the
 caret's block is split or joined, and the caret jumps there. It recurses
-into the caret's list the same way, so in a list `quickbrown` /
-`middle` / `quickbrown` it finds the other item (#529). A moved block is
+into the caret's list or quote the same way, so in a list `quickbrown` /
+`middle` / `quickbrown` it finds the other item after a split or join
+(#529). A moved block is
 always a new node (its Yjs type is new), so a text block the recovery
 finds outside the run that is the same node object in both documents (any
 of the old document's other text blocks at any depth, looked up by
@@ -112,8 +113,10 @@ identity, since one update can add or remove blocks on both sides of it)
 is only a duplicate. The check compares the text block itself, not its
 top-level block: a split list item makes its list a new node too. That
 match is dropped (`unchangedElsewhere`), and the edit mapping decides.
-Walking the old document's text blocks runs only when the recovery found
-a block outside the run.
+Walking the old document's text blocks (one `descendants` walk, which
+skips text blocks' children but can't stop early) runs only when the
+recovery found a block outside the run, after upstream's lookup already
+read every block's text.
 
 A remote keystroke in the caret's own block keeps its neighbours. It costs
 four neighbour lookups and nothing more. A split or join reads both runs'
@@ -184,6 +187,10 @@ lookup gives the same answers there.
   caret's block into another block's text and kept the copy unchanged in
   the caret's place: the unchanged copy is dropped as a duplicate, so the
   edit mapping can pick the rewritten block (1 case in the 3,107 above).
+- **A block present twice as the same node object** (a copy-drag inserts
+  a slice that reuses the node) defeats the identity check, as it did
+  #527's: by identity the copy is the caret's own old block, so a match
+  there isn't dropped and the caret can jump to it. Not fixed here.
 - **Cost.** In a 50,000-character paragraph, a split or join costs about
   0.3 ms more per remote change (two linear passes over both runs). A
   remote keystroke costs the same as before.
@@ -198,7 +205,8 @@ TinyDocy ships this in its `bun patch` of 3.3.1:
   three paragraphs (and empty ones), Backspace and Delete joins, and a
   deletion across blocks. A split list item with another item, a nested
   item or an item of another list holding its text keeps the caret in
-  its own item (#529).
+  its own item (#529), and so do a split quoted paragraph and a list
+  item joined to the one before by a deletion across them.
 - The judge fuzz above runs over five alphabets.
 - A Playwright test covers two browser windows
   (`tests/e2e/remote-block-split-caret.spec.ts`).

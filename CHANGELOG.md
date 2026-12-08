@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: a repeated list item no longer pulls your caret after a collaborator splits your item (#529)
+### Fixed: a repeated list item or quoted paragraph no longer pulls your caret after a collaborator splits or joins your block (#529)
 
 #### Fixed
 
@@ -19,9 +19,11 @@ since the previous tag.
   in the first item, a collaborator's Enter after `qu` made your `!` land
   in the last item (`qu` / `ickbrown` / `middle` / `quickbr!own`). It now
   stays in your item (`qu` / `ickbr!own` / `middle` / `quickbrown`), also
-  in a nested list. Upstream's recovery matches a block by its text and
-  recurses into lists, and #527's duplicate check compared top-level
-  blocks by identity, but the split makes the whole list a new node. The
+  in a nested list, in a blockquote's paragraphs, and when a deletion
+  across two items joins yours to the one before. Upstream's recovery
+  matches a block by its text and recurses into lists and quotes, and
+  #527's duplicate check compared top-level blocks by identity, but the
+  split or join makes the whole list or quote a new node. The
   y-tiptap patch's `unchangedElsewhere` now compares the text block the
   recovery found with the old document's text blocks at any depth (one
   walk, only when the edit mapping found nothing), so an unchanged item

@@ -484,9 +484,9 @@ index c0c4c65b0e1f3a6b4e44e021ccbd81bce0f9ab7d..f1b83b6a2253e8836273dbf930da6075
 + * block too, and every block around a changed one, such as a list whose
 + * item was split), so this text block is unchanged and only has the old
 + * block's text: another paragraph or list item with the same text (#529).
-+ * Looked up by identity among all old text blocks, since one update can
-+ * add or remove blocks on both sides of it; this runs only after
-+ * upstream's lookup read every block's text.
++ * Looked up by identity among all old text blocks (one update can add or
++ * remove blocks on both sides of it) in one walk that can't stop early;
++ * this runs only after upstream's lookup read every block's text.
 + */
 +const unchangedElsewhere = (newDoc, oldDoc, $old, pos) => {
 +	const node = newDoc.resolve(pos).parent;
@@ -1390,9 +1390,9 @@ index 186b363b7d87eb2e935882ca3b72919378df1041..575e7b151d999f4f780262c4528cb296
 + * block too, and every block around a changed one, such as a list whose
 + * item was split), so this text block is unchanged and only has the old
 + * block's text: another paragraph or list item with the same text (#529).
-+ * Looked up by identity among all old text blocks, since one update can
-+ * add or remove blocks on both sides of it; this runs only after
-+ * upstream's lookup read every block's text.
++ * Looked up by identity among all old text blocks (one update can add or
++ * remove blocks on both sides of it) in one walk that can't stop early;
++ * this runs only after upstream's lookup read every block's text.
 + */
 +const unchangedElsewhere = (newDoc, oldDoc, $old, pos) => {
 +	const node = newDoc.resolve(pos).parent;
