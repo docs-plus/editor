@@ -1004,7 +1004,7 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
 | Playwright shard 1/4 … 4/4 | `make dev`, a warm-up request per page, the library harness (`tests/harness/library/serve.ts`), then `bun scripts/e2e-shards.ts plan N/4` and `CI= bun playwright test --project=chromium --project=library --test-list=<shard files> --retries=1` with a blob report |
 | Playwright perf (typing budget), Playwright perf (features) | the same servers, each on a runner of its own, then `CI= bun playwright test --project=perf --no-deps --retries=1` (one worker): `performance.spec.ts` and `toolbar-perf.spec.ts` with `--test-list`, and every other perf spec with `--test-list-invert` of the same list, so a new perf spec lands in features |
 | Desktop renderer (export and local) | not required: `bun run build:desktop`, the `desktop` project on the served export, then the `local` project over the dev bridge (`next dev` on port 3926, no retries) |
-| Playwright (Chromium) | the required check: merges the blob reports (`bun playwright merge-reports --reporter=github,html`), then passes only if every shard and both perf jobs passed, or they were skipped for a draft or docs-only pull request |
+| Playwright (Chromium) | a required check: merges the blob reports (`bun playwright merge-reports --reporter=github,html`), then passes only if every shard and both perf jobs passed, or they were skipped for a draft or docs-only pull request |
 
 - **Required checks:** the `main` ruleset requires `Lint, typecheck, unit
   tests, build`, `Playwright (Chromium)`, `Bundle fences (production flags)`

@@ -19,7 +19,9 @@ since the previous tag.
   without a ledger line. The deploy runbook, `tests/TESTING.md` and
   `AGENTS.md` now say so, as does the `ci.yml` header comment.
 
-Nothing to deploy.
+#### Deploy
+
+- Nothing to deploy.
 
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 

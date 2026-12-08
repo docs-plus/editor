@@ -296,7 +296,7 @@ must not change:
 | `Bundle fences (production flags)` | `fences` | a production build with `deploy/production.env` applied as `deploy.sh` applies it, then the editor and library chunk fences and the desktop-only code check on that build (#475); runs on every event, drafts and docs-only changes included; required since 2026-12-08 (owner decision), so flag-on growth can't merge unrecorded |
 
 The desktop shell workflow (`.github/workflows/desktop-shell.yml`) adds a
-third check for the ruleset:
+fourth check for the ruleset:
 
 | Check | Job | What it covers |
 | --- | --- | --- |
@@ -336,7 +336,7 @@ pull requests ahead of it, and merges only what passed. CI already runs on
 3. Save, then merge pull requests with **Merge when ready** (or
    `gh pr merge <n> --auto --merge`) instead of the merge button.
 
-Draft pull requests run the checks job only: `Playwright (Chromium)` passes
+Draft pull requests run the checks and fences jobs only: `Playwright (Chromium)` passes
 on a draft with a notice, and marking it ready for review starts the full
 run. Agent sessions open their pull requests as drafts and mark them ready
 when they are; a draft cannot enter the merge queue. The merge queue and
