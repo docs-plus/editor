@@ -765,10 +765,10 @@ test.describe("accessibility", () => {
       await expect(page.getByRole("option").first()).toBeVisible();
       expect((await scan()).violations).toEqual([]);
       await page.keyboard.press("Escape");
-      // Two things give the row focus back: the dialog as it closes, and
-      // `focusSoon` a frame later. Type before both have run and the later
-      // one takes focus back from the row the type-ahead reached (CI kept
-      // Archive focused with Work selected).
+      // The dialog unmounts on Esc and gives the row focus back at once;
+      // `focusSoon` focuses the row again a frame later and would undo a
+      // type-ahead that ran first (CI: Work selected, Archive focused).
+      // Wait past that frame.
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await page.evaluate(
         () =>

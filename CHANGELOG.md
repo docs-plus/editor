@@ -16,15 +16,16 @@ since the previous tag.
 - **Tests:** "axe finds nothing in the sidebar, Quick Open and Move to…"
   (`library-sidebar.spec.ts`) now waits, after Esc closes Quick Open, for
   the dialog to leave and two animation frames before it types "work" to
-  reach the Work folder. Two things give the row focus back as Quick Open
-  closes: the dialog itself, and `focusSoon` (`library-context.tsx`) a
-  frame later. In a merge-queue run the type-ahead reached Work first and
-  the later one moved focus back to Archive, so the test failed both tries
-  (Work selected, Archive focused). No product code changes.
+  reach the Work folder. Quick Open's dialog gives the row focus back as
+  it unmounts, and `focusSoon` (`library-context.tsx`) focuses it again a
+  frame later. In a merge-queue run that frame came late: the type-ahead
+  had reached Work and `focusSoon` moved focus back to Archive, so the
+  test failed both tries (Work selected, Archive focused). No product code
+  changes.
 
 #### Deploy
 
-- Nothing to do.
+- Nothing to deploy.
 
 ### Changed: every e2e first open of the palette waits for its chunks (#538)
 
