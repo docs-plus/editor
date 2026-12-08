@@ -4,6 +4,7 @@ import type {
   beforeHandleAwarenessPayload,
   beforeHandleMessagePayload,
   Extension,
+  Hocuspocus,
   onChangePayload,
   onLoadDocumentPayload,
 } from "@hocuspocus/server";
@@ -694,6 +695,8 @@ export class DocumentGuard implements Extension {
   private loadedBytes = 0;
   /** Stored bytes held for documents still loading (the memory budget). */
   private readonly loading = new Map<Y.Doc, number>();
+  /** Which documents Hocuspocus holds, from the first load's payload. */
+  private instance?: Pick<Hocuspocus, "documents" | "loadingDocuments">;
   private readonly repairTimers = new Map<
     string,
     ReturnType<typeof setTimeout>
@@ -763,6 +766,17 @@ export class DocumentGuard implements Extension {
 
   /** Every loaded document's bytes, plus what loading ones hold. */
   heldBytes(): number {
+    const instance = this.instance;
+    if (instance)
+      for (const documentName of this.sizes.keys()) {
+        // A later extension's `afterLoadDocument` threw: Hocuspocus dropped
+        // the document without unloading it, so no hook gives its bytes back.
+        if (
+          !instance.documents.has(documentName) &&
+          !instance.loadingDocuments.has(documentName)
+        )
+          this.forgetSize(documentName);
+      }
     let held = this.loadedBytes;
     for (const [document, bytes] of this.loading) {
       // Hocuspocus destroys a document whose load failed, and runs no
@@ -789,8 +803,10 @@ export class DocumentGuard implements Extension {
   async onLoadDocument({
     document,
     documentName,
+    instance,
     requestHeaders,
   }: onLoadDocumentPayload): Promise<void> {
+    this.instance ??= instance;
     const budget = this.options.maxLoadedBytes ?? 0;
     if (budget <= 0) return;
     const incoming = this.options.storedBytes?.(documentName) ?? 0;
@@ -812,44 +828,52 @@ export class DocumentGuard implements Extension {
     document,
     documentName,
   }: afterLoadDocumentPayload): Promise<void> {
-    // Who wrote each client's last clocks, for the overlap check (#421).
-    watchWriters(document);
-    // Every kind: a map entry anywhere can be split (#378 fuzz).
-    watchMapEntrySplits(document, (removed, origin) =>
-      this.splitLogs.record(documentName, { removed, ...senderIp(origin) }),
-    );
-    // Every kind, from the stored state on: a pending delete over clocks
-    // nobody has sent would delete them as they're written (#413).
-    const trimmed = trimPendingDeletes(document);
-    if (trimmed > 0)
-      this.trimLogs.record(documentName, { phase: "load", trimmed });
-    watchPendingDeletes(document, (dropped, origin) =>
-      this.trimLogs.record(documentName, {
-        phase: "update",
-        trimmed: dropped,
-        ...senderIp(origin),
-      }),
-    );
-    if (isTabsDocumentId(documentName)) {
-      const removed = repairTabsArray(
-        document.getArray("tabs"),
-        this.options.isDeletedDocument,
+    try {
+      // Who wrote each client's last clocks, for the overlap check (#421).
+      watchWriters(document);
+      // Every kind: a map entry anywhere can be split (#378 fuzz).
+      watchMapEntrySplits(document, (removed, origin) =>
+        this.splitLogs.record(documentName, { removed, ...senderIp(origin) }),
       );
-      if (removed > 0) {
-        logAbuseEvent("tabs_doc_repaired", { documentName, removed });
+      // Every kind, from the stored state on: a pending delete over clocks
+      // nobody has sent would delete them as they're written (#413).
+      const trimmed = trimPendingDeletes(document);
+      if (trimmed > 0)
+        this.trimLogs.record(documentName, { phase: "load", trimmed });
+      watchPendingDeletes(document, (dropped, origin) =>
+        this.trimLogs.record(documentName, {
+          phase: "update",
+          trimmed: dropped,
+          ...senderIp(origin),
+        }),
+      );
+      if (isTabsDocumentId(documentName)) {
+        const removed = repairTabsArray(
+          document.getArray("tabs"),
+          this.options.isDeletedDocument,
+        );
+        if (removed > 0) {
+          logAbuseEvent("tabs_doc_repaired", { documentName, removed });
+        }
+      } else {
+        // Before any client syncs: a stored document poisoned before this
+        // release could not be mounted by anyone.
+        logRootSweep(documentName, "load", sweepEditorRoot(document));
+        watchEditorRoot(document, (sweep, origin) =>
+          this.logUpdateSweep(documentName, sweep, origin),
+        );
       }
-    } else {
-      // Before any client syncs: a stored document poisoned before this
-      // release could not be mounted by anyone.
-      logRootSweep(documentName, "load", sweepEditorRoot(document));
-      watchEditorRoot(document, (sweep, origin) =>
-        this.logUpdateSweep(documentName, sweep, origin),
+      if (allowedRootsFor(documentName).has(COMMENTS_ROOT))
+        this.loadComments(documentName, document);
+      this.recordStored(
+        documentName,
+        Y.encodeStateAsUpdate(document).byteLength,
       );
+    } finally {
+      // Hocuspocus drops a document whose `afterLoadDocument` threw without
+      // destroying it, so the reservation would hold its bytes and the doc.
+      this.loading.delete(document);
     }
-    if (allowedRootsFor(documentName).has(COMMENTS_ROOT))
-      this.loadComments(documentName, document);
-    this.loading.delete(document);
-    this.recordStored(documentName, Y.encodeStateAsUpdate(document).byteLength);
   }
 
   /**

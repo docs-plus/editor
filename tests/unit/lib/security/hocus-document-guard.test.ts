@@ -973,6 +973,101 @@ describe("memory budget (HOCUS_MAX_LOADED_DOC_BYTES)", () => {
     }
   });
 
+  /** What the guard reads of Hocuspocus: the loaded and loading names. */
+  const hocuspocus = () => ({
+    documents: new Map<string, unknown>(),
+    loadingDocuments: new Map<string, unknown>(),
+  });
+  type Instance = ReturnType<typeof hocuspocus>;
+  /** Hocuspocus's load: `onLoadDocument`, then `afterLoadDocument`. */
+  const loadIn = async (
+    guard: Guard,
+    instance: Instance,
+    documentName: string,
+    document: Y.Doc,
+  ) => {
+    instance.loadingDocuments.set(documentName, document);
+    try {
+      const payload = {
+        instance,
+        document,
+        documentName,
+        requestHeaders: new Headers(),
+      } as unknown as Parameters<Guard["onLoadDocument"]>[0];
+      await guard.onLoadDocument(payload);
+      await guard.afterLoadDocument(payload);
+      instance.documents.set(documentName, document);
+    } finally {
+      instance.loadingDocuments.delete(documentName);
+    }
+  };
+  const withText = (length: number) => {
+    const document = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("x".repeat(length))]);
+    document.getXmlFragment("default").insert(0, [paragraph]);
+    return document;
+  };
+
+  it("holds nothing for a document whose afterLoadDocument threw in the guard", async () => {
+    const warn = quiet();
+    try {
+      const guard = guardWith({ broken: 600, next: 900 });
+      const instance = hocuspocus();
+      const broken = withText(10);
+      spyOn(broken, "getXmlFragment").mockImplementation(() => {
+        throw new Error("sweep failed");
+      });
+      // Hocuspocus drops the document without destroying it.
+      await expect(loadIn(guard, instance, "broken", broken)).rejects.toThrow(
+        "sweep failed",
+      );
+      expect(broken.isDestroyed).toBe(false);
+      expect(guard.heldBytes()).toBe(0);
+      // The budget recovers: a load that needs its 600 bytes passes.
+      await expect(
+        loadIn(guard, instance, "next", new Y.Doc()),
+      ).resolves.toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("holds nothing for a document whose later afterLoadDocument threw", async () => {
+    const warn = quiet();
+    try {
+      const guard = guardWith({ kept: 50, next: 900 });
+      const instance = hocuspocus();
+      const kept = new Y.Doc();
+      await loadIn(guard, instance, "kept", kept);
+      const keptBytes = Y.encodeStateAsUpdate(kept).byteLength;
+      const broken = withText(600);
+      instance.loadingDocuments.set("broken", broken);
+      await guard.onLoadDocument({
+        instance,
+        document: broken,
+        documentName: "broken",
+        requestHeaders: new Headers(),
+      } as unknown as Parameters<Guard["onLoadDocument"]>[0]);
+      // The guard's hook ran; the next extension's throws, so Hocuspocus
+      // drops the document: never in `documents`, no unload hook.
+      await guard.afterLoadDocument({
+        instance,
+        document: broken,
+        documentName: "broken",
+      } as unknown as Parameters<Guard["afterLoadDocument"]>[0]);
+      expect(guard.heldBytes()).toBeGreaterThan(600);
+      instance.loadingDocuments.delete("broken");
+      // Only the document still loaded counts.
+      expect(guard.heldBytes()).toBe(keptBytes);
+      await expect(
+        loadIn(guard, instance, "next", new Y.Doc()),
+      ).resolves.toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("is off at 0: nothing is refused", async () => {
     const guard = guardWith({ big: 10 * BUDGET }, 0);
     guard.recordStored("other", 10 * BUDGET);
