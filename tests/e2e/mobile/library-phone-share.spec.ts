@@ -341,10 +341,14 @@ test.describe("Print on a phone", () => {
     await stubShare(page, { can: true });
     await openLibrary(page);
     await newDocument(page, "Long");
-    for (let line = 1; line <= 45; line++) {
-      await page.keyboard.press("Enter");
-      await page.keyboard.type(`Line ${line} of a long document.`);
-    }
+    // One type call ("\n" presses Enter), not 90 actions: the nightly
+    // records a trace, which snapshots the page after every action, and on
+    // its WebKit runner that pushed this test past its 30 s timeout.
+    const lines = Array.from(
+      { length: 45 },
+      (_, i) => `\nLine ${i + 1} of a long document.`,
+    );
+    await page.keyboard.type(lines.join(""));
     await expect(editor(page)).toContainText("Line 45 of a long document.");
     await page.emulateMedia({ media: "print" });
     // No header, phone bar, sidebar or pill: the document only.

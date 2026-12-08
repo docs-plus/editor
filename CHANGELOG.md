@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the iPhone nightly's print test no longer times out (#PRNUM)
+
+#### Fixed
+
+- **`Print on a phone` timed out on the nightly's Mobile WebKit job**: it
+  typed 45 lines as 90 separate actions, and the nightly records a trace,
+  which snapshots the page after each one. On the WebKit runner that took
+  it past 30 s on both nightly runs and a re-run of v0.4.0. It now types
+  the lines in one action. Typing itself is no slower: the same commits
+  type as fast as before on Linux and Mac WebKit and in the PR shards.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 
 #### Fixed
