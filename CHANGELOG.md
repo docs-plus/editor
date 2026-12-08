@@ -96,9 +96,11 @@ manual, but:
   shares (`MAX_TOTAL_SHARES`) at 8 MiB each, the database can reach about
   32 GiB, up from 8 GiB, and the purge's backups copy it: a dated
   `VACUUM INTO` copy each day kept 14 days, plus `db-first.sqlite` kept
-  forever. A purge writes the new copy before it deletes the oldest, so
-  at its peak the disk holds the live database and 15 dated copies: about
-  16 × 32 GiB ≈ 512 GiB at worst, plus `db-first.sqlite`.
+  forever. A purge writes the new copy before it deletes the oldest, and
+  a 14-day-old copy survives when the run 14 days earlier started later in
+  the day, so at its peak the disk holds the live database and up to 16
+  dated copies: about 17 × 32 GiB ≈ 544 GiB at worst, plus
+  `db-first.sqlite`.
 - **Check free disk on the host before deploying**, against that worst
   case.
 

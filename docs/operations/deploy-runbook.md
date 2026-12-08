@@ -261,12 +261,14 @@ run or connection). The sweep's `skippedDeletes` counts the same for images.
     once the snapshot is no longer needed, delete it by hand. Runs never
     write it again (#460): a deleted `db-first.sqlite` stays deleted, so no
     permanent copy ever holds shared documents. The privacy page says so.
-  - Check there is room for about 16 copies of `db.sqlite` (the first, 14
-    daily, and the one being written) next to the live database. With the
-    8 MiB document cap (#534), 2,000 documents and 2,000 shares can make
-    the database about 32 GiB, so a purge's peak is the live database and
-    15 dated copies, about 16 × 32 GiB ≈ 512 GiB, plus `db-first.sqlite`
-    (small: written before shares existed).
+  - Check there is room for about 17 copies of `db.sqlite` next to the
+    live database: the first, up to 15 daily (a 14-day-old copy survives
+    when the run 14 days earlier started later in the day), and the one
+    being written. With the 8 MiB document cap (#534), 2,000 documents and
+    2,000 shares can make the database about 32 GiB, so a purge's peak is
+    the live database and up to 16 dated copies, about 17 × 32 GiB ≈
+    544 GiB, plus `db-first.sqlite` (small: written before shares
+    existed).
 - **Restore** a document from a backup by copying its `documents` row back
   and deleting its `document_tombstones` row, with Hocus stopped. Restoring
   the whole file loses every edit made since the backup.
