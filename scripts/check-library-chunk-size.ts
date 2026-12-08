@@ -200,8 +200,12 @@ export const LIBRARY_CHUNK_BASELINE_BYTES = 21_144;
  *   B. 102,129 + 2 = 102,131. In batch 8 on batch 7 (with #519 and #521,
  *   which add 0 B alone) clean builds measure 123,276 → 123,279 B (+3 B).
  *   102,132 + 3 = 102,135.
+ * - A dialog's focus return yields to a key pressed in its frame (#544):
+ *   +19 B, `focusSoon` in `library-context.tsx` focusing only when focus
+ *   went nowhere. CI's production-flags builds: `main` at 8e7eb67 measures
+ *   123,278 B, the branch 123,297 B. 102,135 + 19 = 102,154.
  */
-export const LIBRARY_CHUNK_LEDGER_BYTES = 102_135;
+export const LIBRARY_CHUNK_LEDGER_BYTES = 102_154;
 
 export const LIBRARY_CHUNK_BUDGET_BYTES =
   LIBRARY_CHUNK_BASELINE_BYTES + LIBRARY_CHUNK_LEDGER_BYTES;

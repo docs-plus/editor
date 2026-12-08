@@ -23,6 +23,8 @@ since the previous tag.
   focuses only when focus went nowhere (the body), for example after a
   press outside a menu. A new test in `library-sidebar.spec.ts` slows every
   frame to 150 ms and types straight after Esc.
+- **Bundle:** +19 B gz on the library chunk group (production's flags,
+  123,278 → 123,297 B); `LIBRARY_CHUNK_LEDGER_BYTES` 102,135 → 102,154.
 
 #### Deploy
 
