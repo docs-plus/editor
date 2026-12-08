@@ -227,7 +227,7 @@ describe("watchEditorRoot", () => {
   });
 
   describe("through a Hocuspocus document", () => {
-    /** Over Hocuspocus's 1 MiB default `flushMaxBytes`, under the 2 MiB frame cap. */
+    /** Over Hocuspocus's 1 MiB default `flushMaxBytes`, under every frame cap. */
     const BIG_TEXT = "x".repeat(1_150_000);
 
     /** Sync frames `document` broadcasts, decoded to their update payloads. */

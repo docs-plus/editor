@@ -116,17 +116,40 @@ export const CLOSED_DOCUMENTS_LIST =
 export const HOCUS_ALLOW_ISOLATED_TABS_DOCS =
   process.env.HOCUS_ALLOW_ISOLATED_TABS_DOCS?.trim() === "1";
 
-/** Largest WebSocket frame Hocuspocus accepts (default 2 MiB); bigger closes with 1009. */
+/** Room in a frame for its message header (document name, message types) around the update. */
+export const FRAME_HEADER_ROOM_BYTES = 65_536;
+
+/**
+ * Largest WebSocket frame Hocuspocus accepts; bigger closes with 1009.
+ * Default: the largest document cap plus a header's room, at least 2 MiB.
+ * A client sends a whole document as one frame (Copy to a new document,
+ * a desktop share's first upload, one large paste), so a frame cap below
+ * a document cap refuses documents the server would store, and the closed
+ * socket reconnects and sends it again.
+ */
 export const HOCUS_MAX_PAYLOAD_BYTES = parseEnvInt(
   process.env.HOCUS_MAX_PAYLOAD_BYTES,
-  2_097_152,
+  Math.max(
+    2_097_152,
+    Math.max(
+      MAX_DOC_SIZE_BYTES,
+      MAX_PLAYGROUND_DOC_SIZE_BYTES,
+      MAX_TABS_DOC_SIZE_BYTES,
+    ) + FRAME_HEADER_ROOM_BYTES,
+  ),
   1024,
 );
 
-/** Outbound buffer per socket before a slow reader is disconnected (default 8 MiB). */
+/**
+ * Outbound buffer per socket before a slow reader is disconnected.
+ * Default: twice the frame cap, at least 8 MiB. A fresh client's first
+ * sync is the whole document in one frame; a buffer it fills alone closes
+ * the socket at the next small frame (awareness), and the client
+ * reconnects into the same close.
+ */
 export const HOCUS_BACKPRESSURE_LIMIT_BYTES = parseEnvInt(
   process.env.HOCUS_BACKPRESSURE_LIMIT_BYTES,
-  8_388_608,
+  Math.max(8_388_608, 2 * HOCUS_MAX_PAYLOAD_BYTES),
   65_536,
 );
 
