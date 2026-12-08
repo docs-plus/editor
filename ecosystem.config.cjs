@@ -113,9 +113,12 @@ module.exports = {
         // per document): the public site and the desktop app's window
         // (`app://tinydocy`), which syncs live shared documents.
         HOCUS_ALLOWED_ORIGINS: "https://tiny.docs.plus,app://tinydocy",
-        // Room for the long-document showcase (about 1.4 MB); images are
-        // downscaled to 256 KB, so ordinary documents stay far below this.
-        MAX_DOC_SIZE_BYTES: "2097152",
+        // 8 MiB per document (owner, 2026-12-08, #511): room for long
+        // documents and for the history paste-and-clear cycles leave behind.
+        // The frame and outbound buffer caps follow it (HOCUS_MAX_PAYLOAD_BYTES
+        // and HOCUS_BACKPRESSURE_LIMIT_BYTES default from it), so a client
+        // can send or receive a whole document in one frame.
+        MAX_DOC_SIZE_BYTES: "8388608",
         // Rewrites stored legacy highlight colours to tokens on load. Safe
         // since release N tabs are gone (on in production from 2026-11-15).
         HOCUS_REWRITE_LEGACY_HIGHLIGHTS: "1",

@@ -9,6 +9,56 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: a document may grow to 8 MiB (#534)
+
+#### Changed
+
+- **Production's per-document cap is 8 MiB, up from 2 MiB** (owner,
+  2026-12-08, instead of the near-cap warning in #511). Paste-and-clear
+  cycles grow a document with its history (40 cycles of an 8 KiB paste
+  store 2 MiB), so a document that turned read-only near 2 MiB now keeps
+  taking edits; past 8 MiB it is refused as before (`document_too_large`,
+  the read-only notice and **Copy to a new document**). `make dev`, the
+  nightly colour soak and the `doc-near-cap` fixture (now 7.6 MiB) follow
+  production.
+- **The frame and outbound buffer caps follow the document caps.**
+  `HOCUS_MAX_PAYLOAD_BYTES` defaults to the largest document cap plus
+  64 KiB (at least 2 MiB; 8,454,144 B in production) and
+  `HOCUS_BACKPRESSURE_LIMIT_BYTES` to twice that (at least 8 MiB). A
+  client sends a whole document as one frame (Copy to a new document, a
+  share's first upload, a large paste) and receives one on its first sync.
+  With the 2 MiB frame cap, a 3 MiB paste never reached the server: the
+  socket closed with 1009 and reconnected about 160 times a minute, which
+  the throttle bans. A copy of a document with 4.4 MB of content now
+  uploads in one frame.
+
+#### Measured
+
+On a local Hocus and Next dev at the new cap (Chromium, macOS, Bun 1.4.5):
+a 7.5 MiB stored document of 63,000 short paragraphs opened in a fresh
+browser in 3.2 s (editor shown) and 3.5 s (server synced), loaded from
+SQLite and synced to a fresh client in 0.3 s, and a second window saw
+edits both ways. It took Hocus from about 50 MiB to about 450 MiB RSS
+(about 780 MiB after a run that also grew and copied two more large
+documents). One store of it costs about 75 ms (encode plus the load
+check). A document grown to 2.8 MB by paste-and-clear cycles stayed
+editable. The guard counts every update since the last store, so pasting
+several MiB within one store window (at most 10 s) is still refused below
+the real size.
+
+#### Deploy
+
+Nothing manual: `scripts/deploy.sh` restarts `editor-hocus` from
+`ecosystem.config.cjs` with `--update-env`, which applies the new
+`MAX_DOC_SIZE_BYTES` and the frame and buffer defaults. Don't set
+`HOCUS_MAX_PAYLOAD_BYTES` or `HOCUS_BACKPRESSURE_LIMIT_BYTES` on the host.
+Watch Hocus's memory after the deploy: PM2's `max_memory_restart: 256M`
+for `editor-hocus` measures only the `bun run hocus` wrapper, not the
+server, so it doesn't restart Hocus when large documents load, and it
+doesn't bound the server's memory either. There are up to 2,000 documents
+(`MAX_TOTAL_DOCUMENTS`), so the database can now reach 16 GiB rather than
+4 GiB.
+
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 
 #### Fixed

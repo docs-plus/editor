@@ -199,8 +199,8 @@ describe("document generators", () => {
   });
 
   it("doc-near-cap grows to its target and stays under the cap", () => {
-    expect(NEAR_CAP_TARGET_BYTES).toBe(Math.floor(1.9 * 1024 * 1024));
-    expect(PRODUCTION_DOC_CAP_BYTES).toBe(2_097_152);
+    expect(NEAR_CAP_TARGET_BYTES).toBe(Math.floor(7.6 * 1024 * 1024));
+    expect(PRODUCTION_DOC_CAP_BYTES).toBe(8_388_608);
     // A tight window at small scale: the loop lands between target and cap.
     const state = nearCapDocument(createRng(2), 50_000, 52_429);
     expect(state.byteLength).toBeGreaterThanOrEqual(50_000);
@@ -428,7 +428,7 @@ describe("fixture sets", () => {
     expect(manifest.files).toHaveLength(4);
   });
 
-  it("replays doc-near-cap at full size, between 1.9 MiB and the cap", () => {
+  it("replays doc-near-cap at full size, between 7.6 MiB and the cap", () => {
     const [state] = generateTwice(findSet("doc-near-cap")).files;
     expect(state.path).toBe("doc-near-cap.ystate");
     expect(state.bytes).toBeGreaterThanOrEqual(NEAR_CAP_TARGET_BYTES);

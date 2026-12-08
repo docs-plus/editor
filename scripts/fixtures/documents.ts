@@ -19,10 +19,16 @@ import type { Rng } from "./rng";
 
 export type DocJson = { type: "doc"; content: JSONContent[] };
 
-/** Production's per-document cap (`MAX_DOC_SIZE_BYTES`, 2 MiB). */
-export const PRODUCTION_DOC_CAP_BYTES = 2 * 1024 * 1024;
-/** `doc-near-cap`: 1.9 MiB of state, just under the production cap. */
-export const NEAR_CAP_TARGET_BYTES = Math.floor(1.9 * 1024 * 1024);
+/**
+ * Production's per-document cap (`MAX_DOC_SIZE_BYTES` in
+ * `ecosystem.config.cjs`, 8 MiB); `tests/unit/ci/doc-size-cap.test.ts`
+ * keeps the two equal.
+ */
+export const PRODUCTION_DOC_CAP_BYTES = 8 * 1024 * 1024;
+/** `doc-near-cap`: 95% of the production cap (7.6 MiB) of state, just under it. */
+export const NEAR_CAP_TARGET_BYTES = Math.floor(
+  0.95 * PRODUCTION_DOC_CAP_BYTES,
+);
 
 let schema: Schema | null = null;
 function editorSchema(): Schema {

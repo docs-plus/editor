@@ -41,10 +41,12 @@ type SqlitePersistenceOptions = {
 /**
  * Whether an encoded state loads into a fresh document. A state that
  * throws would brick the document: every reload and every fresh client's
- * sync step 2 would throw. Cost, measured: about 40–60 ms at the 2 MiB cap
- * for the worst shape (alternating single-character edits by two clients,
- * measured in review), about 20 ms for a typical struct-heavy document,
- * under 1 ms for bulk text; stores are debounced.
+ * sync step 2 would throw. Cost, measured: about 40–60 ms at 2 MiB for the
+ * worst shape (alternating single-character edits by two clients, measured
+ * in review), about 20 ms for a typical struct-heavy document, under 1 ms
+ * for bulk text; 55 ms for 7.5 MiB of 63,000 short paragraphs (production's
+ * cap is 8 MiB, so the worst shape there is a few times the 2 MiB figure);
+ * stores are debounced.
  */
 export function stateLoads(state: Uint8Array): boolean {
   const doc = new Y.Doc();

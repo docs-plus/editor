@@ -21,7 +21,8 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
 - `WS_CONNECTION_LIMIT=10`
 - `DOC_CREATION_RATE_LIMIT=10`
 - `MAX_TOTAL_DOCUMENTS=2000`
-- `MAX_DOC_SIZE_BYTES=1048576` (encoded Yjs state; oversized stores are skipped and the
+- `MAX_DOC_SIZE_BYTES=1048576` (production: 8 MiB, `8388608`, since 2026-12-08, #511;
+  encoded Yjs state; oversized stores are skipped and the
   document unloads once its last client leaves). Enforced on incoming updates too:
   a client whose update would push a document past its cap is disconnected
   (`ws_update_too_large`) before the document grows in memory. The count includes
@@ -30,11 +31,24 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   cap with almost no content left (#431: 40 cycles of an 8 KiB paste of one-word
   lines store 2 MiB, 0.1 KiB of it content; `bun scripts/measure-paste-clear-growth.ts`).
   That is real memory and storage, so it stays counted; the refused document's notice
-  offers **Copy to a new document**, its content without history in a new tab.
+  offers **Copy to a new document**, its content without history in a new tab. The
+  count is the last stored size plus every update since (stores are debounced, at most
+  10 s apart while edits continue), so a burst of several MiB of pastes in one window
+  is refused below the real size; the store after it brings the count back down.
 - `MAX_PLAYGROUND_DOC_SIZE_BYTES=4194304`, `MAX_TABS_DOC_SIZE_BYTES=262144`: caps for
   the shared `playground` and `global-tabs` documents (no shared document is unlimited)
-- `HOCUS_MAX_PAYLOAD_BYTES=2097152` (larger frames close with 1009),
-  `HOCUS_BACKPRESSURE_LIMIT_BYTES=8388608`, `MAX_AWARENESS_STATE_BYTES=4096`
+- `HOCUS_MAX_PAYLOAD_BYTES` (larger frames close with 1009) defaults to the largest
+  document cap plus 64 KiB, at least 2 MiB (production: 8,454,144), and
+  `HOCUS_BACKPRESSURE_LIMIT_BYTES` (outbound buffer per socket; past it a slow reader
+  is disconnected) to twice that, at least 8 MiB. A client sends a whole document as
+  one frame (Copy to a new document, a share's first upload, a large paste) and gets
+  one on its first sync, so neither may sit below a document cap: the closed socket
+  reconnects into the same close, and the throttle bans it. Leave both unset.
+- Memory: Hocus holds a loaded document as Yjs structs, many times its encoded size.
+  One 7.5 MiB document of 63,000 short paragraphs took the server from about 50 MiB
+  to about 450 MiB RSS (2026-12-08, macOS, Bun 1.4.5). PM2's `max_memory_restart`
+  measures only the `bun run hocus` wrapper, not the server it starts.
+- `MAX_AWARENESS_STATE_BYTES=4096`
 - `WS_SOCKETS_PER_IP` (default 3x `WS_CONNECTION_LIMIT`), `MAX_WS_SOCKETS=5000`,
   `WS_UPGRADE_RATE_LIMIT=60` per minute: admission at the WebSocket upgrade, before
   any document auth; rejected upgrades get HTTP 429/503
