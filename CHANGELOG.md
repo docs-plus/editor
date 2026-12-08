@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: the Your formats tests wait for their lazy chunk (#N)
+### Fixed: the Your formats tests wait for their lazy chunk (#533)
 
 #### Fixed
 
