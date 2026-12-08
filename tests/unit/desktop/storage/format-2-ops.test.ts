@@ -414,13 +414,14 @@ describe("derive.put (§4.3)", () => {
   test("Linked from past the row cap: the exact count, a bounded part of the rows", () => {
     const target = library.createDoc({ title: "Target" });
     // 450 sources with 5 links each: 2,250 links, past the 2,000 cap.
-    const sources: string[] = [];
-    for (let i = 0; i < 450; i += 1) {
-      const { id } = library.createDoc();
-      sources.push(id);
+    const sources = Array.from({ length: 450 }, () => library.createDoc().id);
+    // The links in one commit: one commit each was most of the test's time
+    // (0.3 to 1 s on CI, once 5.4 s on a loaded runner).
+    row("BEGIN").all();
+    for (const id of sources)
       for (let ord = 0; ord < 5; ord += 1) linkRow(id, ord, target.linkKey);
-    }
     linkRow(target.id, 0, target.linkKey); // to itself: no backlink
+    row("COMMIT").all();
 
     const page = library.linkedFrom(target.linkKey);
     expect(page.documents).toBe(450);
@@ -434,9 +435,7 @@ describe("derive.put (§4.3)", () => {
       .sort()
       .slice(0, 2_000);
     expect(kept).toEqual(first);
-    // About 2,700 commits of setup: 0.3 s on CI, once 5.4 s on a loaded
-    // runner, past bun's 5 s default. It checks results, not speed.
-  }, 30_000);
+  });
 
   test("Linked from orders by the last open, never-opened sources last", () => {
     const target = library.createDoc({ title: "Target" });

@@ -9,16 +9,16 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: the Linked-from row-cap unit test gets 30 s (#542)
+### Fixed: the Linked-from row-cap unit test sets up in one commit (#542)
 
 #### Fixed
 
-- **Tests:** "Linked from past the row cap" (`format-2-ops.test.ts`) now has
-  a 30 s timeout instead of bun's 5 s default. Its setup makes about 2,700
-  storage commits (450 documents and 2,250 links). It takes about 0.3 s on
-  CI, but in one merge-queue run it took 5.4 s on a loaded runner and failed
-  the required unit check. It checks results, not speed. No product code
-  changes.
+- **Tests:** "Linked from past the row cap" (`format-2-ops.test.ts`) now
+  inserts its 2,250 links in one commit instead of one each (about 450
+  commits of setup instead of 2,700). Each commit waits for the disk, so
+  the test took 0.3 to 1 s on CI, and once 5.4 s on a loaded runner,
+  failing the required unit check past bun's 5 s default. It checks the
+  same rows. No product code changes.
 
 #### Deploy
 
