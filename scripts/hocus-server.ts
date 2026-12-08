@@ -56,6 +56,10 @@ import { guardrailRefusal } from "../lib/security/guardrail-refusal";
 import { startAdminListener } from "../lib/security/hocus-admin";
 import { createHocusDeleteRoute } from "../lib/security/hocus-delete-route";
 import { DocumentGuard } from "../lib/security/hocus-document-guard";
+import {
+  HOCUS_MESSAGE_AUTH,
+  readFrameHeader,
+} from "../lib/security/hocus-frame";
 import { createHocusHttpRoutes } from "../lib/security/hocus-http-routes";
 import { buildHocusServerExtensions } from "../lib/security/hocus-server-extensions";
 import { withoutPendingSyncStep2 } from "../lib/security/sync-step2-pending";
@@ -407,6 +411,8 @@ const server = Bun.serve<SocketData>({
       );
       ws.data.connection = hocuspocus.handleConnection(socket, ws.data.request);
       // Sockets that never authenticate would otherwise stay open forever.
+      // Only an Auth frame stops it: any other complete frame (junk, or
+      // awareness queued before auth) leaves the timer running.
       ws.data.authTimer = setTimeout(() => {
         logAbuseEvent("ws_auth_timeout", { ip: ws.data.ip });
         ws.close(4408, "auth_timeout");
@@ -419,7 +425,10 @@ const server = Bun.serve<SocketData>({
       // they would reset the whole socket (tab list included) at 1,000 frames.
       // Only outdated sockets parse headers, so the hot path is unchanged.
       if (ws.data.outdated && shouldDropOutdatedFrame(frame)) return;
-      if (ws.data.authTimer) {
+      if (
+        ws.data.authTimer &&
+        readFrameHeader(frame)?.messageType === HOCUS_MESSAGE_AUTH
+      ) {
         clearTimeout(ws.data.authTimer);
         ws.data.authTimer = undefined;
       }
