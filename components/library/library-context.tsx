@@ -245,10 +245,24 @@ function unusedFolderName(
   }
 }
 
+/**
+ * After a dialog or menu closes, focuses `element` a frame later, but only
+ * if focus has gone nowhere (the body). Base UI already returns focus as
+ * the dialog or menu unmounts. This covers the closes where it doesn't:
+ * a press outside on a browser without `focus({ preventScroll })` (Chrome
+ * on Android, Samsung Internet), where Base UI skips the return, or a
+ * return that failed and left focus on the body. If focus is
+ * anywhere else, Base UI or the person has already put it there: a key
+ * pressed in that frame (type-ahead, an arrow in the tree) has moved it on,
+ * and a frame can take 100 ms or more on a loaded phone.
+ */
 function focusSoon(element: HTMLElement | null): void {
   if (!element) return;
   requestAnimationFrame(() => {
-    if (element.isConnected) element.focus();
+    const active = document.activeElement;
+    if (element.isConnected && (!active || active === document.body)) {
+      element.focus();
+    }
   });
 }
 

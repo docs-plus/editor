@@ -16,6 +16,7 @@ import {
   FORMATTER_ENGINE_MAX_GZ,
   holdChunk,
   interceptChunk,
+  LAZY_CHUNK_TIMEOUT_MS,
 } from "./helpers/lazy-chunk";
 import { PALETTE_FIRST_OPEN_MS } from "./helpers/palette";
 
@@ -1256,7 +1257,8 @@ test.describe("palette design pass (§7, §8)", () => {
     const style = page.getByRole("menu", { name: "Text style" });
     await expect(style).toBeVisible();
     const remove = page.getByRole("menu", { name: "Remove a format" });
-    await expect(remove).toBeVisible();
+    // Your formats is its own chunk, fetched on this first open.
+    await expect(remove).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
     await expect(
       remove.getByRole("menuitem", { name: "Format 0", exact: true }),
     ).toBeFocused();
@@ -1314,7 +1316,10 @@ test.describe("palette design pass (§7, §8)", () => {
     const style = page.getByRole("menu", { name: "Text style" });
     const remove = page.getByRole("menu", { name: "Remove a format" });
     await expect(style).toHaveAttribute("dir", "rtl");
-    await expect(remove).toHaveAttribute("dir", "rtl");
+    // Your formats is its own chunk, fetched on this first open.
+    await expect(remove).toHaveAttribute("dir", "rtl", {
+      timeout: LAZY_CHUNK_TIMEOUT_MS,
+    });
     await remove.evaluate((el) =>
       Promise.all(el.getAnimations().map((a) => a.finished)),
     );
@@ -1595,7 +1600,7 @@ test.describe("palette budget", () => {
         }),
       );
     });
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await expect(page.locator(PALETTE)).toBeVisible();
     await page.waitForLoadState("networkidle");
     await Promise.all(pending);

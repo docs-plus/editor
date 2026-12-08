@@ -92,6 +92,213 @@ manual, but:
   `VACUUM INTO` copy each day kept 14 days, plus `db-first.sqlite` kept
   forever.
 
+### Fixed: a key pressed as a library dialog closes keeps its focus (#544)
+
+#### Fixed
+
+- **The library took focus back a frame after Quick Open, Move to… or a
+  row's menu closed**: `focusSoon` in
+  `components/library/library-context.tsx` focused the old row on the next
+  animation frame, even though Base UI had already returned focus. A key
+  pressed in that frame (type-ahead or an arrow in the tree) was undone. On
+  a loaded phone a frame can take 100 ms or more, and a CI run caught it
+  with Work selected and Archive focused. It now focuses only when focus
+  went nowhere (the body): a press outside on a browser where Base UI
+  skips the return (Chrome on Android), or a return that failed. A new
+  test in `library-sidebar.spec.ts` slows every frame to 450 ms and types
+  straight after Esc; the axe test drops the frame wait #541 gave it.
+- **Bundle ledger:** +19 B gz on the library chunk group (production's
+  flags, 123,278 → 123,297 B); `LIBRARY_CHUNK_LEDGER_BYTES` 102,135 →
+  102,154. Editor chunk unchanged.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the Linked-from row-cap unit test inserts its links in one commit (#542)
+
+#### Fixed
+
+- **Tests:** "Linked from past the row cap" (`format-2-ops.test.ts`) now
+  inserts its 2,250 links in one commit instead of one each (about 450
+  commits of setup instead of 2,700). Each commit waits for the disk, so
+  the test took 0.3 to 1 s on CI, and once 5.4 s on a loaded runner,
+  failing the required unit check past bun's 5 s default. It checks the
+  same rows. No product code changes.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the library axe test types only after Quick Open's focus return (#541)
+
+#### Fixed
+
+- **Tests:** "axe finds nothing in the sidebar, Quick Open and Move to…"
+  (`library-sidebar.spec.ts`) now waits, after Esc closes Quick Open, for
+  the dialog to leave and two animation frames before it types "work" to
+  reach the Work folder. Quick Open's dialog gives the row focus back as
+  it unmounts, and `focusSoon` (`library-context.tsx`) focuses it again a
+  frame later. In a merge-queue run that frame came late: the type-ahead
+  had reached Work and `focusSoon` moved focus back to Archive, so the
+  test failed both tries (Work selected, Archive focused). No product code
+  changes.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the bubble's tab-switch listener test waits for the continue chip (#540)
+
+#### Fixed
+
+- **Tests:** "tab switch with the bubble open leaves no root and no
+  listeners" (`selection-bubble.spec.ts`) now waits, up to
+  `LAZY_CHUNK_TIMEOUT_MS`, for the continue chip's chunk before its first
+  listener count. The chip's recorder adds a `visibilitychange` and a
+  `pagehide` listener when that chunk loads on the first idle after the
+  editor mounts; under `next dev` on a busy CI runner it loaded after the
+  first count, so the second count read one more of each and the test
+  failed both tries (#539's run). The last count polls for up to 5 s, for
+  the last editor's recorder, which installs on its own first idle; a leak
+  still fails. No product code changes.
+
+#### Deploy
+
+- Nothing to do.
+
+### Fixed: the English strings snapshot lists "Toggle task" (#539)
+
+#### Fixed
+
+- **`i18n-english.spec.ts` failed on every local run**: #503 added the
+  palette's "Toggle task" action without updating
+  `tests/e2e/fixtures/i18n-english-strings.json`, and CI skips that spec
+  outside `feat/l2-*` branches, so nothing caught it. The snapshot is
+  regenerated (`UPDATE_I18N_SNAPSHOT=1`), and its only change is the one
+  added line.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Changed: every e2e first open of the palette waits for its chunks (#538)
+
+#### Changed
+
+- **Tests:** every first Alt+/ on a page in the e2e suite now waits up to
+  15 s for the palette's search to take focus (`openPalette` in
+  `tests/e2e/helpers/palette.ts`, `PALETTE_FIRST_OPEN_MS`) instead of
+  Playwright's 5 s, and types only after it. The palette's chunks (about
+  1.4 MB under `next dev`) can take past 5 s on a busy CI runner; a test in
+  `rtl-interface-text.spec.ts` failed both tries in a merge-queue run that
+  way. Covered: the i18n surface capture (`captureSurfaces`), the palette leak cycle, Document and Download from the palette,
+  the Mermaid template, Comment and Comments in the web and library
+  editors, Restore after Remove a format, the palette's chunk budget, and
+  the opens after a failed palette or engine chunk comes back. The Recently
+  closed menu, its own lazy chunk, waits `LAZY_CHUNK_TIMEOUT_MS` on its
+  first open. Later waits keep their defaults; no product code changes.
+
+#### Deploy
+
+Nothing to deploy.
+
+### Changed: the RTL palette test waits for the palette's first open (#537)
+
+#### Changed
+
+- **`rtl-interface-text.spec.ts` waited only 5 s for the palette**: a first
+  open loads the palette's lazy chunk, which can take over 5 s on a busy CI
+  dev server, and it failed both tries in #531's merge-queue run. It now
+  uses `paletteFocus` (15 s) like every other palette first open. Batch 9
+  also merges #530, #531, #532 and #533.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the iPhone nightly's print test no longer times out (#531)
+
+#### Fixed
+
+- **`Print on a phone` timed out on the nightly's Mobile WebKit job**: it
+  typed 45 lines of about 26 letters (about 1,200 keys), and while the
+  job's parallel workers share the runner's CPU, Linux WebKit types at
+  21–25 ms a key, which ran past the 30 s timeout. The code before the
+  overnight batches (1207a20) timed out the same way on a re-run and passed
+  on retry once it ran alone, so it is CPU contention, not slower typing in
+  the app; the job's 10 new phone tests made a quiet retry unlikely. The
+  test now types `Line N.` in one action (about 70% fewer keys, the same
+  45 paragraphs and pages) and is marked slow.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the Your formats tests wait for their lazy chunk (#533)
+
+#### Fixed
+
+- **Tests:** the first wait on Your formats after the Text style dropdown
+  opens (the "Your formats" group, "Save selection as format…" and the
+  Remove a format submenu, in `paint-format`, `toolbar-row` and `palette`
+  specs) now allows up to 15 s (`LAZY_CHUNK_TIMEOUT_MS`, as #528 did for
+  the "/" menu and shortcut sheet) instead of Playwright's 5 s. Your
+  formats is its own chunk, fetched on the dropdown's first open, and
+  under `next dev` on CI each new page fetches it again from a busy dev
+  server: #530's CI ran past 5 s on both tries with the menu open and
+  only the built-in styles drawn. The phone Aa sheet's formats ship in
+  the phone bar chunk, which is on screen before the sheet opens, so its
+  tests keep their timeouts.
+
+#### Deploy
+
+Nothing to deploy.
+
+### Fixed: a repeated list item or quoted paragraph no longer pulls your caret after a collaborator splits or joins your block (#532)
+
+#### Fixed
+
+- **A collaborator's Enter before your caret in a list item sent your
+  next keystroke to another item with the same text**: in a list
+  `quickbrown` / `middle` / `quickbrown`, with your caret after `quickbr`
+  in the first item, a collaborator's Enter after `qu` made your `!` land
+  in the last item (`qu` / `ickbrown` / `middle` / `quickbr!own`). It now
+  stays in your item (`qu` / `ickbr!own` / `middle` / `quickbrown`), also
+  in a nested list, in a blockquote's paragraphs, and when a deletion
+  across two items joins yours to the one before. Upstream's recovery
+  matches a block by its text and recurses into lists and quotes, and
+  #527's duplicate check compared top-level blocks by identity, but the
+  split or join makes the whole list or quote a new node. The
+  y-tiptap patch's `unchangedElsewhere` now compares the text block the
+  recovery found with the old document's text blocks at any depth (one
+  walk, only when the edit mapping found nothing), so an unchanged item
+  with the same text is dropped as a duplicate. Top-level paragraphs
+  behave as before.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 8 B gz with production's
+flags and 14 B in the default build (y-tiptap's sync plugin is eager),
+measured with clean builds on `main` at 1b08ad9 (424,463 → 424,471 B and
+416,354 → 416,368 B) and recorded in the D23 ledger:
+`EDITOR_CHUNK_LEDGER_BYTES` 31,293 → 31,301 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,108 → 8,102 B.
+
+### Changed: `Bundle fences (production flags)` is a required check (#530)
+
+#### Changed
+
+- **The production-flags bundle check now gates merges**: the owner added
+  `Bundle fences (production flags)` to the `Protect main` ruleset on
+  2026-12-08, so editor-chunk growth with production's flags on can't merge
+  without a ledger line. The deploy runbook, `tests/TESTING.md` and
+  `AGENTS.md` now say so, as does the `ci.yml` header comment.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 
 #### Fixed

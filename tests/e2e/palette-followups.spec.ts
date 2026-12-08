@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { EditorPage, typeInNewParagraphAtEnd } from "./helpers/editor-page";
-import { paletteFocus } from "./helpers/palette";
+import { openPalette, paletteFocus } from "./helpers/palette";
 
 /**
  * Palette follow-ups from the a11y review of PR E: reduced motion, the
@@ -45,11 +45,6 @@ const selectionRange = (page: Page) =>
     const selection = window.__tiptap_editor?.state.selection;
     return { from: selection?.from, to: selection?.to };
   });
-
-async function openPalette(page: Page) {
-  await page.keyboard.press("Alt+Slash");
-  await expect(search(page)).toBeFocused(paletteFocus);
-}
 
 async function openSaveView(page: Page) {
   await openPalette(page);

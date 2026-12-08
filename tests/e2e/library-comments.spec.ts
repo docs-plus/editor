@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { openPalette } from "./helpers/palette";
 
 test.skip(
   process.env.NEXT_PUBLIC_COMMENTS !== "on",
@@ -126,7 +127,7 @@ test("a library document takes comments: add, reply, resolve, kept on reload", a
   // No open thread, so no count button: the palette's Comments opens the
   // panel.
   await libraryEditor(page).locator("p").first().click();
-  await page.keyboard.press("Alt+/");
+  await openPalette(page);
   await page.keyboard.type("Comments");
   await page
     .locator("[data-command-palette]")
