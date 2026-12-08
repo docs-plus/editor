@@ -304,10 +304,9 @@ third check for the ruleset:
 `Bundle fences (production flags)` (`fences`) builds with
 `deploy/production.env` applied as `deploy.sh` applies it and runs the editor
 and library chunk fences and the desktop-only code check on that build
-(#475). It runs on every event, drafts and docs-only changes included, but
-is not in the ruleset yet: the owner adds it under **Require status checks
-to pass** (recommended, so flag-on growth can't merge unrecorded; it is
-already named for that).
+(#475). It runs on every event, drafts and docs-only changes included, and
+is a required check in the `Protect main` ruleset (owner decision
+2026-12-08), so flag-on growth can't merge unrecorded.
 
 The shard, perf and `Changed files` jobs are not required on their own:
 `Playwright (Chromium)` always runs and fails if any of them failed, was
