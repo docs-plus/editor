@@ -128,6 +128,7 @@ export type RefusalReason =
   | "schema_rejected"
   | "rate_limited"
   | "share_unavailable"
+  | "server_busy"
   | "comments_full"
   | "update_overlap"
   | "comments_unresolved"
@@ -198,6 +199,8 @@ const REFUSALS: Readonly<Record<RefusalReason, Refusal>> = {
   schema_rejected: { to: "paused", reason: "refused" },
   rate_limited: { to: "paused", reason: "busy" },
   share_unavailable: { to: "paused", reason: "busy" },
+  // Over the server's memory budget (`HOCUS_MAX_LOADED_DOC_BYTES`).
+  server_busy: { to: "paused", reason: "busy" },
   comments_full: { to: "paused", reason: "comments_full" },
   update_overlap: { to: "paused", reason: "transient" },
   comments_unresolved: { to: "paused", reason: "transient" },

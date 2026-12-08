@@ -118,6 +118,7 @@
   "core.notice.readOnly": "New changes to this document can't be saved.",
   "core.notice.rejected": "The server didn't accept this document's latest changes. Your changes on this device are kept.",
   "core.notice.reload": "Reload",
+  "core.notice.serverBusy": "The server is busy right now, so this document can't load or save. Your changes on this device are kept; reload in a few minutes to try again.",
   "core.notice.tooLarge": "This document is over the size limit, so new changes can't be saved. Copy what you need into a new tab.",
   "core.notice.tooLargeCopy": "This document is over the size limit, so new changes can't be saved. Copy it to a new document to keep editing.",
   "core.notice.unrepairable": "This document can't be edited in this version.",

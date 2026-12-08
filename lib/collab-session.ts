@@ -52,6 +52,11 @@ export const CLIENT_OUTDATED_REASON = "client_outdated";
 /** Close reason for an update naming a node or mark the server does not allow. */
 export const SCHEMA_REJECTED_REASON = "schema_rejected";
 /**
+ * Load refusal and close reason while the server is over its memory budget
+ * (`HOCUS_MAX_LOADED_DOC_BYTES`): syncing stops until the person reloads.
+ */
+export const SERVER_BUSY_REASON = "server_busy";
+/**
  * Close reason for an update rewriting clocks the server holds: retried
  * ({@link RETRYABLE_CLOSE_REASONS}), and the reason a document pauses with
  * once the tries run out.
@@ -66,6 +71,7 @@ export const UPDATE_OVERLAP_REASON = "update_overlap";
 const STOP_SYNC_CLOSE_REASONS = new Set([
   DOCUMENT_TOO_LARGE_REASON,
   SCHEMA_REJECTED_REASON,
+  SERVER_BUSY_REASON,
 ]);
 
 /**
@@ -81,7 +87,7 @@ export type CollabSession = {
   provider: HocuspocusProvider;
   /**
    * Why this document's edits are refused (size, deleted, offline budget,
-   * outdated client, schema refusal).
+   * outdated client, schema refusal, server busy).
    */
   rejectedReason: string | null;
   /** The document was rendered from its offline copy before the server synced. */
@@ -263,6 +269,13 @@ export function acquireCollabSession(name: string): CollabSession {
     }
     // A refused document (deleted tab, rate limit) will never acknowledge.
     setDirty(entry, false);
+    if (reason === SERVER_BUSY_REASON) {
+      // Every rejoin would be refused again until the server has room.
+      // The device copy stays; Reload tries again.
+      provider.detach();
+      reject(entry, SERVER_BUSY_REASON);
+      return;
+    }
     if (reason !== DOCUMENT_DELETED_REASON) return;
     // Deleted while this copy was away: never resurrect it from the device.
     provider.detach();

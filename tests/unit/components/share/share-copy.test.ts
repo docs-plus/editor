@@ -13,6 +13,7 @@ import {
   SHARE_ENDED_COPY,
   SHARE_PAUSED_COPY,
   SHARE_REFUSED_COPY,
+  SHARE_SERVER_BUSY_COPY,
   shareStatusCopy,
 } from "@/components/share/share-view";
 import { isAnalyticsExcludedPath } from "@/lib/analytics-config";
@@ -103,5 +104,17 @@ describe("share status copy", () => {
         "edit",
       ),
     ).toBe(SHARE_PAUSED_COPY);
+  });
+
+  it("says the server is busy while over its memory budget", () => {
+    expect(
+      shareStatusCopy(
+        { kind: "retrying", reason: "server_busy", retryInMs: 2000 },
+        "edit",
+      ),
+    ).toBe(SHARE_SERVER_BUSY_COPY.retrying);
+    expect(
+      shareStatusCopy({ kind: "paused", reason: "server_busy" }, "edit"),
+    ).toBe(SHARE_SERVER_BUSY_COPY.paused);
   });
 });

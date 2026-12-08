@@ -8,6 +8,9 @@
  * - `share_unavailable` and `busy` are never terminal: reconnect with
  *   backoff and jitter (2 s doubling to 30 s), so a flooded share's valid
  *   token keeps its link, and a reconnect loop never trips Throttle;
+ * - `server_busy` (the server's memory budget) refusing the load retries
+ *   the same way; closing the document over an edit retries like
+ *   `update_overlap`, then pauses until `retry()`;
  * - `view_only` on an edit token: rejoin once with `auth_view`, read-only;
  * - the end reasons (`sharing_stopped`, `link_reset`, `expired`,
  *   `removed`) and `client_outdated` are terminal: the document stays on
@@ -68,6 +71,11 @@ export const CLIENT_OUTDATED_REASON = "client_outdated";
  */
 export const DOCUMENT_TOO_LARGE_REASON = "document_too_large";
 export const SCHEMA_REJECTED_REASON = "schema_rejected";
+/**
+ * The server is over its memory budget (`hocus-document-guard.ts`'s
+ * `SERVER_BUSY`, server code, so not imported; a test keeps them equal).
+ */
+export const SERVER_BUSY_REASON = "server_busy";
 const STOP_SYNC_CLOSE_REASONS: ReadonlySet<string> = new Set([
   DOCUMENT_TOO_LARGE_REASON,
   SCHEMA_REJECTED_REASON,
@@ -263,7 +271,7 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
     const reason = event?.reason ?? "";
     if (STOP_SYNC_CLOSE_REASONS.has(reason))
       return stop({ kind: "refused", reason });
-    if (RETRYABLE_CLOSE_REASONS.has(reason)) {
+    if (RETRYABLE_CLOSE_REASONS.has(reason) || reason === SERVER_BUSY_REASON) {
       retryTries += 1;
       if (retryTries > RETRYABLE_TRIES) return pause(reason);
       const retryInMs = retryDelay(retryTries - 1, options.random);
@@ -317,7 +325,11 @@ export function createShareSession(options: ShareSessionOptions): ShareSession {
       setConnection({ kind: "connecting" });
       return reconnect(0);
     }
-    if (reason === SHARE_UNAVAILABLE || reason === SHARE_BUSY) {
+    if (
+      reason === SHARE_UNAVAILABLE ||
+      reason === SHARE_BUSY ||
+      reason === SERVER_BUSY_REASON
+    ) {
       const retryInMs = retryDelay(attempt++, options.random);
       setConnection({ kind: "retrying", reason, retryInMs });
       return reconnect(retryInMs);

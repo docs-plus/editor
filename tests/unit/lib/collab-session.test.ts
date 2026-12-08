@@ -5,7 +5,10 @@ import * as encoding from "lib0/encoding";
 import * as Y from "yjs";
 
 import * as serverGate from "@/lib/security/client-schema-gate";
-import { SCHEMA_REJECTED } from "@/lib/security/hocus-document-guard";
+import {
+  SCHEMA_REJECTED,
+  SERVER_BUSY,
+} from "@/lib/security/hocus-document-guard";
 import { encodeSyncChecked, parseSyncCheck } from "@/lib/sync/sync-check";
 
 const created: FakeProvider[] = [];
@@ -63,6 +66,7 @@ const {
   onSynced,
   releaseCollabSession,
   SCHEMA_REJECTED_REASON,
+  SERVER_BUSY_REASON,
   subscribeUnsyncedChanges,
   UPDATE_OVERLAP_REASON,
 } = await import("@/lib/collab-session");
@@ -396,6 +400,44 @@ describe("schema refusals", () => {
   it("shares reason strings with the server", () => {
     expect(CLIENT_OUTDATED_REASON).toBe(serverGate.CLIENT_OUTDATED_REASON);
     expect(SCHEMA_REJECTED_REASON).toBe(SCHEMA_REJECTED.reason);
+  });
+});
+
+describe("server_busy (the server's memory budget)", () => {
+  it("a refused load detaches, keeps the copy and never rejoins", () => {
+    vi.useFakeTimers();
+    const session = acquireCollabSession(unique());
+    const provider = created[0] as FakeProvider;
+    provider.emit("authenticationFailed", { reason: SERVER_BUSY_REASON });
+    expect(provider.detach).toHaveBeenCalledOnce();
+    expect(provider.destroy).not.toHaveBeenCalled();
+    expect(session.rejectedReason).toBe(SERVER_BUSY_REASON);
+    // No retry timer: nothing attaches again on its own.
+    const attaches = provider.attach.mock.calls.length;
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(provider.attach.mock.calls.length).toBe(attaches);
+  });
+
+  it("a refused edit stops syncing, as at the size cap", () => {
+    vi.useFakeTimers();
+    const session = acquireCollabSession(unique());
+    const provider = created[0] as FakeProvider;
+    session.doc.getText("t").insert(0, "x");
+    const close = {
+      event: { code: SERVER_BUSY.code, reason: SERVER_BUSY_REASON },
+    };
+    provider.emit("close", close);
+    provider.emit("close", close);
+    expect(provider.detach).toHaveBeenCalledOnce();
+    expect(session.rejectedReason).toBe(SERVER_BUSY_REASON);
+    expect(hasUnsyncedCollabChanges()).toBe(false);
+    const attaches = provider.attach.mock.calls.length;
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(provider.attach.mock.calls.length).toBe(attaches);
+  });
+
+  it("shares the reason string with the server", () => {
+    expect(SERVER_BUSY_REASON).toBe(SERVER_BUSY.reason);
   });
 });
 
