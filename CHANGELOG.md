@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Changed: every e2e first open of the palette waits for its chunks (#N)
+### Changed: every e2e first open of the palette waits for its chunks (#538)
 
 #### Changed
 
