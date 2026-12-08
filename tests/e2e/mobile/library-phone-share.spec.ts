@@ -338,18 +338,18 @@ test.describe("Print on a phone", () => {
     page,
     browserName,
   }) => {
+    // It types a long document; Linux WebKit runners vary several-fold.
+    test.slow();
     await stubShare(page, { can: true });
     await openLibrary(page);
     await newDocument(page, "Long");
-    // One type call ("\n" presses Enter), not 90 actions: the nightly
-    // records a trace, which snapshots the page after every action, and on
-    // its WebKit runner that pushed this test past its 30 s timeout.
-    const lines = Array.from(
-      { length: 45 },
-      (_, i) => `\nLine ${i + 1} of a long document.`,
-    );
+    // Short lines in one type call ("\n" presses Enter): the nightly's
+    // Linux WebKit runner sometimes types at about 20 ms a key under its
+    // trace, and 45 long lines (about 1,200 keys) then ran past 30 s. Each
+    // line is still a paragraph, and 45 of them still run past one screen.
+    const lines = Array.from({ length: 45 }, (_, i) => `\nLine ${i + 1}.`);
     await page.keyboard.type(lines.join(""));
-    await expect(editor(page)).toContainText("Line 45 of a long document.");
+    await expect(editor(page)).toContainText("Line 45.");
     await page.emulateMedia({ media: "print" });
     // No header, phone bar, sidebar or pill: the document only.
     await expect(page.locator(".lwp-bar")).toBeHidden();

@@ -14,11 +14,13 @@ since the previous tag.
 #### Fixed
 
 - **`Print on a phone` timed out on the nightly's Mobile WebKit job**: it
-  typed 45 lines as 90 separate actions, and the nightly records a trace,
-  which snapshots the page after each one. On the WebKit runner that took
-  it past 30 s on both nightly runs and a re-run of v0.4.0. It now types
-  the lines in one action. Typing itself is no slower: the same commits
-  type as fast as before on Linux and Mac WebKit and in the PR shards.
+  typed 45 lines of about 26 letters (about 1,200 keys), and the nightly's
+  Linux WebKit runner sometimes types at about 20 ms a key under its trace,
+  which ran past the 30 s timeout. The code before the overnight batches
+  (1207a20) timed out the same way on a re-run and passed on retry, so it
+  is the runner, not slower typing in the app. The test now types
+  `Line N.` in one action (about 70% fewer keys, the same 45 paragraphs
+  and pages) and is marked slow.
 
 #### Deploy
 
