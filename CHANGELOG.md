@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: the English strings snapshot lists "Toggle task" (#N)
+### Fixed: the English strings snapshot lists "Toggle task" (#539)
 
 #### Fixed
 
