@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the English strings snapshot lists "Toggle task" (#539)
+
+#### Fixed
+
+- **`i18n-english.spec.ts` failed on every local run**: #503 added the
+  palette's "Toggle task" action without updating
+  `tests/e2e/fixtures/i18n-english-strings.json`, and CI skips that spec
+  outside `feat/l2-*` branches, so nothing caught it. The snapshot is
+  regenerated (`UPDATE_I18N_SNAPSHOT=1`), and its only change is the one
+  added line.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Changed: every e2e first open of the palette waits for its chunks (#538)
 
 #### Changed
