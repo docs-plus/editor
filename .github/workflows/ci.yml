@@ -24,8 +24,10 @@ name: CI
 #             changes docs only
 #
 # Required checks (the main ruleset and the merge queue use these names, so
-# keep them stable): "Lint, typecheck, unit tests, build" and
-# "Playwright (Chromium)". See docs/operations/deploy-runbook.md.
+# keep them stable): "Lint, typecheck, unit tests, build",
+# "Playwright (Chromium)" and "Bundle fences (production flags)" (plus
+# "Desktop shell (gate)" from desktop-shell.yml). See
+# docs/operations/deploy-runbook.md.
 #
 # Read-only token and no secrets: pull requests from forks run the same way.
 

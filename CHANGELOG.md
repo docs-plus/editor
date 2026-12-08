@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: `Bundle fences (production flags)` is a required check (#530)
+
+#### Changed
+
+- **The production-flags bundle check now gates merges**: the owner added
+  `Bundle fences (production flags)` to the `Protect main` ruleset on
+  2026-12-08, so editor-chunk growth with production's flags on can't merge
+  without a ledger line. The deploy runbook, `tests/TESTING.md` and
+  `AGENTS.md` now say so, as does the `ci.yml` header comment.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 
 #### Fixed

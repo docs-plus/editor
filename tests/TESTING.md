@@ -1000,15 +1000,16 @@ Each client gets a unique identity token (`load-client-{i}-{docId}`).
 |---|---|
 | Changed files | Pull requests: decides whether the browser suites run (not on a draft; not when only docs or Markdown changed, from `gh api .../pulls/N/files`). Every run: reads the shard timings from the latest green push run on `main` |
 | Lint, typecheck, unit tests, build | `bun audit`, `bun run check`, `bun run lint`, `bun run typecheck`, `bun scripts/unit-tests.ts` (unit tests in parallel, then the clock-budget files serially), `bun run build`, the editor and library chunk fences for the default build, no desktop-only code in the web build (`scripts/check-web-build.ts`) |
-| Bundle fences (production flags) | `cp deploy/production.env .env.production.local` (as `scripts/deploy.sh` does), `bun run build`, then the editor and library chunk fences and `scripts/check-web-build.ts`, each with `--production-flags` (`scripts/production-flags.ts`), on a runner of its own; not in the ruleset yet (#475) |
+| Bundle fences (production flags) | `cp deploy/production.env .env.production.local` (as `scripts/deploy.sh` does), `bun run build`, then the editor and library chunk fences and `scripts/check-web-build.ts`, each with `--production-flags` (`scripts/production-flags.ts`), on a runner of its own; required since 2026-12-08 (#475) |
 | Playwright shard 1/4 … 4/4 | `make dev`, a warm-up request per page, the library harness (`tests/harness/library/serve.ts`), then `bun scripts/e2e-shards.ts plan N/4` and `CI= bun playwright test --project=chromium --project=library --test-list=<shard files> --retries=1` with a blob report |
 | Playwright perf (typing budget), Playwright perf (features) | the same servers, each on a runner of its own, then `CI= bun playwright test --project=perf --no-deps --retries=1` (one worker): `performance.spec.ts` and `toolbar-perf.spec.ts` with `--test-list`, and every other perf spec with `--test-list-invert` of the same list, so a new perf spec lands in features |
 | Desktop renderer (export and local) | not required: `bun run build:desktop`, the `desktop` project on the served export, then the `local` project over the dev bridge (`next dev` on port 3926, no retries) |
-| Playwright (Chromium) | the required check: merges the blob reports (`bun playwright merge-reports --reporter=github,html`), then passes only if every shard and both perf jobs passed, or they were skipped for a draft or docs-only pull request |
+| Playwright (Chromium) | a required check: merges the blob reports (`bun playwright merge-reports --reporter=github,html`), then passes only if every shard and both perf jobs passed, or they were skipped for a draft or docs-only pull request |
 
 - **Required checks:** the `main` ruleset requires `Lint, typecheck, unit
-  tests, build` and `Playwright (Chromium)`; keep both names, and every
-  shard and perf job behind the second. `tests/unit/ci/ci-workflow.test.ts`
+  tests, build`, `Playwright (Chromium)`, `Bundle fences (production flags)`
+  and `Desktop shell (gate)` (from `desktop-shell.yml`); keep these names,
+  and every shard and perf job behind `Playwright (Chromium)`. `tests/unit/ci/ci-workflow.test.ts`
   checks the job names, the shards, the gate's `needs` and runs the docs-only
   and verdict scripts. Merge queue setup: `docs/operations/deploy-runbook.md`.
 - **Draft pull requests:** while a pull request is a draft, `Changed files`
