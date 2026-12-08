@@ -57,6 +57,8 @@ const EXPLAIN: Record<string, string> = {
   ws_server_full: "the server has no sockets left (MAX_WS_SOCKETS)",
   throttled:
     "the server's Throttle refused the connection (too many attempts per minute); this address may be banned for HOCUS_THROTTLE_BAN_MINUTES; wait, then re-run with a larger --interval-ms",
+  server_busy:
+    "the server is over its memory budget (HOCUS_MAX_LOADED_DOC_BYTES); re-run later, documents already written are kept",
   update_overlap:
     "the server held part of this update already (a concurrent writer); re-run",
 };

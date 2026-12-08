@@ -18,8 +18,8 @@ import { type ArmP95, pairedRatio, runTrial } from "./helpers/typing-trial";
  * CI's perf runner).
  *
  * 500 headings by default, not §8's 1,000: a 1,000-heading document
- * (about 2.4 MB) is over the 2 MiB document cap every Hocus runs with, so
- * the server refuses it.
+ * (about 2.4 MB) was over the 2 MiB document cap every Hocus ran with
+ * until #511 (8 MiB now), and the budget's baseline is the 500 run.
  */
 const PERF_SHAPE = parsePerfShape(process.env.PERF_SHAPE);
 const PERF_ROUNDS = Number(process.env.PERF_COMMENTS_ROUNDS ?? 5);

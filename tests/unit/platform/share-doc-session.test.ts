@@ -16,6 +16,7 @@ import {
   RETRY_MAX_MS,
   retryDelay,
   SCHEMA_REJECTED_REASON,
+  SERVER_BUSY_REASON,
   type ShareProvider,
   STABLE_SYNC_MS,
 } from "@/lib/platform/web/share-doc-session";
@@ -282,6 +283,48 @@ describe("images (P4.4d-3)", () => {
     events.emit("authenticationFailed", { reason: "sharing_stopped" });
     events.emit("synced", {});
     expect(synced).toBe(2);
+  });
+});
+
+describe("server_busy (the server's memory budget)", () => {
+  it("a refused load retries with backoff, never faster than 30 s", () => {
+    const { share, events, timers } = setup();
+    for (let i = 0; i < 6; i++)
+      events.emit("authenticationFailed", { reason: SERVER_BUSY_REASON });
+    expect(timers.map((t) => t.ms)).toEqual([
+      2000, 4000, 8000, 16000, 30000, 30000,
+    ]);
+    expect(share.getConnection()).toMatchObject({
+      kind: "retrying",
+      reason: SERVER_BUSY_REASON,
+    });
+  });
+
+  it("a refused edit retries five times, then pauses until retry()", () => {
+    const { share, events, timers } = setup();
+    const delays: number[] = [];
+    for (let tries = 1; tries <= RETRYABLE_TRIES; tries++) {
+      events.emit("synced", {});
+      const before = timers.length;
+      events.emit("close", { event: { reason: SERVER_BUSY_REASON } });
+      const timer = timers[before];
+      delays.push(timer?.ms ?? -1);
+      timer?.run();
+    }
+    expect(delays).toEqual([2000, 4000, 8000, 16000, RETRY_MAX_MS]);
+    events.emit("synced", {});
+    const before = timers.length;
+    events.emit("close", { event: { reason: SERVER_BUSY_REASON } });
+    expect(timers.length).toBe(before);
+    expect(share.getConnection()).toEqual({
+      kind: "paused",
+      reason: SERVER_BUSY_REASON,
+    });
+  });
+
+  it("matches the server guard's reason", async () => {
+    const { SERVER_BUSY } = await import("@/lib/security/hocus-document-guard");
+    expect(SERVER_BUSY_REASON).toBe(SERVER_BUSY.reason);
   });
 });
 

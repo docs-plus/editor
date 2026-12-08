@@ -45,6 +45,11 @@ function noticeText(reason: string, canCopy: boolean): string {
         "core.notice.overlap",
         "The server kept turning down this document's latest changes, so syncing paused. Your changes on this device are kept; reload to try again.",
       );
+    case "server_busy" satisfies ReadOnlyReason:
+      return t(
+        "core.notice.serverBusy",
+        "The server is busy right now, so this document can't load or save. Your changes on this device are kept; reload in a few minutes to try again.",
+      );
     case "schema_rejected" satisfies ReadOnlyReason:
       return t(
         "core.notice.rejected",
@@ -73,6 +78,7 @@ const RELOAD_REASONS = new Set<string>([
   CLIENT_OUTDATED,
   GUARD_OUTDATED,
   "update_overlap" satisfies ReadOnlyReason,
+  "server_busy" satisfies ReadOnlyReason,
 ]);
 
 /** How long Reload waits for device copies before reloading anyway. */
@@ -203,7 +209,7 @@ function CopyButton({
 
 /**
  * Why this document can't be edited: a server refusal (size, deleted,
- * outdated client, schema) or the schema guard (`outdated`, `unrepairable`).
+ * outdated client, schema, server busy) or the schema guard (`outdated`, `unrepairable`).
  * `onCopy`, from a host that can make documents, offers a copy when the
  * document is over the size limit.
  */

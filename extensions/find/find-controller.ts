@@ -34,7 +34,7 @@ export const MAX_REPLACEMENT_LENGTH = 1_000;
 /**
  * The most bytes one Replace all may add to the document. Past it the bar
  * says "Too large to replace". It keeps one click's growth far below the
- * server's limit (`MAX_DOC_SIZE_BYTES`, 2 MiB in production), past which
+ * server's limit (`MAX_DOC_SIZE_BYTES`, 8 MiB in production), past which
  * the document turns read-only with the change unsaved; a document already
  * near that limit is refused by the server as for any other edit.
  */

@@ -10,6 +10,7 @@ import {
   countNonSystemDocuments,
   documentExists,
   isTombstoned,
+  storedDocumentBytes,
   upsertDocumentActivity,
 } from "../lib/security/activity-store";
 import { getPinnedClientIp, pinClientIp } from "../lib/security/client-ip";
@@ -38,13 +39,16 @@ import {
   HOCUS_AUTH_TIMEOUT_MS,
   HOCUS_BACKPRESSURE_LIMIT_BYTES,
   HOCUS_HOST,
+  HOCUS_MAX_LOADED_DOC_BYTES,
   HOCUS_MAX_PAYLOAD_BYTES,
   HOCUS_MIN_CLIENT_SCHEMA,
   HOCUS_TABLE_FILL_ON_LOAD,
   HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
+  LARGEST_DOC_CAP_BYTES,
   MAX_AWARENESS_STATE_BYTES,
   MAX_DOC_SIZE_BYTES,
   MAX_WS_SOCKETS,
+  sizeConfigWarnings,
   WS_SOCKETS_PER_IP,
   WS_UPGRADE_RATE_LIMIT_PER_MINUTE,
 } from "../lib/security/guardrail-config";
@@ -52,6 +56,10 @@ import { guardrailRefusal } from "../lib/security/guardrail-refusal";
 import { startAdminListener } from "../lib/security/hocus-admin";
 import { createHocusDeleteRoute } from "../lib/security/hocus-delete-route";
 import { DocumentGuard } from "../lib/security/hocus-document-guard";
+import {
+  HOCUS_MESSAGE_AUTH,
+  readFrameHeader,
+} from "../lib/security/hocus-frame";
 import { createHocusHttpRoutes } from "../lib/security/hocus-http-routes";
 import { buildHocusServerExtensions } from "../lib/security/hocus-server-extensions";
 import { withoutPendingSyncStep2 } from "../lib/security/sync-step2-pending";
@@ -128,6 +136,13 @@ if (process.env.NODE_ENV === "production") {
   }
 }
 
+for (const warning of sizeConfigWarnings({
+  largestDocCapBytes: LARGEST_DOC_CAP_BYTES,
+  maxPayloadBytes: HOCUS_MAX_PAYLOAD_BYTES,
+  maxLoadedBytes: HOCUS_MAX_LOADED_DOC_BYTES,
+}))
+  console.warn(`[hocus] ${warning}`);
+
 const guardrails = createWsGuardrails();
 const socketGate = createSocketGate({
   socketsPerIp: WS_SOCKETS_PER_IP,
@@ -188,6 +203,9 @@ const documentGuard = new DocumentGuard({
   comments: HOCUS_COMMENTS,
   commentRates: HOCUS_COMMENT_RATES,
   isDeletedDocument: (name) => isTombstoned(db, name),
+  // The memory budget (0: none); shares count and are refused like any other.
+  maxLoadedBytes: HOCUS_MAX_LOADED_DOC_BYTES,
+  storedBytes: (name) => storedDocumentBytes(db, name),
 });
 
 const persistence = createSqlitePersistence(db, {
@@ -393,6 +411,8 @@ const server = Bun.serve<SocketData>({
       );
       ws.data.connection = hocuspocus.handleConnection(socket, ws.data.request);
       // Sockets that never authenticate would otherwise stay open forever.
+      // Only an Auth frame stops it: any other complete frame (junk, or
+      // awareness queued before auth) leaves the timer running.
       ws.data.authTimer = setTimeout(() => {
         logAbuseEvent("ws_auth_timeout", { ip: ws.data.ip });
         ws.close(4408, "auth_timeout");
@@ -405,7 +425,10 @@ const server = Bun.serve<SocketData>({
       // they would reset the whole socket (tab list included) at 1,000 frames.
       // Only outdated sockets parse headers, so the hot path is unchanged.
       if (ws.data.outdated && shouldDropOutdatedFrame(frame)) return;
-      if (ws.data.authTimer) {
+      if (
+        ws.data.authTimer &&
+        readFrameHeader(frame)?.messageType === HOCUS_MESSAGE_AUTH
+      ) {
         clearTimeout(ws.data.authTimer);
         ws.data.authTimer = undefined;
       }

@@ -18,12 +18,13 @@ import {
  * (preferences design §5.15 `perf`): a text size or spacing change on a
  * large document lays out once and runs no editor transaction, so
  * HeadingScale rebuilds nothing. The design names a 1,000-heading
- * fixture; the server refuses that one (2 MiB cap), so this uses 500.
+ * fixture; the server refused that one under the 2 MiB cap production ran
+ * until #511 (8 MiB now), so this uses 500.
  */
 
 /**
- * The 500-heading document (about 1.2 MB, the largest the server keeps
- * under its 2 MiB cap; the typing suite uses the same generator).
+ * The 500-heading document (about 1.2 MB, the largest the server kept
+ * under its former 2 MiB cap; the typing suite uses the same generator).
  */
 async function openLarge(page: Page, look: Look) {
   await page.addInitScript((look) => {

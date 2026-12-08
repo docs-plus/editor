@@ -469,10 +469,10 @@ jobs:
     permissions:
       contents: read
     env:
-      # Production's cap (ecosystem.config.cjs), for the server and the
-      # assertion: 50,000 toggles grow the state to about 1.1 MB (Yjs keeps
-      # a tombstone per removed format run), past the 1 MiB default.
-      MAX_DOC_SIZE_BYTES: "2097152"
+      # Production's cap (ecosystem.config.cjs, 8 MiB), for the server and
+      # the assertion: 50,000 toggles grow the state to about 1.1 MB (Yjs
+      # keeps a tombstone per removed format run), past the 1 MiB default.
+      MAX_DOC_SIZE_BYTES: "8388608"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

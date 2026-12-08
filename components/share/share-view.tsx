@@ -26,6 +26,7 @@ import { OFFLINE_CACHE_ENABLED } from "@/lib/offline/offline-cache";
 import { createShareBlobStore } from "@/lib/platform/web/share-blob-store";
 import {
   createShareSession,
+  SERVER_BUSY_REASON,
   type ShareConnection,
   type ShareSession,
 } from "@/lib/platform/web/share-doc-session";
@@ -89,6 +90,13 @@ export const SHARE_REFUSED_COPY: Readonly<Record<string, string>> = {
 export const SHARE_PAUSED_COPY =
   "The server keeps turning down a change, so syncing is paused. Your edits stay on this page until you retry.";
 
+/** The server is over its memory budget (`server_busy`). */
+export const SHARE_SERVER_BUSY_COPY = {
+  retrying: "The server is busy right now. Trying again…",
+  paused:
+    "The server is busy right now, so syncing is paused. Your edits stay on this page until you retry.",
+} as const;
+
 /** The status line under the header, or null when live. */
 export function shareStatusCopy(
   connection: ShareConnection,
@@ -98,7 +106,9 @@ export function shareStatusCopy(
     case "connecting":
       return "Connecting…";
     case "retrying":
-      return "Can't reach this document right now. Trying again…";
+      return connection.reason === SERVER_BUSY_REASON
+        ? SHARE_SERVER_BUSY_COPY.retrying
+        : "Can't reach this document right now. Trying again…";
     case "ended":
       return SHARE_ENDED_COPY[connection.reason];
     case "outdated":
@@ -106,7 +116,9 @@ export function shareStatusCopy(
     case "refused":
       return SHARE_REFUSED_COPY[connection.reason] ?? SHARE_REFUSED_COPY.other;
     case "paused":
-      return SHARE_PAUSED_COPY;
+      return connection.reason === SERVER_BUSY_REASON
+        ? SHARE_SERVER_BUSY_COPY.paused
+        : SHARE_PAUSED_COPY;
     case "live":
       return connection.readOnly && role === "edit"
         ? "Editing was turned off for everyone. You can still read it."

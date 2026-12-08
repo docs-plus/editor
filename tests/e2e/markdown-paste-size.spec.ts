@@ -241,7 +241,7 @@ test.describe("Markdown paste off the main thread", () => {
     for (const [name, make] of LANDING.filter(([n]) => !slowPlain.has(n))) {
       // A document of its own: Yjs keeps every reset paste's structs, and
       // one document took the 8 KiB pastes and four of these past Hocus's
-      // 2 MiB cap; refused, it turns read-only and the next paste never
+      // document cap (2 MiB then, 8 MiB since #511); refused, it turns read-only and the next paste never
       // lands (Firefox, slower than the refusal, met it every run).
       await open(page);
       const { blockMs, decideMs } = await fastestPaste(

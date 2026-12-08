@@ -151,7 +151,7 @@ export function docLargeSet(headingCounts: readonly number[] = [1000, 2000]) {
 export function docNearCapSet(target = NEAR_CAP_TARGET_BYTES) {
   return {
     name: "doc-near-cap",
-    contents: "1.9 MiB of Yjs state, under the 2 MiB production cap",
+    contents: "7.6 MiB of Yjs state, under the 8 MiB production cap",
     usedBy: "T11, size refusals",
     generate(dir, rng) {
       return {

@@ -335,6 +335,11 @@ describe("closeSignal", () => {
       type: "REFUSED",
       reason: "1009",
     });
+    // The server's memory budget: paused as busy, never a plain redial.
+    expect(closeSignal({ code: 4503, reason: "server_busy" })).toEqual({
+      type: "REFUSED",
+      reason: "server_busy",
+    });
     expect(closeSignal({ code: 1006, reason: "" })).toEqual({
       type: "SOCKET_DOWN",
     });

@@ -69,7 +69,7 @@ export const fillBytes = (size: Pick<FillSize, "cells" | "patched">) =>
  * window leaves the table as stored and locks its layout: its next edit
  * wrote a fill to Yjs, over 1 MB at 14,000 short rows, past the size cap,
  * and two windows whose edits crossed both wrote one. At 64 KiB that
- * doubling costs at most 128 KiB, 6% of production's 2 MiB cap.
+ * doubling costs at most 128 KiB, under 2% of production's 8 MiB cap.
  *
  * A code constant, not an environment setting: windows and Hocus must
  * read the same number, or a table between theirs would be filled twice

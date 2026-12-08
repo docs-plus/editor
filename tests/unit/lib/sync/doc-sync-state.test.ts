@@ -328,6 +328,12 @@ describe("what never moves", () => {
     });
   });
 
+  test("server_busy (the server's memory budget) waits as busy, retrying on its own", () => {
+    const state = reduceSync(online, refused("server_busy"));
+    expect(state).toEqual(paused("busy"));
+    expect(retriesOnItsOwn(state)).toBe(true);
+  });
+
   test("refusal text that names an Object prototype key is still unknown", () => {
     expect(refusalOf("toString")).toEqual({ to: "paused", reason: "refused" });
     expect(refusalOf("__proto__")).toEqual({ to: "paused", reason: "refused" });

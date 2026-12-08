@@ -15,7 +15,8 @@ export const ROOT_SWEEP_ORIGIN = "editor-root-sweep";
  * queued bytes reach `flushMaxBytes` first: then the releasing update goes
  * out alone, open editors receive content y-tiptap cannot project (it throws),
  * and a keystroke before the sweep arrives rewrites the document from a stale
- * view. Hocuspocus's 1 MiB default is within reach of one 2 MiB frame.
+ * view. Hocuspocus's 1 MiB default is within reach of one frame (the frame
+ * cap follows the document caps: 8 MiB and more in production).
  *
  * `flushMaxBytes` only bounds what one document queues for one window
  * (Document.handleUpdate); the window still closes at the end of the turn, so

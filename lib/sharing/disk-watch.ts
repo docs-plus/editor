@@ -5,8 +5,8 @@ import { createAbuseLogLimiter } from "@/lib/security/abuse-log-limiter";
 
 /**
  * Free space on the shared host's database volume (Gate 4 follow-up "Disk
- * on the shared host": 2,000 shares × 2 MiB is about 4 GiB, next to the
- * sandbox on the same disk). Checked every `intervalMs`:
+ * on the shared host": 2,000 shares × 8 MiB is about 16 GiB, next to the
+ * sandbox and its backups on the same disk). Checked every `intervalMs`:
  * - below `minFreeBytes`, `isLow()` is true and the share API refuses new
  *   shares (existing ones keep syncing and storing);
  * - below `warnFreePercent`, each check counts `disk_low` for the alerts.

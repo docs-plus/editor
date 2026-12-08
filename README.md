@@ -216,8 +216,10 @@ Production's server settings are the `env` blocks in `ecosystem.config.cjs`
 | `HOCUS_PORT`, `HOCUS_HOST` | 1234, `0.0.0.0` | Where Hocuspocus listens. |
 | `TRUSTED_PROXY` | off | `1` only when every request comes through one reverse proxy that appends `X-Forwarded-For`. |
 | `HOCUS_ALLOWED_ORIGINS` | any | Comma-separated browser origins allowed to open sockets. |
-| `MAX_DOC_SIZE_BYTES` | 1 MiB | Per-document cap; production and `make dev` set 2 MiB. Playground and tab-list caps are separate. |
-| `WS_CONNECTION_LIMIT`, `WS_SOCKETS_PER_IP`, `MAX_WS_SOCKETS` | 10, 30, 5000 | Connection limits. |
+| `MAX_DOC_SIZE_BYTES` | 1 MiB | Per-document cap; production and `make dev` set 8 MiB. Playground and tab-list caps are separate. |
+| `HOCUS_MAX_PAYLOAD_BYTES`, `HOCUS_BACKPRESSURE_LIMIT_BYTES` | largest document cap + 64 KiB (at least 2 MiB); twice that (at least 8 MiB) | Largest incoming frame (bigger closes with 1009) and outbound buffer per socket. Both follow the document caps, so a whole document fits one frame; leave them unset. |
+| `HOCUS_MAX_LOADED_DOC_BYTES` | 0 (no budget) | Memory budget: the most encoded bytes every loaded document may hold together. Past it, loading another document and edits that add content are refused as `server_busy` (deletions pass; tab list and Playground exempt). Production sets 32 MiB; Hocus spends about 60–130x a document's encoded size, so size it to the host's RAM. |
+| `WS_CONNECTION_LIMIT`, `WS_SOCKETS_PER_IP`, `MAX_WS_SOCKETS` | 10, 30, 5000 | Connection limits. Production allows 12 sockets per IP: each can hold one unfinished frame up to the frame cap. |
 | `DOC_CREATION_RATE_LIMIT`, `MAX_TOTAL_DOCUMENTS` | 10/h, 2000 | Document creation limits. |
 | `RETENTION_DAYS`, `TOMBSTONE_RETENTION_DAYS` | 30, 90 | Idle documents are deleted and tombstoned; tombstones outlive offline copies. |
 | `PURGE_KEEP_DOCUMENTS` | none | Comma-separated exact document names the retention purge never deletes or tombstones (at most 64; invalid entries are ignored and logged). Production keeps the showcase (`editor-purge` env); `bun run seed:showcase --print-ids` prints a namespace's list. |

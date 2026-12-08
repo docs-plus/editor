@@ -122,6 +122,14 @@ export function documentExists(db: Database, name: string): boolean {
   );
 }
 
+/** A document's stored state in bytes, 0 without a row (the memory budget). */
+export function storedDocumentBytes(db: Database, name: string): number {
+  const row = db
+    .prepare("SELECT length(data) AS bytes FROM documents WHERE name = ?")
+    .get(name) as { bytes: number | null } | null;
+  return row?.bytes ?? 0;
+}
+
 /** `keep` as a JSON array, for `json_each(?)` in a query. */
 const keepJson = (keep: ReadonlySet<string>) => JSON.stringify([...keep]);
 

@@ -531,16 +531,22 @@ make test-perf PERF_HEADINGS=200                  # single size
 make test-perf PERF_HEADINGS=10,50,200           # multiple sizes
 make test-perf PERF_SHAPE=mixed                   # random heading hierarchy (H2–H6)
 make test-perf PERF_SHAPE=deep PERF_HEADINGS=50   # deep shape + 50 headings
-make test-perf PERF_HEADINGS=500                  # 500 headings: needs make dev's 2 MiB cap
+make test-perf PERF_HEADINGS=500                  # 500 headings: needs make dev's 8 MiB cap
 ```
 
 **Document size cap.** A 500-heading flat document is about 1.2 MB as JSON,
 over Hocuspocus's 1 MiB default `MAX_DOC_SIZE_BYTES`. The `Makefile` is the
 one source of the test cap: `make dev-hocus` (and so `make dev`, Playwright's
 `webServer`, CI's e2e job and every nightly job) starts Hocus with
-production's `MAX_DOC_SIZE_BYTES=2097152` (`ecosystem.config.cjs`); an
+production's `MAX_DOC_SIZE_BYTES=8388608` (`ecosystem.config.cjs`); an
 environment value overrides it. A Hocus started some other way (`bun run
-hocus` by hand) keeps the 1 MiB default and refuses such a document. Every
+hocus` by hand) keeps the 1 MiB default and refuses such a document.
+`tests/unit/ci/doc-size-cap.test.ts` keeps the production value, the
+Makefile, the nightly colour soak and the fixtures' `PRODUCTION_DOC_CAP_BYTES`
+equal, and checks that the frame and outbound buffer caps fit a whole
+document at the cap; `tests/unit/scripts/hocus-large-frame.test.ts` sends a
+3 MiB transaction through a spawned Hocus at that cap and reads it back from
+a fresh client (with the old 2 MiB frame cap it never arrives). Every
 spec that seeds a large document (`performance.spec.ts`,
 `toolbar-perf.spec.ts`, `performance-collab.spec.ts`, `soak.spec.ts`,
 `soak-collab.spec.ts`) calls `EditorPage.expectSavedToServer()` after
@@ -619,6 +625,15 @@ Unit tests:
 - `tests/unit/components/document-notice-copy.test.tsx`: offered only for `document_too_large` with a host copy; the button is `aria-disabled` while copying; the Still saving, offline, failed and tab-limit messages go in the `role="status"` line, not the alert.
 - `tests/unit/lib/comments/copies.test.ts`: `cloneDocumentInto`.
 - `tests/unit/platform/document-index-contract.ts`: `create({ id })` on every `DocumentIndex` and `LibraryIndex`. `bun scripts/measure-paste-clear-growth.ts [cycles]` prints what such cycles add to the stored state.
+
+### Server busy (`server-busy.spec.ts`)
+
+The memory budget (`HOCUS_MAX_LOADED_DOC_BYTES`): past it, Hocus refuses to load another document and refuses edits that add content (`server_busy`). The spec spawns its own Hocus with a 60,000-byte budget (`spawnHocus()`) and fills most of it with a script client holding a 44 KB document open, then:
+
+- opens a stored 24 KB document: refused at load, the editor shows "The server is busy right now…" with **Reload**; over 12 s the page sends one Auth frame for it (no rejoin) and the server logs one refusal; once the filler leaves, Reload opens it, editable;
+- opens a new document and pastes about 25 KB: the server closes it with `server_busy`, the editor turns read-only with the notice, and again one Auth frame and one `ws_server_busy` line in 12 s.
+
+Unit tests: `tests/unit/lib/security/hocus-document-guard.test.ts` (`memory budget`: the total across documents, a loading document's stored size held until it loads or fails, unload and store, load and growth refusals, deletions passing, the tab list and Playground outside it, off at 0), `tests/unit/lib/collab-session.test.ts`, `tests/unit/platform/share-doc-session.test.ts`, `tests/unit/lib/sync/doc-sync-state.test.ts` and `tests/unit/ci/doc-size-cap.test.ts` (production's 32 MiB budget and 12 sockets per IP, the startup warnings).
 
 ### PWA Tests
 
@@ -916,7 +931,7 @@ during the run.
 ```bash
 make dev-hocus > hocus.log 2>&1 &
 SOAK_HOCUS_LOG=hocus.log bun run test:soak:color            # 3,000 toggles
-COLOR_SOAK_TOGGLES=50000 MAX_DOC_SIZE_BYTES=2097152 bun run test:soak:color
+COLOR_SOAK_TOGGLES=50000 MAX_DOC_SIZE_BYTES=8388608 bun run test:soak:color
 SOAK_HOCUS_LOG=hocus.log bun run test:soak:mixed-version    # 30 rounds per phase
 ```
 
@@ -932,8 +947,8 @@ editor schema and the mark allowlist; the state stays under
 second half is at most 1.5× the first half's. Yjs keeps a tombstone for each
 removed format run, so the state grows linearly, about 20–23 B per toggle:
 50,000 toggles reach about 1.1 MB, past the 1 MiB default cap, so the
-nightly job runs server and script at production's 2 MiB
-(`MAX_DOC_SIZE_BYTES=2097152`). The cap is the only bound on this growth.
+nightly job runs server and script at production's 8 MiB
+(`MAX_DOC_SIZE_BYTES=8388608`). The cap is the only bound on this growth.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -943,7 +958,7 @@ nightly job runs server and script at production's 2 MiB
 | `COLOR_SOAK_RATE` | `1000` | Toggles per second, all clients (`0` = unpaced) |
 | `COLOR_SOAK_SEED` | time | PRNG seed, printed; set it to replay a run |
 | `COLOR_SOAK_URL` | `ws://127.0.0.1:1234` | Hocuspocus WebSocket URL |
-| `MAX_DOC_SIZE_BYTES` | `1048576` | Size cap; give the server the same value (`make dev-hocus` alone runs at `2097152`, so the script's default is stricter than the server) |
+| `MAX_DOC_SIZE_BYTES` | `1048576` | Size cap; give the server the same value (`make dev-hocus` alone runs at `8388608`, so the script's default is stricter than the server) |
 
 **Mixed-version soak (`mixed-version-soak.ts`, spec §3.1 N+1 ship gate).**
 `HOCUS_MIN_CLIENT_SCHEMA` stays unset (log-only by env), but the built-in
