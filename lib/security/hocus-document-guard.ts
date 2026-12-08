@@ -66,6 +66,7 @@ import {
   rewritePendingStructs,
 } from "@/lib/security/map-entry-shape";
 import { watchMapEntrySplits } from "@/lib/security/map-entry-split";
+import { isOperatorContext } from "@/lib/security/operator-context";
 import {
   trimPendingDeletes,
   watchPendingDeletes,
@@ -85,7 +86,6 @@ import {
   hasRepeatedClientBlock,
   type UpdateDeleteSet,
 } from "@/lib/security/update-roots";
-import { isOperatorContext } from "@/lib/sharing/share-comment-takedown";
 import { isShareNamespace } from "@/lib/sharing/share-name";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { encodeOverlapHint } from "@/lib/sync/overlap-hint";
@@ -808,7 +808,13 @@ export class DocumentGuard implements Extension {
     instance,
     requestHeaders,
   }: onLoadDocumentPayload): Promise<void> {
-    this.instance ??= instance;
+    // One guard per Hocuspocus: `heldBytes()` prunes sizes against this
+    // instance's documents, so a second one would lose its sizes (and its
+    // size cap) without a word.
+    if (this.instance && this.instance !== instance) {
+      throw new Error("DocumentGuard serves one Hocuspocus instance");
+    }
+    this.instance = instance;
     const budget = this.options.maxLoadedBytes ?? 0;
     if (budget <= 0) return;
     const incoming = this.options.storedBytes?.(documentName) ?? 0;

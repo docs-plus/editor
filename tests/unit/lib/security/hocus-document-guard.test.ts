@@ -21,7 +21,7 @@ import {
   SCHEMA_REJECTED,
   SERVER_BUSY,
 } from "@/lib/security/hocus-document-guard";
-import { OPERATOR_CONTEXT } from "@/lib/sharing/share-comment-takedown";
+import { OPERATOR_CONTEXT } from "@/lib/security/operator-context";
 import deeplyNested from "@/tests/fixtures/deeply-nested.json";
 import emptyDoc from "@/tests/fixtures/empty-document.json";
 import mixedContent from "@/tests/fixtures/mixed-content.json";
@@ -1067,6 +1067,15 @@ describe("memory budget (HOCUS_MAX_LOADED_DOC_BYTES)", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("refuses to serve a second Hocuspocus instance", async () => {
+    const guard = guardWith({ a: 10, b: 10 });
+    await loadIn(guard, hocuspocus(), "a", new Y.Doc());
+    // Its sizes would be pruned against the first instance's documents.
+    await expect(loadIn(guard, hocuspocus(), "b", new Y.Doc())).rejects.toThrow(
+      "DocumentGuard serves one Hocuspocus instance",
+    );
   });
 
   it("lets an operator's takedown load past it", async () => {

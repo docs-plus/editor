@@ -14,14 +14,14 @@ import type * as Y from "yjs";
 import { COMMENTS_ROOT, parseKey } from "@/lib/comments/model";
 import { documentExists } from "@/lib/security/activity-store";
 import type { DeleteCommentResult } from "@/lib/security/hocus-admin";
+import { OPERATOR_CONTEXT } from "@/lib/security/operator-context";
 import { shareDocumentName } from "@/lib/sharing/share-name";
 import { getShare } from "@/lib/sharing/share-store";
 
-/** Context of the operator's direct connections: hooks skip their counters. */
-export const OPERATOR_CONTEXT = { operator: true } as const;
-
-export const isOperatorContext = (context: unknown): boolean =>
-  (context as { operator?: unknown } | undefined)?.operator === true;
+export {
+  isOperatorContext,
+  OPERATOR_CONTEXT,
+} from "@/lib/security/operator-context";
 
 /** Deletes every key of thread `tid` (head, anchors, status, messages). */
 export function deleteThreadKeys(map: Y.Map<unknown>, tid: string): number {
