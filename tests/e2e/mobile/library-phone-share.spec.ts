@@ -338,14 +338,15 @@ test.describe("Print on a phone", () => {
     page,
     browserName,
   }) => {
-    // It types a long document; Linux WebKit runners vary several-fold.
+    // It types a long document, and Linux WebKit slows several-fold while
+    // parallel workers share the runner's CPU.
     test.slow();
     await stubShare(page, { can: true });
     await openLibrary(page);
     await newDocument(page, "Long");
-    // Short lines in one type call ("\n" presses Enter): the nightly's
-    // Linux WebKit runner sometimes types at about 20 ms a key under its
-    // trace, and 45 long lines (about 1,200 keys) then ran past 30 s. Each
+    // Short lines in one type call ("\n" presses Enter): while the nightly's
+    // other workers load its runner, Linux WebKit types at 21–25 ms a key,
+    // and 45 long lines (about 1,200 keys) then ran past 30 s. Each
     // line is still a paragraph, and 45 of them still run past one screen.
     const lines = Array.from({ length: 45 }, (_, i) => `\nLine ${i + 1}.`);
     await page.keyboard.type(lines.join(""));
