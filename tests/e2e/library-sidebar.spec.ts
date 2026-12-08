@@ -786,6 +786,8 @@ test.describe("accessibility", () => {
       await expect(page.getByRole("option").first()).toBeVisible();
       expect((await scan()).violations).toEqual([]);
       await page.keyboard.press("Escape");
+      // Typing straight after Esc is safe: `focusSoon` no longer takes focus
+      // back from the row the type-ahead reaches (#544, tested above).
 
       await typeTo(page, "work", "folder:f-work");
       await openRowMenu(page);

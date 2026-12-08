@@ -19,13 +19,81 @@ since the previous tag.
   animation frame, even though Base UI had already returned focus. A key
   pressed in that frame (type-ahead or an arrow in the tree) was undone. On
   a loaded phone a frame can take 100 ms or more, and a CI run caught it
-  with Work selected and Archive focused (#541 made that test wait). It now
-  focuses only when focus went nowhere (the body): a press outside on a
-  browser where Base UI skips the return (Chrome on Android), or a return
-  that failed. A new test in `library-sidebar.spec.ts` slows every frame
-  to 450 ms and types straight after Esc.
-- **Bundle:** +19 B gz on the library chunk group (production's flags,
-  123,278 → 123,297 B); `LIBRARY_CHUNK_LEDGER_BYTES` 102,135 → 102,154.
+  with Work selected and Archive focused. It now focuses only when focus
+  went nowhere (the body): a press outside on a browser where Base UI
+  skips the return (Chrome on Android), or a return that failed. A new
+  test in `library-sidebar.spec.ts` slows every frame to 450 ms and types
+  straight after Esc; the axe test drops the frame wait #541 gave it.
+- **Bundle ledger:** +19 B gz on the library chunk group (production's
+  flags, 123,278 → 123,297 B); `LIBRARY_CHUNK_LEDGER_BYTES` 102,135 →
+  102,154. Editor chunk unchanged.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the Linked-from row-cap unit test inserts its links in one commit (#542)
+
+#### Fixed
+
+- **Tests:** "Linked from past the row cap" (`format-2-ops.test.ts`) now
+  inserts its 2,250 links in one commit instead of one each (about 450
+  commits of setup instead of 2,700). Each commit waits for the disk, so
+  the test took 0.3 to 1 s on CI, and once 5.4 s on a loaded runner,
+  failing the required unit check past bun's 5 s default. It checks the
+  same rows. No product code changes.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the library axe test types only after Quick Open's focus return (#541)
+
+#### Fixed
+
+- **Tests:** "axe finds nothing in the sidebar, Quick Open and Move to…"
+  (`library-sidebar.spec.ts`) now waits, after Esc closes Quick Open, for
+  the dialog to leave and two animation frames before it types "work" to
+  reach the Work folder. Quick Open's dialog gives the row focus back as
+  it unmounts, and `focusSoon` (`library-context.tsx`) focuses it again a
+  frame later. In a merge-queue run that frame came late: the type-ahead
+  had reached Work and `focusSoon` moved focus back to Archive, so the
+  test failed both tries (Work selected, Archive focused). No product code
+  changes.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the bubble's tab-switch listener test waits for the continue chip (#540)
+
+#### Fixed
+
+- **Tests:** "tab switch with the bubble open leaves no root and no
+  listeners" (`selection-bubble.spec.ts`) now waits, up to
+  `LAZY_CHUNK_TIMEOUT_MS`, for the continue chip's chunk before its first
+  listener count. The chip's recorder adds a `visibilitychange` and a
+  `pagehide` listener when that chunk loads on the first idle after the
+  editor mounts; under `next dev` on a busy CI runner it loaded after the
+  first count, so the second count read one more of each and the test
+  failed both tries (#539's run). The last count polls for up to 5 s, for
+  the last editor's recorder, which installs on its own first idle; a leak
+  still fails. No product code changes.
+
+#### Deploy
+
+- Nothing to do.
+
+### Fixed: the English strings snapshot lists "Toggle task" (#539)
+
+#### Fixed
+
+- **`i18n-english.spec.ts` failed on every local run**: #503 added the
+  palette's "Toggle task" action without updating
+  `tests/e2e/fixtures/i18n-english-strings.json`, and CI skips that spec
+  outside `feat/l2-*` branches, so nothing caught it. The snapshot is
+  regenerated (`UPDATE_I18N_SNAPSHOT=1`), and its only change is the one
+  added line.
 
 #### Deploy
 
