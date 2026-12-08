@@ -12,6 +12,7 @@ import {
   expectNoSeriousA11yViolations,
   openToolbarTestDoc,
 } from "./helpers/a11y";
+import { openPalette } from "./helpers/palette";
 
 const TEMPLATES = [
   ["Flowchart", "flowchart LR"],
@@ -282,7 +283,7 @@ test.describe("Mermaid templates (M17b)", () => {
     page,
   }) => {
     await openDoc(page);
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await page.keyboard.type("pie chart");
     await page
       .getByRole("option", { name: /^Insert diagram: Pie chart/ })

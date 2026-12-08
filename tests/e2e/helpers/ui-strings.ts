@@ -13,6 +13,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { EditorPage } from "./editor-page";
+import { openPalette } from "./palette";
 
 /** Attributes whose value people read or hear. */
 const ATTRIBUTES = [
@@ -285,7 +286,7 @@ export async function captureSurfaces(
   await settle(page);
 
   await caretInLastParagraph(page);
-  await page.keyboard.press("Alt+Slash");
+  await openPalette(page);
   await expect(page.locator("[data-command-palette]")).toBeVisible();
   await settle(page);
   out.palette = await collectStable(page, "[data-command-palette]");

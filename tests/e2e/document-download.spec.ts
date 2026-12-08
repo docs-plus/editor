@@ -9,6 +9,7 @@ import { decodeTinydoc } from "@/lib/tinydoc/format";
 
 import { expectNoSeriousA11yViolations } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { openPalette } from "./helpers/palette";
 
 /*
  * Web Download (P2.10): ⋯ › Document › Download ▸ saves the open document
@@ -192,10 +193,7 @@ test.describe("⋯ › Document › Download", () => {
       ["download tinydocy", "Q4 plan notes.tinydoc"],
     ]) {
       await page.locator(".tiptap").focus();
-      await page.keyboard.press("Alt+/");
-      await expect(
-        page.locator("[data-command-palette]").getByRole("combobox"),
-      ).toBeFocused();
+      await openPalette(page);
       await page.keyboard.type(query);
       await expect(
         page.getByRole("option", { name: /^Download \./ }).first(),

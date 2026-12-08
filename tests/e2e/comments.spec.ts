@@ -3,6 +3,7 @@ import type { JSONContent } from "@tiptap/core";
 
 import { setTheme } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { openPalette } from "./helpers/palette";
 
 /**
  * The comments UI (comments design §11, P4.10) on the sandbox's editor,
@@ -74,7 +75,7 @@ async function selectText(page: Page, text: string) {
 
 /** Runs the palette's Comment (Alt+/), for when the bubble is away. */
 async function paletteComment(page: Page) {
-  await page.keyboard.press("Alt+/");
+  await openPalette(page);
   await page.keyboard.type("Comment");
   await page
     .locator("[data-command-palette]")
@@ -557,7 +558,7 @@ test.describe("comments UI: filters, count, Hide Comments, reading mode", () => 
 
 /** Runs a palette action by its label. */
 async function palette(page: Page, label: string) {
-  await page.keyboard.press("Alt+/");
+  await openPalette(page);
   await page.keyboard.type(label);
   await page
     .locator("[data-command-palette]")
