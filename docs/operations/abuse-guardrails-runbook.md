@@ -44,15 +44,59 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
   one frame (Copy to a new document, a share's first upload, a large paste) and gets
   one on its first sync, so neither may sit below a document cap: the closed socket
   reconnects into the same close, and the throttle bans it. Leave both unset.
-- Memory: Hocus holds a loaded document as Yjs structs, many times its encoded size.
-  One 7.5 MiB document of 63,000 short paragraphs took the server from about 50 MiB
-  to about 450 MiB RSS (2026-12-08, macOS, Bun 1.4.5). PM2's `max_memory_restart`
-  measures only the `bun run hocus` wrapper, not the server it starts.
+- Memory: Hocus holds a loaded document as Yjs structs, many times its encoded size:
+  about 60x for ordinary text, about 130x for a hostile shape. One 7.5 MiB document
+  of 63,000 short paragraphs took the server from about 50 MiB to about 450 MiB RSS;
+  one 8.28 MB update of 193,000 one-letter paragraphs (one anonymous connection) took
+  it from 54 MiB to about 1,080 MiB, so about **1 GiB per hostile document at the
+  8 MiB cap** (2026-12-08, macOS, Bun 1.4.5). The size cap is per document, and the
+  connection and document limits count, not bytes: without a budget, a few addresses
+  reloading stored hostile documents (they persist `RETENTION_DAYS` and reload
+  without creating) can grow Hocus without bound. RSS doesn't drop after they
+  unload; the freed heap is reused. PM2's `max_memory_restart` measures only the
+  `bun run hocus` wrapper, not the server it starts.
+- `HOCUS_MAX_LOADED_DOC_BYTES` (default 0, no budget; production `33554432`, 32 MiB):
+  the memory budget. Hocus sums every loaded document's encoded size as the size cap
+  counts it (last stored size plus updates since). Past the budget it refuses to load
+  another document and refuses updates that add content, both with reason
+  `server_busy` (close code 4503); deletions pass, as at the size cap. A document's
+  stored size is held from the start of its load, so concurrent loads can't all pass
+  at once. The tab list and Playground are outside it (a fixed few, each under its own
+  cap; refusing the tab list would stop the whole app), but their bytes count. With
+  32 MiB, four hostile documents at the cap fit and a fifth is refused: measured RSS
+  1,937 MiB with three, 2,513 MiB with four (same setup as above), so plan for about
+  2.5–4 GiB. Clients stop syncing the refused document instead of reconnecting
+  (Throttle would ban a loop): the editor turns read-only with "The server is busy
+  right now…" and **Reload**; the `/s/` page retries with backoff (2 s doubling to
+  30 s) and pauses with Retry after five refused edits; desktop live share pauses as
+  busy and retries with its backoff (up to 5 minutes). **Size it to the host's free
+  RAM**: Hocus can reach about 80–130x the budget. To shed memory now, lower it in
+  `ecosystem.config.cjs` and restart `editor-hocus` with `--update-env` (loaded
+  documents stay until their clients leave; new loads and growth are refused until
+  the total is under the new budget). Hocus warns at startup if the budget is below
+  the largest document cap (such a document could never load). `ws_server_busy` and
+  `ws_guardrail_rejected` with `reason: server_busy` lines mean it is refusing.
 - `MAX_AWARENESS_STATE_BYTES=4096`
-- `WS_SOCKETS_PER_IP` (default 3x `WS_CONNECTION_LIMIT`), `MAX_WS_SOCKETS=5000`,
-  `WS_UPGRADE_RATE_LIMIT=60` per minute: admission at the WebSocket upgrade, before
-  any document auth; rejected upgrades get HTTP 429/503
-- `HOCUS_AUTH_TIMEOUT_MS=10000`: sockets that send nothing are closed (4408)
+- `WS_SOCKETS_PER_IP` (default 3x `WS_CONNECTION_LIMIT`; production `12`),
+  `MAX_WS_SOCKETS=5000`, `WS_UPGRADE_RATE_LIMIT=60` per minute: admission at the
+  WebSocket upgrade, before any document auth; rejected upgrades get HTTP 429/503.
+  Bun buffers a whole frame, up to `HOCUS_MAX_PAYLOAD_BYTES` (8,454,144 B in
+  production), before Hocus sees any of it, so every open socket can pin one frame's
+  worth: 30 unauthenticated sockets from one address each holding an unfinished
+  8.3 MB frame took Hocus to 292 MiB (2026-12-08). Production allows 12 per address
+  (about 100 MB at worst): a browser tab multiplexes every document on one socket,
+  and each `/s/` page and each desktop window with a live document opens one more,
+  while the connection limits (10 sandbox and 10 share documents per address) bound
+  what one address can open anyway. Many people behind one address (an office NAT)
+  share the 12; raise it if `ws_upgrade_rejected` with `ws_sockets_per_ip` shows
+  honest traffic.
+- `HOCUS_AUTH_TIMEOUT_MS=10000`: a socket that sends no Auth frame in this time is
+  closed (4408, `ws_auth_timeout`). Only a complete Auth frame stops the timer; other
+  frames (junk, or awareness queued before auth) leave it running. Known limit: the
+  timer only sees complete frames, and an authenticated socket (any token passes for
+  sandbox documents) can still hold one unfinished frame up to
+  `HOCUS_MAX_PAYLOAD_BYTES` for as long as it stays open; `WS_SOCKETS_PER_IP` and
+  `MAX_WS_SOCKETS` bound that.
 - `HOCUS_ALLOWED_ORIGINS` (comma list; `ecosystem.config.cjs` sets
   `https://tiny.docs.plus,app://tinydocy`): browser origins allowed to open sockets.
   `app://tinydocy` is the desktop app's window, which opens a live shared document's
@@ -175,11 +219,17 @@ Search logs for these JSON event names:
 - `documents_delete_system_rejected` (attempt to delete `playground` or `global-tabs`)
 - `ws_guardrail_rejected` with `reason`: `ws_connection_limit_exceeded`,
   `invalid_document_name`, `document_deleted`, `doc_creation_rate_limit_exceeded`,
-  `max_total_documents_exceeded`
+  `max_total_documents_exceeded`, `server_busy` (a load refused by the memory budget,
+  `HOCUS_MAX_LOADED_DOC_BYTES`; fields `heldBytes`, `storedBytes`, `limit`)
 - `ws_upgrade_rejected` with `reason`: `ws_origin_rejected`, `ws_sockets_per_ip`,
   `ws_server_full`, `ws_upgrade_rate`
 - `ws_throttle_ban` (Throttle banned an IP; `scope` is `sandbox`, or `shares` for share documents, which have their own allowance, `SHARE_THROTTLE_*`), `ws_auth_timeout`
 - `ws_update_too_large`, `ws_awareness_too_large`
+- `ws_server_busy`: an update that adds content refused by the memory budget
+  (`HOCUS_MAX_LOADED_DOC_BYTES`); fields `documentName`, `estimatedBytes`, `limit`.
+  Many of them, or of `server_busy` load refusals, mean the budget is full: look for
+  large documents held open (one address with many `ws_server_busy` lines is likely
+  probing), and lower the budget if Hocus RSS is too high for the host
 - `table_fill_skipped` (#423): Hocus loaded a document holding ragged tables
   (rows with too few cells; only a client writing Yjs by hand makes them) and
   skipped, for their size, some it would fill. Hocus fills only tables whose fill is past the

@@ -626,6 +626,15 @@ Unit tests:
 - `tests/unit/lib/comments/copies.test.ts`: `cloneDocumentInto`.
 - `tests/unit/platform/document-index-contract.ts`: `create({ id })` on every `DocumentIndex` and `LibraryIndex`. `bun scripts/measure-paste-clear-growth.ts [cycles]` prints what such cycles add to the stored state.
 
+### Server busy (`server-busy.spec.ts`)
+
+The memory budget (`HOCUS_MAX_LOADED_DOC_BYTES`): past it, Hocus refuses to load another document and refuses edits that add content (`server_busy`). The spec spawns its own Hocus with a 60,000-byte budget (`spawnHocus()`) and fills most of it with a script client holding a 44 KB document open, then:
+
+- opens a stored 24 KB document: refused at load, the editor shows "The server is busy right now…" with **Reload**; over 12 s the page sends one Auth frame for it (no rejoin) and the server logs one refusal; once the filler leaves, Reload opens it, editable;
+- opens a new document and pastes about 25 KB: the server closes it with `server_busy`, the editor turns read-only with the notice, and again one Auth frame and one `ws_server_busy` line in 12 s.
+
+Unit tests: `tests/unit/lib/security/hocus-document-guard.test.ts` (`memory budget`: the total across documents, a loading document's stored size held until it loads or fails, unload and store, load and growth refusals, deletions passing, the tab list and Playground outside it, off at 0), `tests/unit/lib/collab-session.test.ts`, `tests/unit/platform/share-doc-session.test.ts`, `tests/unit/lib/sync/doc-sync-state.test.ts` and `tests/unit/ci/doc-size-cap.test.ts` (production's 32 MiB budget and 12 sockets per IP, the startup warnings).
+
 ### PWA Tests
 
 Every Playwright project runs with `serviceWorkers: "block"` except `pwa`, so caches never leak into other tests.

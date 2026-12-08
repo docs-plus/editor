@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Changed: a document may grow to 8 MiB (#534)
+### Changed: a document may grow to 8 MiB, inside a memory budget for the server (#534)
 
 #### Changed
 
@@ -30,7 +30,27 @@ since the previous tag.
   With the 2 MiB frame cap, a 3 MiB paste never reached the server: the
   socket closed with 1009 and reconnected about 160 times a minute, which
   the throttle bans. A copy of a document with 4.4 MB of content now
-  uploads in one frame.
+  uploads in one frame. Hocus warns at startup if the frame cap is set
+  below the largest document cap.
+- **A memory budget for every loaded document together**
+  (`HOCUS_MAX_LOADED_DOC_BYTES`, off by default, 32 MiB in production).
+  The size cap is per document, so without it a few connections holding
+  hostile documents could grow Hocus without bound: one 8.28 MB update of
+  193,000 one-letter paragraphs takes Hocus from 54 MiB to about 1 GiB.
+  Past the budget, Hocus refuses to load another document and refuses
+  edits that add content, with reason `server_busy`; deletions pass, and
+  the tab list and Playground are outside it. Clients stop instead of
+  reconnecting: the editor turns read-only with "The server is busy right
+  now…" and **Reload**; the `/s/` page retries with its backoff and pauses
+  with Retry after five refused edits; desktop live share pauses as busy
+  and retries with its backoff.
+- **Production allows 12 sockets per IP, down from 30**
+  (`WS_SOCKETS_PER_IP`). Bun holds a whole frame, up to the 8 MiB frame
+  cap, before Hocus sees it, so each socket can pin one: 30 sockets from
+  one address holding unfinished frames took Hocus to 292 MiB. A browser
+  tab multiplexes every document on one socket.
+- **Only an Auth frame stops a new socket's auth timer.** Any complete
+  frame used to, so a socket could clear it with one junk frame.
 
 #### Measured
 
@@ -38,26 +58,39 @@ On a local Hocus and Next dev at the new cap (Chromium, macOS, Bun 1.4.5):
 a 7.5 MiB stored document of 63,000 short paragraphs opened in a fresh
 browser in 3.2 s (editor shown) and 3.5 s (server synced), loaded from
 SQLite and synced to a fresh client in 0.3 s, and a second window saw
-edits both ways. It took Hocus from about 50 MiB to about 450 MiB RSS
-(about 780 MiB after a run that also grew and copied two more large
-documents). One store of it costs about 75 ms (encode plus the load
-check). A document grown to 2.8 MB by paste-and-clear cycles stayed
-editable. The guard counts every update since the last store, so pasting
-several MiB within one store window (at most 10 s) is still refused below
-the real size.
+edits both ways. It took Hocus from about 50 MiB to about 450 MiB RSS.
+One store of it costs about 75 ms (encode plus the load check). A
+document grown to 2.8 MB by paste-and-clear cycles stayed editable. The
+guard counts every update since the last store, so pasting several MiB
+within one store window (at most 10 s) is still refused below the real
+size. With the 32 MiB budget, hostile documents (8.28 MB of one-letter
+paragraphs each) took Hocus to 1,937 MiB RSS with three and 2,513 MiB
+with four; the fifth was refused (`server_busy`) and RSS stayed there.
 
 #### Deploy
 
-Nothing manual: `scripts/deploy.sh` restarts `editor-hocus` from
-`ecosystem.config.cjs` with `--update-env`, which applies the new
-`MAX_DOC_SIZE_BYTES` and the frame and buffer defaults. Don't set
-`HOCUS_MAX_PAYLOAD_BYTES` or `HOCUS_BACKPRESSURE_LIMIT_BYTES` on the host.
-Watch Hocus's memory after the deploy: PM2's `max_memory_restart: 256M`
-for `editor-hocus` measures only the `bun run hocus` wrapper, not the
-server, so it doesn't restart Hocus when large documents load, and it
-doesn't bound the server's memory either. There are up to 2,000 documents
-(`MAX_TOTAL_DOCUMENTS`), so the database can now reach 16 GiB rather than
-4 GiB.
+`scripts/deploy.sh` restarts `editor-hocus` from `ecosystem.config.cjs`
+with `--update-env`, which applies the new values: `MAX_DOC_SIZE_BYTES`
+(8388608), `HOCUS_MAX_LOADED_DOC_BYTES` (33554432) and
+`WS_SOCKETS_PER_IP` (12), plus the frame and buffer defaults. Nothing
+manual, but:
+
+- **Size the memory budget to the host.** Hocus spends about 60x a
+  document's encoded size on ordinary text and up to about 130x on a
+  hostile shape, so 32 MiB means about 2.5–4 GiB of Hocus RSS at worst.
+  The host is shared with other services: lower the budget in
+  `ecosystem.config.cjs` if that is too much
+  (`docs/operations/abuse-guardrails-runbook.md`).
+- Don't set `HOCUS_MAX_PAYLOAD_BYTES` or `HOCUS_BACKPRESSURE_LIMIT_BYTES`
+  on the host.
+- Watch Hocus's memory after the deploy: PM2's `max_memory_restart: 256M`
+  for `editor-hocus` measures only the `bun run hocus` wrapper, not the
+  server, so it neither restarts nor bounds the server.
+- Disk: with up to 2,000 documents (`MAX_TOTAL_DOCUMENTS`) and 2,000
+  shares (`MAX_TOTAL_SHARES`) at 8 MiB each, the database can reach about
+  32 GiB, up from 8 GiB, and the purge's backups copy it: a dated
+  `VACUUM INTO` copy each day kept 14 days, plus `db-first.sqlite` kept
+  forever.
 
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 

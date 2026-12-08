@@ -28,7 +28,7 @@ import {
 } from "@/lib/showcase/content/media";
 import { SHOWCASE_REF_SCHEME, type ShowcaseDoc } from "@/lib/showcase/types";
 
-/** Encoded Yjs size budget per document, well under the 2 MiB cap. */
+/** Encoded Yjs size budget per document, well under the 8 MiB cap. */
 const DOC_BUDGET_BYTES = 24 * 1024;
 /** All documents together: the whole showcase stays a fast first load. */
 const TOTAL_BUDGET_BYTES = 96 * 1024;
