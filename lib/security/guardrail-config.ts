@@ -119,6 +119,13 @@ export const HOCUS_ALLOW_ISOLATED_TABS_DOCS =
 /** Room in a frame for its message header (document name, message types) around the update. */
 export const FRAME_HEADER_ROOM_BYTES = 65_536;
 
+/** The largest of the document caps (user documents, Playground, tab lists). */
+export const LARGEST_DOC_CAP_BYTES = Math.max(
+  MAX_DOC_SIZE_BYTES,
+  MAX_PLAYGROUND_DOC_SIZE_BYTES,
+  MAX_TABS_DOC_SIZE_BYTES,
+);
+
 /**
  * Largest WebSocket frame Hocuspocus accepts; bigger closes with 1009.
  * Default: the largest document cap plus a header's room, at least 2 MiB.
@@ -129,14 +136,7 @@ export const FRAME_HEADER_ROOM_BYTES = 65_536;
  */
 export const HOCUS_MAX_PAYLOAD_BYTES = parseEnvInt(
   process.env.HOCUS_MAX_PAYLOAD_BYTES,
-  Math.max(
-    2_097_152,
-    Math.max(
-      MAX_DOC_SIZE_BYTES,
-      MAX_PLAYGROUND_DOC_SIZE_BYTES,
-      MAX_TABS_DOC_SIZE_BYTES,
-    ) + FRAME_HEADER_ROOM_BYTES,
-  ),
+  Math.max(2_097_152, LARGEST_DOC_CAP_BYTES + FRAME_HEADER_ROOM_BYTES),
   1024,
 );
 
@@ -152,6 +152,42 @@ export const HOCUS_BACKPRESSURE_LIMIT_BYTES = parseEnvInt(
   Math.max(8_388_608, 2 * HOCUS_MAX_PAYLOAD_BYTES),
   65_536,
 );
+
+/**
+ * The server's memory budget: the most encoded bytes (stored state plus
+ * updates since the last store) every loaded document may hold together.
+ * Past it, loading another document and updates that add content are
+ * refused with `server_busy` (deletions pass); the tab list and
+ * Playground are outside it. A loaded document costs Hocus many times its
+ * encoded size (about 60x for ordinary text, about 130x for one-letter
+ * paragraphs), so size it to the host's RAM. 0 (default): no budget.
+ */
+export const HOCUS_MAX_LOADED_DOC_BYTES = parseEnvInt(
+  process.env.HOCUS_MAX_LOADED_DOC_BYTES,
+  0,
+  0,
+);
+
+/** Startup warnings for size settings that contradict each other. */
+export function sizeConfigWarnings(config: {
+  largestDocCapBytes: number;
+  maxPayloadBytes: number;
+  maxLoadedBytes: number;
+}): string[] {
+  const warnings: string[] = [];
+  if (config.maxPayloadBytes < config.largestDocCapBytes)
+    warnings.push(
+      `HOCUS_MAX_PAYLOAD_BYTES (${config.maxPayloadBytes}) is below the largest document cap (${config.largestDocCapBytes}): a document near its cap can't be sent in one frame, and the client's socket closes with 1009 and reconnects`,
+    );
+  if (
+    config.maxLoadedBytes > 0 &&
+    config.maxLoadedBytes < config.largestDocCapBytes
+  )
+    warnings.push(
+      `HOCUS_MAX_LOADED_DOC_BYTES (${config.maxLoadedBytes}) is below the largest document cap (${config.largestDocCapBytes}): a document near its cap can never load`,
+    );
+  return warnings;
+}
 
 /** Largest awareness (presence) state relayed per client (default 4 KiB). */
 export const MAX_AWARENESS_STATE_BYTES = parseEnvInt(

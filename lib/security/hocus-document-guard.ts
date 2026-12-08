@@ -5,6 +5,7 @@ import type {
   beforeHandleMessagePayload,
   Extension,
   onChangePayload,
+  onLoadDocumentPayload,
 } from "@hocuspocus/server";
 import { isTransactionOrigin } from "@hocuspocus/server";
 import * as decoding from "lib0/decoding";
@@ -33,7 +34,10 @@ import {
 import { logAbuseEvent } from "@/lib/security/abuse-log";
 import { getPinnedClientIp } from "@/lib/security/client-ip";
 import { watchWriters } from "@/lib/security/collected-plants";
-import { isTabsDocumentId } from "@/lib/security/doc-id-validator";
+import {
+  isSystemDocumentId,
+  isTabsDocumentId,
+} from "@/lib/security/doc-id-validator";
 import {
   allowedRootsFor,
   documentKindOf,
@@ -45,6 +49,7 @@ import {
   sweepEditorRoot,
   watchEditorRoot,
 } from "@/lib/security/editor-root-sweep";
+import { guardrailRefusal } from "@/lib/security/guardrail-refusal";
 import {
   decodeFrameHeader,
   HOCUS_MESSAGE_STATELESS,
@@ -94,6 +99,15 @@ export const DOCUMENT_TOO_LARGE = {
   code: 4413,
   reason: "document_too_large",
 } as const;
+
+/**
+ * Refusal for loading a document, and close for an update that adds
+ * content, while every loaded document together holds more than
+ * `HOCUS_MAX_LOADED_DOC_BYTES` (the server's memory budget). The clients
+ * stop syncing that document and say the server is busy; reconnecting
+ * would only be refused again, and a loop gets the address banned.
+ */
+export const SERVER_BUSY = { code: 4503, reason: "server_busy" } as const;
 
 /** Close for an update naming a node or mark outside the schema allowlist. */
 export const SCHEMA_REJECTED = {
@@ -173,7 +187,24 @@ type DocumentGuardOptions = {
   comments?: CommentsMode;
   /** `HOCUS_COMMENT_*_PER_MINUTE` (defaults 10 and 40). */
   commentRates?: CommentRates;
+  /**
+   * `HOCUS_MAX_LOADED_DOC_BYTES`: the most encoded bytes (stored plus
+   * pending, as the size cap counts them) every loaded document may hold
+   * together. 0 or unset: no budget.
+   */
+  maxLoadedBytes?: number;
+  /** A document's stored size before it loads, 0 without a row. */
+  storedBytes?: (documentName: string) => number;
 };
+
+/**
+ * The tab list and Playground load and grow past the memory budget: a fixed
+ * few, each under its own cap, and refusing the tab list would stop the
+ * whole app. Their bytes still count.
+ */
+function outsideMemoryBudget(documentName: string): boolean {
+  return isSystemDocumentId(documentName) || isTabsDocumentId(documentName);
+}
 
 /** Logged when the post-apply backstop deletes or restores comment values. */
 const REPAIR_EVENT = "comments_post_apply_repair";
@@ -659,6 +690,10 @@ export class DocumentGuard implements Extension {
   priority = 1000;
 
   private readonly sizes = new Map<string, SizeEstimate>();
+  /** `stored + pending` summed over {@link sizes}. */
+  private loadedBytes = 0;
+  /** Stored bytes held for documents still loading (the memory budget). */
+  private readonly loading = new Map<Y.Doc, number>();
   private readonly repairTimers = new Map<
     string,
     ReturnType<typeof setTimeout>
@@ -721,7 +756,56 @@ export class DocumentGuard implements Extension {
 
   /** Call after persistence writes `sizeBytes` for `documentName`. */
   recordStored(documentName: string, sizeBytes: number): void {
+    this.forgetSize(documentName);
     this.sizes.set(documentName, { stored: sizeBytes, pending: 0 });
+    this.loadedBytes += sizeBytes;
+  }
+
+  /** Every loaded document's bytes, plus what loading ones hold. */
+  heldBytes(): number {
+    let held = this.loadedBytes;
+    for (const [document, bytes] of this.loading) {
+      // Hocuspocus destroys a document whose load failed, and runs no
+      // other hook for it.
+      if (document.isDestroyed) this.loading.delete(document);
+      else held += bytes;
+    }
+    return held;
+  }
+
+  private forgetSize(documentName: string): void {
+    const size = this.sizes.get(documentName);
+    if (!size) return;
+    this.loadedBytes -= size.stored + size.pending;
+    this.sizes.delete(documentName);
+  }
+
+  /**
+   * The memory budget's load check: refused while the loaded documents and
+   * this one's stored state would pass `maxLoadedBytes`. Its stored size
+   * is held until it loads, so concurrent loads can't all pass at once.
+   * Runs before persistence reads the state (priority).
+   */
+  async onLoadDocument({
+    document,
+    documentName,
+    requestHeaders,
+  }: onLoadDocumentPayload): Promise<void> {
+    const budget = this.options.maxLoadedBytes ?? 0;
+    if (budget <= 0) return;
+    const incoming = this.options.storedBytes?.(documentName) ?? 0;
+    if (!outsideMemoryBudget(documentName)) {
+      const held = this.heldBytes();
+      if (held >= budget || held + incoming > budget)
+        throw guardrailRefusal(SERVER_BUSY.reason, {
+          ip: getPinnedClientIp(requestHeaders),
+          documentName,
+          heldBytes: held,
+          storedBytes: incoming,
+          limit: budget,
+        });
+    }
+    this.loading.set(document, incoming);
   }
 
   async afterLoadDocument({
@@ -764,6 +848,7 @@ export class DocumentGuard implements Extension {
     }
     if (allowedRootsFor(documentName).has(COMMENTS_ROOT))
       this.loadComments(documentName, document);
+    this.loading.delete(document);
     this.recordStored(documentName, Y.encodeStateAsUpdate(document).byteLength);
   }
 
@@ -856,6 +941,13 @@ export class DocumentGuard implements Extension {
     if (payload.byteLength <= EMPTY_UPDATE_BYTES) return;
     // Size first: arithmetic, and a delete-only update decodes to no structs.
     this.refuseOverCap(payload, update, document, documentName, requestHeaders);
+    this.refuseOverBudget(
+      payload,
+      update,
+      document,
+      documentName,
+      requestHeaders,
+    );
     // Before the checks, which then see the pending structs it keeps.
     this.cutPendingConflicts(payload, document, documentName, requestHeaders);
     // Share documents keep to the share floor's names (plan §6, P4.6).
@@ -1199,13 +1291,42 @@ export class DocumentGuard implements Extension {
     throw DOCUMENT_TOO_LARGE;
   }
 
+  /**
+   * Closes with `server_busy` when `payload` adds content while every
+   * loaded document together would pass `maxLoadedBytes`. Deletions pass,
+   * as at the size cap.
+   */
+  private refuseOverBudget(
+    payload: Uint8Array,
+    frame: Uint8Array,
+    document: Y.Doc,
+    documentName: string,
+    requestHeaders: beforeHandleMessagePayload["requestHeaders"],
+  ): void {
+    const budget = this.options.maxLoadedBytes ?? 0;
+    if (budget <= 0 || outsideMemoryBudget(documentName)) return;
+    const estimatedBytes = this.heldBytes() + frame.byteLength;
+    if (estimatedBytes <= budget) return;
+    if (addsNoItems(payload, document)) return;
+    logAbuseEvent("ws_server_busy", {
+      ip: getPinnedClientIp(requestHeaders),
+      documentName,
+      estimatedBytes,
+      limit: budget,
+    });
+    throw SERVER_BUSY;
+  }
+
   async onChange({
     document,
     documentName,
     update,
   }: onChangePayload): Promise<void> {
     const size = this.sizes.get(documentName);
-    if (size) size.pending += update.byteLength;
+    if (size) {
+      size.pending += update.byteLength;
+      this.loadedBytes += update.byteLength;
+    }
     if (isTabsDocumentId(documentName))
       this.scheduleTabsRepair(documentName, document);
   }
@@ -1276,7 +1397,7 @@ export class DocumentGuard implements Extension {
     this.syncCheckLogs.flush(documentName);
     this.commentTallies.get(documentName)?.stop();
     this.commentTallies.delete(documentName);
-    this.sizes.delete(documentName);
+    this.forgetSize(documentName);
     clearTimeout(this.repairTimers.get(documentName));
     this.repairTimers.delete(documentName);
   }

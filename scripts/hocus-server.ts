@@ -10,6 +10,7 @@ import {
   countNonSystemDocuments,
   documentExists,
   isTombstoned,
+  storedDocumentBytes,
   upsertDocumentActivity,
 } from "../lib/security/activity-store";
 import { getPinnedClientIp, pinClientIp } from "../lib/security/client-ip";
@@ -38,13 +39,16 @@ import {
   HOCUS_AUTH_TIMEOUT_MS,
   HOCUS_BACKPRESSURE_LIMIT_BYTES,
   HOCUS_HOST,
+  HOCUS_MAX_LOADED_DOC_BYTES,
   HOCUS_MAX_PAYLOAD_BYTES,
   HOCUS_MIN_CLIENT_SCHEMA,
   HOCUS_TABLE_FILL_ON_LOAD,
   HTTP_MUTATION_RATE_LIMIT_PER_MINUTE,
+  LARGEST_DOC_CAP_BYTES,
   MAX_AWARENESS_STATE_BYTES,
   MAX_DOC_SIZE_BYTES,
   MAX_WS_SOCKETS,
+  sizeConfigWarnings,
   WS_SOCKETS_PER_IP,
   WS_UPGRADE_RATE_LIMIT_PER_MINUTE,
 } from "../lib/security/guardrail-config";
@@ -128,6 +132,13 @@ if (process.env.NODE_ENV === "production") {
   }
 }
 
+for (const warning of sizeConfigWarnings({
+  largestDocCapBytes: LARGEST_DOC_CAP_BYTES,
+  maxPayloadBytes: HOCUS_MAX_PAYLOAD_BYTES,
+  maxLoadedBytes: HOCUS_MAX_LOADED_DOC_BYTES,
+}))
+  console.warn(`[hocus] ${warning}`);
+
 const guardrails = createWsGuardrails();
 const socketGate = createSocketGate({
   socketsPerIp: WS_SOCKETS_PER_IP,
@@ -188,6 +199,9 @@ const documentGuard = new DocumentGuard({
   comments: HOCUS_COMMENTS,
   commentRates: HOCUS_COMMENT_RATES,
   isDeletedDocument: (name) => isTombstoned(db, name),
+  // The memory budget (0: none); shares count and are refused like any other.
+  maxLoadedBytes: HOCUS_MAX_LOADED_DOC_BYTES,
+  storedBytes: (name) => storedDocumentBytes(db, name),
 });
 
 const persistence = createSqlitePersistence(db, {

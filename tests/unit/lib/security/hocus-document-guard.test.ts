@@ -19,6 +19,7 @@ import {
   findDisallowedSchemaNames,
   isDocumentUpdateFrame,
   SCHEMA_REJECTED,
+  SERVER_BUSY,
 } from "@/lib/security/hocus-document-guard";
 import deeplyNested from "@/tests/fixtures/deeply-nested.json";
 import emptyDoc from "@/tests/fixtures/empty-document.json";
@@ -808,5 +809,176 @@ describe("awareness ownership (P4.7 review)", () => {
     );
     expect(shared.states.get(5)?.viewer).toBe(true);
     document.destroy();
+  });
+});
+
+describe("memory budget (HOCUS_MAX_LOADED_DOC_BYTES)", () => {
+  const BUDGET = 1000;
+  type Guard = DocumentGuard;
+  const guardWith = (stored: Record<string, number>, budget = BUDGET) =>
+    new DocumentGuard({
+      maxDocumentBytes: () => 1e9,
+      maxAwarenessStateBytes: 4096,
+      maxLoadedBytes: budget,
+      storedBytes: (name) => stored[name] ?? 0,
+    });
+  const load = (guard: Guard, documentName: string, document = new Y.Doc()) =>
+    guard.onLoadDocument({
+      document,
+      documentName,
+      requestHeaders: new Headers(),
+    } as unknown as Parameters<Guard["onLoadDocument"]>[0]);
+  const loaded = (guard: Guard, documentName: string, document: Y.Doc) =>
+    guard.afterLoadDocument({ document, documentName } as unknown as Parameters<
+      Guard["afterLoadDocument"]
+    >[0]);
+  const unloaded = (guard: Guard, documentName: string) =>
+    guard.afterUnloadDocument({ documentName } as Parameters<
+      Guard["afterUnloadDocument"]
+    >[0]);
+  /** A Hocuspocus update frame (sync, update) carrying `update`. */
+  const updateFrame = (
+    documentName: string,
+    update: Uint8Array,
+    document: Y.Doc,
+  ) => {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarString(encoder, documentName);
+    encoding.writeVarUint(encoder, 0);
+    encoding.writeVarUint(encoder, 2);
+    encoding.writeVarUint8Array(encoder, update);
+    return {
+      documentName,
+      update: encoding.toUint8Array(encoder),
+      requestHeaders: new Headers(),
+      document,
+    } as unknown as Parameters<Guard["beforeHandleMessage"]>[0];
+  };
+  const paragraph = () =>
+    Y.encodeStateAsUpdate(
+      prosemirrorJSONToYDoc(
+        getEditorSchema(),
+        titleOnly as JSONContent,
+        "default",
+      ),
+    );
+  const quiet = () => spyOn(console, "warn").mockImplementation(() => {});
+
+  it("holds a loading document's stored size, refusing a load past the budget", async () => {
+    const warn = quiet();
+    try {
+      const guard = guardWith({ a: 400, b: 400, c: 300 });
+      const docA = new Y.Doc();
+      const docB = new Y.Doc();
+      await load(guard, "a", docA);
+      await load(guard, "b", docB);
+      expect(guard.heldBytes()).toBe(800);
+      // Concurrent loads can't all pass: b's bytes are held while it loads.
+      await expect(load(guard, "c")).rejects.toEqual({ reason: "server_busy" });
+      expect(String(warn.mock.calls.at(-1)?.[0])).toContain("server_busy");
+      // A failed load (Hocuspocus destroys its document) gives them back.
+      docB.destroy();
+      expect(guard.heldBytes()).toBe(400);
+      await expect(load(guard, "c")).resolves.toBeUndefined();
+      // Loaded: the reservation becomes the document's encoded size.
+      docA.getText("t").insert(0, "hello");
+      await loaded(guard, "a", docA);
+      const encodedA = Y.encodeStateAsUpdate(docA).byteLength;
+      expect(guard.heldBytes()).toBe(300 + encodedA);
+      // Updates since the last store count until the next store.
+      await guard.onChange({
+        document: docA,
+        documentName: "a",
+        update: new Uint8Array(50),
+      } as unknown as Parameters<Guard["onChange"]>[0]);
+      expect(guard.heldBytes()).toBe(350 + encodedA);
+      guard.recordStored("a", 10);
+      expect(guard.heldBytes()).toBe(310);
+      // Unloading gives its bytes back.
+      await unloaded(guard, "a");
+      expect(guard.heldBytes()).toBe(300);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("refuses a load once the loaded documents reach the budget", async () => {
+    const warn = quiet();
+    try {
+      const guard = guardWith({});
+      guard.recordStored("full", BUDGET);
+      // A new document (no stored row) is refused too.
+      await expect(load(guard, "new")).rejects.toEqual({
+        reason: "server_busy",
+      });
+      await unloaded(guard, "full");
+      await expect(load(guard, "new")).resolves.toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("lets the tab list and Playground load past it", async () => {
+    const guard = guardWith({ playground: 500, "global-tabs": 100 });
+    guard.recordStored("full", 2 * BUDGET);
+    await expect(load(guard, "playground")).resolves.toBeUndefined();
+    await expect(load(guard, "global-tabs")).resolves.toBeUndefined();
+    // Their bytes still count.
+    expect(guard.heldBytes()).toBe(2 * BUDGET + 600);
+  });
+
+  it("refuses an update that adds content past it, on any document", async () => {
+    const warn = quiet();
+    try {
+      const guard = guardWith({});
+      guard.recordStored("other", BUDGET - 10);
+      guard.recordStored("small", 5);
+      await expect(
+        guard.beforeHandleMessage(
+          updateFrame("small", paragraph(), new Y.Doc()),
+        ),
+      ).rejects.toEqual(SERVER_BUSY);
+      expect(String(warn.mock.calls.at(-1)?.[0])).toContain("ws_server_busy");
+      // Room again once the other document unloads.
+      await unloaded(guard, "other");
+      await expect(
+        guard.beforeHandleMessage(
+          updateFrame("small", paragraph(), new Y.Doc()),
+        ),
+      ).resolves.toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("lets a delete-only update through past it, as at the size cap", async () => {
+    // The root sweep logs the test root once (`ws_root_rejected`).
+    const warn = quiet();
+    try {
+      const guard = guardWith({});
+      guard.recordStored("other", 2 * BUDGET);
+      const server = new Y.Doc();
+      server.getText("t").insert(0, "hello world");
+      guard.recordStored("small", 5);
+      const client = new Y.Doc();
+      Y.applyUpdate(client, Y.encodeStateAsUpdate(server));
+      const before = Y.encodeStateVector(client);
+      client.getText("t").delete(0, 5);
+      const deletion = Y.encodeStateAsUpdate(client, before);
+      await expect(
+        guard.beforeHandleMessage(updateFrame("small", deletion, server)),
+      ).resolves.toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("is off at 0: nothing is refused", async () => {
+    const guard = guardWith({ big: 10 * BUDGET }, 0);
+    guard.recordStored("other", 10 * BUDGET);
+    await expect(load(guard, "big")).resolves.toBeUndefined();
+    await expect(
+      guard.beforeHandleMessage(updateFrame("big", paragraph(), new Y.Doc())),
+    ).resolves.toBeUndefined();
   });
 });
