@@ -21,6 +21,7 @@ import {
   SCHEMA_REJECTED,
   SERVER_BUSY,
 } from "@/lib/security/hocus-document-guard";
+import { OPERATOR_CONTEXT } from "@/lib/sharing/share-comment-takedown";
 import deeplyNested from "@/tests/fixtures/deeply-nested.json";
 import emptyDoc from "@/tests/fixtures/empty-document.json";
 import mixedContent from "@/tests/fixtures/mixed-content.json";
@@ -1063,6 +1064,27 @@ describe("memory budget (HOCUS_MAX_LOADED_DOC_BYTES)", () => {
       await expect(
         loadIn(guard, instance, "next", new Y.Doc()),
       ).resolves.toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("lets an operator's takedown load past it", async () => {
+    const warn = quiet();
+    try {
+      const guard = guardWith({ "s-share": 300 });
+      guard.recordStored("full", BUDGET);
+      const takedown = (context: unknown) =>
+        guard.onLoadDocument({
+          context,
+          document: new Y.Doc(),
+          documentName: "s-share",
+          requestHeaders: new Headers(),
+        } as unknown as Parameters<Guard["onLoadDocument"]>[0]);
+      await expect(takedown({})).rejects.toEqual({ reason: "server_busy" });
+      await expect(takedown(OPERATOR_CONTEXT)).resolves.toBeUndefined();
+      // Its bytes still count.
+      expect(guard.heldBytes()).toBe(BUDGET + 300);
     } finally {
       warn.mockRestore();
     }

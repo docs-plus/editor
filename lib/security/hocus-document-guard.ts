@@ -85,6 +85,7 @@ import {
   hasRepeatedClientBlock,
   type UpdateDeleteSet,
 } from "@/lib/security/update-roots";
+import { isOperatorContext } from "@/lib/sharing/share-comment-takedown";
 import { isShareNamespace } from "@/lib/sharing/share-name";
 import { SHARE_SCHEMA_FLOOR } from "@/lib/sharing/share-schema";
 import { encodeOverlapHint } from "@/lib/sync/overlap-hint";
@@ -801,6 +802,7 @@ export class DocumentGuard implements Extension {
    * Runs before persistence reads the state (priority).
    */
   async onLoadDocument({
+    context,
     document,
     documentName,
     instance,
@@ -810,7 +812,9 @@ export class DocumentGuard implements Extension {
     const budget = this.options.maxLoadedBytes ?? 0;
     if (budget <= 0) return;
     const incoming = this.options.storedBytes?.(documentName) ?? 0;
-    if (!outsideMemoryBudget(documentName)) {
+    // An operator's takedown (a direct connection) must work while the
+    // server is busy; its document's bytes still count.
+    if (!outsideMemoryBudget(documentName) && !isOperatorContext(context)) {
       const held = this.heldBytes();
       if (held >= budget || held + incoming > budget)
         throw guardrailRefusal(SERVER_BUSY.reason, {
