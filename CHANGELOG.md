@@ -9,24 +9,6 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: the library axe test types only after Quick Open's focus return (#541)
-
-#### Fixed
-
-- **Tests:** "axe finds nothing in the sidebar, Quick Open and Move to…"
-  (`library-sidebar.spec.ts`) now waits, after Esc closes Quick Open, for
-  the dialog to leave and two animation frames before it types "work" to
-  reach the Work folder. Quick Open's dialog gives the row focus back as
-  it unmounts, and `focusSoon` (`library-context.tsx`) focuses it again a
-  frame later. In a merge-queue run that frame came late: the type-ahead
-  had reached Work and `focusSoon` moved focus back to Archive, so the
-  test failed both tries (Work selected, Archive focused). No product code
-  changes.
-
-#### Deploy
-
-- Nothing to deploy.
-
 ### Changed: every e2e first open of the palette waits for its chunks (#538)
 
 #### Changed
