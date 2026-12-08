@@ -9,6 +9,25 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the bubble's tab-switch listener test waits for the continue chip (#540)
+
+#### Fixed
+
+- **Tests:** "tab switch with the bubble open leaves no root and no
+  listeners" (`selection-bubble.spec.ts`) now waits, up to
+  `LAZY_CHUNK_TIMEOUT_MS`, for the continue chip's chunk before its first
+  listener count. The chip's recorder adds a `visibilitychange` and a
+  `pagehide` listener when that chunk loads on the first idle after the
+  editor mounts; under `next dev` on a busy CI runner it loaded after the
+  first count, so the second count read one more of each and the test
+  failed both tries (#539's run). The last count polls for up to 5 s, for
+  the last editor's recorder, which installs on its own first idle; a leak
+  still fails. No product code changes.
+
+#### Deploy
+
+- Nothing to do.
+
 ### Changed: every e2e first open of the palette waits for its chunks (#538)
 
 #### Changed
