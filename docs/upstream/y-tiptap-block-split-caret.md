@@ -102,13 +102,18 @@ run (a moved block).
 Upstream's recovery matches a block by its text and that text's
 occurrence, so with another paragraph holding the caret block's old text
 (`quickbrown` / `middle` / `quickbrown`), it finds that paragraph once the
-caret's block is split or joined, and the caret jumps there. A moved
-block is always a new node (its Yjs type is new), so a block the recovery
+caret's block is split or joined, and the caret jumps there. It recurses
+into the caret's list the same way, so in a list `quickbrown` /
+`middle` / `quickbrown` it finds the other item (#529). A moved block is
+always a new node (its Yjs type is new), so a text block the recovery
 finds outside the run that is the same node object in both documents (any
-of the old document's other top-level blocks, looked up by identity, since
-one update can add or remove blocks on both sides of it) is only a
-duplicate. That match is dropped (`unchangedElsewhere`), and the edit
-mapping decides.
+of the old document's other text blocks at any depth, looked up by
+identity, since one update can add or remove blocks on both sides of it)
+is only a duplicate. The check compares the text block itself, not its
+top-level block: a split list item makes its list a new node too. That
+match is dropped (`unchangedElsewhere`), and the edit mapping decides.
+Walking the old document's text blocks runs only when the recovery found
+a block outside the run.
 
 A remote keystroke in the caret's own block keeps its neighbours. It costs
 four neighbour lookups and nothing more. A split or join reads both runs'
@@ -152,7 +157,9 @@ then fixed five more cases and made none worse): against 3.3.1 itself,
 and of the 3,107 documents with a copied paragraph the earlier patch was
 wrong in 1,339 and this hunk in 650 (816 without any duplicate check). The in-block judge (10,000 cases) is
 unchanged: one case is fixed (a range end that Yjs lost) and none are
-worse.
+worse. The judge's blocks are top-level paragraphs, where a text block
+and its top-level block are the same node, so #529's per-text-block
+lookup gives the same answers there.
 
 ## Limits
 
@@ -189,7 +196,9 @@ TinyDocy ships this in its `bun patch` of 3.3.1:
   cover Enter before, after and at the caret. They also cover breaks and
   chips on either side, a list item, a range selection, pastes of two and
   three paragraphs (and empty ones), Backspace and Delete joins, and a
-  deletion across blocks.
+  deletion across blocks. A split list item with another item, a nested
+  item or an item of another list holding its text keeps the caret in
+  its own item (#529).
 - The judge fuzz above runs over five alphabets.
 - A Playwright test covers two browser windows
   (`tests/e2e/remote-block-split-caret.spec.ts`).

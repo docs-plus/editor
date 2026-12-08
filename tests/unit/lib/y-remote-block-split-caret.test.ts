@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import type { JSONContent } from "@tiptap/core";
-import { Fragment, Slice } from "@tiptap/pm/model";
+import {
+  Fragment,
+  type Node as ProseMirrorNode,
+  Slice,
+} from "@tiptap/pm/model";
 
 import type { CollabEditorFixture } from "../../helpers/collab-editor";
 import {
@@ -359,6 +363,96 @@ describe("another block with your paragraph's text", () => {
       expect(bodyShape(a, to + 1)).toBe("quick!brown");
       closeAll();
     }
+  });
+});
+
+describe("another list item with your item's text", () => {
+  // Upstream's recovery recurses into the caret's list and matches an
+  // item by its text and occurrence, so after a split of the caret's item
+  // it found the other item with the old text (#529). The list itself is
+  // a new node after the split, so the duplicate is told apart by its
+  // text block's identity, not its top-level block's.
+  const item = (...content: JSONContent[]): JSONContent => ({
+    type: "listItem",
+    content,
+  });
+  const list = (...items: JSONContent[]): JSONContent => ({
+    type: "bulletList",
+    content: items,
+  });
+
+  /** Every text block's text after the title, and where its content starts. */
+  const textBlocks = (doc: ProseMirrorNode) => {
+    const out: { text: string; start: number }[] = [];
+    doc.descendants((node, pos) => {
+      if (!node.isTextblock) return true;
+      out.push({ text: node.textContent, start: pos + 1 });
+      return false;
+    });
+    return out.slice(1);
+  };
+
+  /** Puts A's caret after `quickbr` in the `nth` text block, has B split it after `qu`, and types `!` in A. */
+  function splitAndType(blocks: JSONContent[], nth: number) {
+    const { a, b } = twoWindows(blocks);
+    const { start } = textBlocks(a.editor.state.doc)[nth];
+    a.editor.commands.setTextSelection(start + 7);
+    b.editor.commands.setTextSelection(start + 2);
+    b.editor.commands.splitListItem("listItem");
+    press(a, "!");
+    expectConverged(a, b);
+    // Without the empty paragraph the editor keeps after a trailing list.
+    return textBlocks(a.editor.state.doc)
+      .map(({ text }) => text)
+      .filter(Boolean);
+  }
+
+  it("keeps your caret in your item through an Enter before it (#529)", () => {
+    expect(
+      splitAndType(
+        [
+          list(
+            item(paragraph("quickbrown")),
+            item(paragraph("middle")),
+            item(paragraph("quickbrown")),
+          ),
+        ],
+        0,
+      ),
+    ).toEqual(["qu", "ickbr!own", "middle", "quickbrown"]);
+  });
+
+  it("keeps your caret in your nested item through an Enter before it", () => {
+    expect(
+      splitAndType(
+        [
+          list(
+            item(
+              paragraph("intro"),
+              list(
+                item(paragraph("quickbrown")),
+                item(paragraph("middle")),
+                item(paragraph("quickbrown")),
+              ),
+            ),
+          ),
+        ],
+        1,
+      ),
+    ).toEqual(["intro", "qu", "ickbr!own", "middle", "quickbrown"]);
+  });
+
+  it("keeps your caret in your item when the other is in another list", () => {
+    expect(
+      splitAndType(
+        [
+          list(item(paragraph("quickbrown"))),
+          paragraph("middle"),
+          list(item(paragraph("quickbrown"))),
+        ],
+        0,
+      ),
+    ).toEqual(["qu", "ickbr!own", "middle", "quickbrown"]);
   });
 });
 

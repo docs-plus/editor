@@ -668,8 +668,17 @@ export const EDITOR_CHUNK_MAIN_GROWTH_BYTES = 15_284;
  *   plugin is eager. A fix, not feature work. Clean builds on `main` at
  *   aa6d3a7 with #526, then the branch: production's flags 423,528 →
  *   424,463 B gz, default 415,436 → 416,354 B gz. 30,358 + 935 = 31,293.
+ * - A repeated list item no longer pulls the remote caret after a split
+ *   of the caret's item (#529): +8 B with production's flags, +14 B in
+ *   the default build. `unchangedElsewhere` compares the text block
+ *   upstream's recovery found with the old document's text blocks by
+ *   identity (one `descendants` walk) instead of the top-level block, so
+ *   another item of a split list is a duplicate too. A fix, not feature
+ *   work. Clean builds on `main` at 1b08ad9, then the branch: production's
+ *   flags 424,463 → 424,471 B gz, default 416,354 → 416,368 B gz.
+ *   31,293 + 8 = 31,301.
  */
-export const EDITOR_CHUNK_LEDGER_BYTES = 31_293;
+export const EDITOR_CHUNK_LEDGER_BYTES = 31_301;
 
 /**
  * The fence (D23): `main` plus the ledger, so unrelated work can't spend
@@ -695,13 +704,15 @@ export const EDITOR_CHUNK_BUDGET_BYTES =
  * = −17 B. 8,108 − 17 = 8,091. The Mermaid head (#526): P = D, 0 B.
  * The remote caret through a block split or join (#523): P 935 − D 918 = 17 B.
  * 8,091 + 17 = 8,108.
+ * A repeated list item after a split (#529): P 8 − D 14 = −6 B.
+ * 8,108 − 6 = 8,102.
  *
  * A PR that grows the production build by P and the default build by D (CI
  * prints both) raises `EDITOR_CHUNK_LEDGER_BYTES` by P, with its ledger
  * line, and this by P − D. A change to `deploy/production.env` alone is
  * all P.
  */
-export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_108;
+export const EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES = 8_102;
 
 /** The fence for a build: production's flags, or the default build. */
 export function editorChunkBudget(production: boolean): number {
