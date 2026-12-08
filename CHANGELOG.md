@@ -9,6 +9,26 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the Your formats tests wait for their lazy chunk (#533)
+
+#### Fixed
+
+- **Tests:** the first wait on Your formats after the Text style dropdown
+  opens (the "Your formats" group, "Save selection as format…" and the
+  Remove a format submenu, in `paint-format`, `toolbar-row` and `palette`
+  specs) now allows up to 15 s (`LAZY_CHUNK_TIMEOUT_MS`, as #528 did for
+  the "/" menu and shortcut sheet) instead of Playwright's 5 s. Your
+  formats is its own chunk, fetched on the dropdown's first open, and
+  under `next dev` on CI each new page fetches it again from a busy dev
+  server: #530's CI ran past 5 s on both tries with the menu open and
+  only the built-in styles drawn. The phone Aa sheet's formats ship in
+  the phone bar chunk, which is on screen before the sheet opens, so its
+  tests keep their timeouts.
+
+#### Deploy
+
+Nothing to deploy.
+
 ### Fixed: a repeated list item or quoted paragraph no longer pulls your caret after a collaborator splits or joins your block (#532)
 
 #### Fixed
