@@ -19,8 +19,7 @@ since the previous tag.
   Playwright's 5 s, and types only after it. The palette's chunks (about
   1.4 MB under `next dev`) can take past 5 s on a busy CI runner; a test in
   `rtl-interface-text.spec.ts` failed both tries in a merge-queue run that
-  way. Covered: the i18n surface capture (`captureSurfaces`, in every
-  shard), the palette leak cycle, Document and Download from the palette,
+  way. Covered: the i18n surface capture (`captureSurfaces`), the palette leak cycle, Document and Download from the palette,
   the Mermaid template, Comment and Comments in the web and library
   editors, Restore after Remove a format, the palette's chunk budget, and
   the opens after a failed palette or engine chunk comes back. The Recently
