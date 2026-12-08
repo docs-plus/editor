@@ -338,14 +338,19 @@ test.describe("Print on a phone", () => {
     page,
     browserName,
   }) => {
+    // It types a long document, and Linux WebKit slows several-fold while
+    // parallel workers share the runner's CPU.
+    test.slow();
     await stubShare(page, { can: true });
     await openLibrary(page);
     await newDocument(page, "Long");
-    for (let line = 1; line <= 45; line++) {
-      await page.keyboard.press("Enter");
-      await page.keyboard.type(`Line ${line} of a long document.`);
-    }
-    await expect(editor(page)).toContainText("Line 45 of a long document.");
+    // Short lines in one type call ("\n" presses Enter): while the nightly's
+    // other workers load its runner, Linux WebKit types at 21–25 ms a key,
+    // and 45 long lines (about 1,200 keys) then ran past 30 s. Each
+    // line is still a paragraph, and 45 of them still run past one screen.
+    const lines = Array.from({ length: 45 }, (_, i) => `\nLine ${i + 1}.`);
+    await page.keyboard.type(lines.join(""));
+    await expect(editor(page)).toContainText("Line 45.");
     await page.emulateMedia({ media: "print" });
     // No header, phone bar, sidebar or pill: the document only.
     await expect(page.locator(".lwp-bar")).toBeHidden();

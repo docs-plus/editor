@@ -9,6 +9,20 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the iPhone nightly's print test no longer times out (#531)
+
+#### Fixed
+
+- **`Print on a phone` timed out on the nightly's Mobile WebKit job**: it
+  typed 45 lines of about 26 letters (about 1,200 keys), and while the
+  job's parallel workers share the runner's CPU, Linux WebKit types at
+  21–25 ms a key, which ran past the 30 s timeout. The code before the
+  overnight batches (1207a20) timed out the same way on a re-run and passed
+  on retry once it ran alone, so it is CPU contention, not slower typing in
+  the app; the job's 10 new phone tests made a quiet retry unlikely. The
+  test now types `Line N.` in one action (about 70% fewer keys, the same
+  45 paragraphs and pages) and is marked slow.
+
 ### Fixed: the Your formats tests wait for their lazy chunk (#533)
 
 #### Fixed
