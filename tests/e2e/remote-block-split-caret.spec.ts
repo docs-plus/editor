@@ -1,6 +1,6 @@
 /**
  * A collaborator's Enter, paste of paragraphs or Backspace around your
- * caret (#523).
+ * caret (#523), also in a list item with another item's text (#529).
  *
  * Yjs can't follow a block split: y-tiptap keeps one half of the paragraph
  * in its Yjs text and types the other half's letters again in a new block,
@@ -35,45 +35,63 @@ async function connect(name: string) {
   return { doc, provider };
 }
 
-/** The server's body blocks' text, `§` between blocks. */
+/** A Yjs block's text blocks' text, in order (a list's items' too). */
+const yTextBlocks = (block: Y.XmlElement): string[] =>
+  block.nodeName === "paragraph"
+    ? [
+        block
+          .toArray()
+          .map((child) => (child instanceof Y.XmlText ? child.toString() : ""))
+          .join(""),
+      ]
+    : block
+        .toArray()
+        .flatMap((child) =>
+          child instanceof Y.XmlElement ? yTextBlocks(child) : [],
+        );
+
+/**
+ * The server's body text blocks' text, `§` between them, without the empty
+ * paragraph the editor keeps after a trailing list.
+ */
 const serverBody = (doc: Y.Doc) =>
   doc
     .getXmlFragment("default")
     .toArray()
     .slice(1)
-    .map((block) =>
-      (block as Y.XmlElement)
-        .toArray()
-        .map((child) => (child instanceof Y.XmlText ? child.toString() : ""))
-        .join(""),
-    )
+    .flatMap((block) => yTextBlocks(block as Y.XmlElement))
+    .filter(Boolean)
     .join("§");
 
-/** The page's body blocks' text, `§` between blocks. */
+/** The page's body text blocks' text, `§` between them, as `serverBody`. */
 const pageBody = (page: Page) =>
   page.evaluate(() => {
     const blocks: string[] = [];
-    window.__tiptap_editor?.state.doc.forEach((block, _, index) => {
-      if (index > 0) blocks.push(block.textContent);
+    window.__tiptap_editor?.state.doc.descendants((node) => {
+      if (!node.isTextblock) return true;
+      blocks.push(node.textContent);
+      return false;
     });
-    return blocks.join("§");
+    return blocks.slice(1).filter(Boolean).join("§");
   });
 
-/** Focuses the editor with the caret at `offset` in body block `block` (1 on). */
+/** Focuses the editor with the caret at `offset` in body text block `block` (1 on). */
 const caretAt = (page: Page, block: number, offset: number) =>
   page.evaluate(
     ([block, offset]) =>
       new Promise<void>((resolve) => {
         const editor = window.__tiptap_editor;
         if (!editor) return resolve();
-        let start = 0;
-        for (let i = 0; i < block; i += 1) {
-          start += editor.state.doc.child(i).nodeSize;
-        }
+        const starts: number[] = [];
+        editor.state.doc.descendants((node, pos) => {
+          if (!node.isTextblock) return true;
+          starts.push(pos + 1);
+          return false;
+        });
         editor
           .chain()
           .focus()
-          .setTextSelection(start + 1 + offset)
+          .setTextSelection(starts[block] + offset)
           .run();
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       }),
@@ -83,6 +101,8 @@ const caretAt = (page: Page, block: number, offset: number) =>
 const CASES: {
   name: string;
   blocks: string[];
+  /** The blocks are a bullet list's items. */
+  list?: boolean;
   /** A's caret: body block and offset. */
   caret: [number, number];
   /** B's caret before its edit. */
@@ -128,9 +148,25 @@ const CASES: {
     edit: (page) => page.keyboard.press("Enter"),
     expected: "qu§ickbr!own§middle§quickbrown",
   },
+  {
+    // #529: the same in a list. The split makes the list a new node, so
+    // the other item is told apart by its own identity.
+    name: "an Enter in your list item with the same text further down",
+    blocks: ["quickbrown", "middle", "quickbrown"],
+    list: true,
+    caret: [1, 7],
+    at: [1, 2],
+    edit: (page) => page.keyboard.press("Enter"),
+    expected: "qu§ickbr!own§middle§quickbrown",
+  },
 ];
 
-for (const { name, blocks, caret, at, edit, expected } of CASES) {
+const paragraph = (text: string) => ({
+  type: "paragraph",
+  content: [{ type: "text", text }],
+});
+
+for (const { name, blocks, list, caret, at, edit, expected } of CASES) {
   test(`${name} keeps your next keystroke before the same letter`, async ({
     browser,
   }) => {
@@ -148,10 +184,17 @@ for (const { name, blocks, caret, at, edit, expected } of CASES) {
               attrs: { level: 1 },
               content: [{ type: "text", text: "Split" }],
             },
-            ...blocks.map((text) => ({
-              type: "paragraph",
-              content: [{ type: "text", text }],
-            })),
+            ...(list
+              ? [
+                  {
+                    type: "bulletList",
+                    content: blocks.map((text) => ({
+                      type: "listItem",
+                      content: [paragraph(text)],
+                    })),
+                  },
+                ]
+              : blocks.map(paragraph)),
           ],
         }),
       ),

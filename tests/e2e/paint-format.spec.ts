@@ -11,7 +11,11 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { setTheme } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
-import { CHUNK_MARKERS, holdChunk } from "./helpers/lazy-chunk";
+import {
+  CHUNK_MARKERS,
+  holdChunk,
+  LAZY_CHUNK_TIMEOUT_MS,
+} from "./helpers/lazy-chunk";
 
 const text = (value: string, marks?: unknown[]) => ({
   type: "text",
@@ -787,9 +791,9 @@ test.describe("Your formats in the text style dropdown", () => {
     await select(page, "target");
     await styleMenu(page).click();
     const menu = page.getByRole("menu", { name: "Text style" });
-    await expect(
-      menu.getByRole("group", { name: "Your formats" }),
-    ).toBeVisible();
+    // Your formats is its own chunk, fetched on this first open.
+    const formats = menu.getByRole("group", { name: "Your formats" });
+    await expect(formats).toBeVisible({ timeout: LAZY_CHUNK_TIMEOUT_MS });
     const warning = menu.getByRole("menuitem", {
       name: "Warning",
       exact: true,
@@ -828,7 +832,10 @@ test.describe("Your formats in the text style dropdown", () => {
     const save = page.getByRole("menuitem", {
       name: "Save selection as format…",
     });
-    await expect(save).toHaveAttribute("aria-disabled", "true");
+    // Your formats is its own chunk, fetched on this first open.
+    await expect(save).toHaveAttribute("aria-disabled", "true", {
+      timeout: LAZY_CHUNK_TIMEOUT_MS,
+    });
     await expect(save).toHaveAccessibleDescription(
       "Select formatted text to save it.",
     );

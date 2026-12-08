@@ -9,6 +9,102 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: the RTL palette test waits for the palette's first open (#537)
+
+#### Changed
+
+- **`rtl-interface-text.spec.ts` waited only 5 s for the palette**: a first
+  open loads the palette's lazy chunk, which can take over 5 s on a busy CI
+  dev server, and it failed both tries in #531's merge-queue run. It now
+  uses `paletteFocus` (15 s) like every other palette first open. Batch 9
+  also merges #530, #531, #532 and #533.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the iPhone nightly's print test no longer times out (#531)
+
+#### Fixed
+
+- **`Print on a phone` timed out on the nightly's Mobile WebKit job**: it
+  typed 45 lines of about 26 letters (about 1,200 keys), and while the
+  job's parallel workers share the runner's CPU, Linux WebKit types at
+  21–25 ms a key, which ran past the 30 s timeout. The code before the
+  overnight batches (1207a20) timed out the same way on a re-run and passed
+  on retry once it ran alone, so it is CPU contention, not slower typing in
+  the app; the job's 10 new phone tests made a quiet retry unlikely. The
+  test now types `Line N.` in one action (about 70% fewer keys, the same
+  45 paragraphs and pages) and is marked slow.
+
+#### Deploy
+
+- Nothing to deploy.
+
+### Fixed: the Your formats tests wait for their lazy chunk (#533)
+
+#### Fixed
+
+- **Tests:** the first wait on Your formats after the Text style dropdown
+  opens (the "Your formats" group, "Save selection as format…" and the
+  Remove a format submenu, in `paint-format`, `toolbar-row` and `palette`
+  specs) now allows up to 15 s (`LAZY_CHUNK_TIMEOUT_MS`, as #528 did for
+  the "/" menu and shortcut sheet) instead of Playwright's 5 s. Your
+  formats is its own chunk, fetched on the dropdown's first open, and
+  under `next dev` on CI each new page fetches it again from a busy dev
+  server: #530's CI ran past 5 s on both tries with the menu open and
+  only the built-in styles drawn. The phone Aa sheet's formats ship in
+  the phone bar chunk, which is on screen before the sheet opens, so its
+  tests keep their timeouts.
+
+#### Deploy
+
+Nothing to deploy.
+
+### Fixed: a repeated list item or quoted paragraph no longer pulls your caret after a collaborator splits or joins your block (#532)
+
+#### Fixed
+
+- **A collaborator's Enter before your caret in a list item sent your
+  next keystroke to another item with the same text**: in a list
+  `quickbrown` / `middle` / `quickbrown`, with your caret after `quickbr`
+  in the first item, a collaborator's Enter after `qu` made your `!` land
+  in the last item (`qu` / `ickbrown` / `middle` / `quickbr!own`). It now
+  stays in your item (`qu` / `ickbr!own` / `middle` / `quickbrown`), also
+  in a nested list, in a blockquote's paragraphs, and when a deletion
+  across two items joins yours to the one before. Upstream's recovery
+  matches a block by its text and recurses into lists and quotes, and
+  #527's duplicate check compared top-level blocks by identity, but the
+  split or join makes the whole list or quote a new node. The
+  y-tiptap patch's `unchangedElsewhere` now compares the text block the
+  recovery found with the old document's text blocks at any depth (one
+  walk, only when the edit mapping found nothing), so an unchanged item
+  with the same text is dropped as a duplicate. Top-level paragraphs
+  behave as before.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 8 B gz with production's
+flags and 14 B in the default build (y-tiptap's sync plugin is eager),
+measured with clean builds on `main` at 1b08ad9 (424,463 → 424,471 B and
+416,354 → 416,368 B) and recorded in the D23 ledger:
+`EDITOR_CHUNK_LEDGER_BYTES` 31,293 → 31,301 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,108 → 8,102 B.
+
+### Changed: `Bundle fences (production flags)` is a required check (#530)
+
+#### Changed
+
+- **The production-flags bundle check now gates merges**: the owner added
+  `Bundle fences (production flags)` to the `Protect main` ruleset on
+  2026-12-08, so editor-chunk growth with production's flags on can't merge
+  without a ledger line. The deploy runbook, `tests/TESTING.md` and
+  `AGENTS.md` now say so, as does the `ci.yml` header comment.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: your caret stays before the same letter when a collaborator splits or joins its paragraph (#527)
 
 #### Fixed
