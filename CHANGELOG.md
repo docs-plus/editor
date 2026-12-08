@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Changed: `Bundle fences (production flags)` is a required check (#PRNUM)
+### Changed: `Bundle fences (production flags)` is a required check (#530)
 
 #### Changed
 
