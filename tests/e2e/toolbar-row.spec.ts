@@ -11,6 +11,7 @@ import {
 
 import { GECKO_ROLE_CRASH, setTheme } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { LAZY_CHUNK_TIMEOUT_MS } from "./helpers/lazy-chunk";
 
 const toolbar = (page: Page) => page.getByRole("toolbar");
 const toolbarButton = (page: Page, name: string) =>
@@ -896,11 +897,14 @@ test.describe("Style ▾ turn into (spec §7.4, BQ10, BQ11)", () => {
       await toolbarButton(page, "Text").click();
       const menu = page.getByRole("menu", { name: "Text style" });
       // Shared body: no Markdown chips, a trailing check cell, and Your
-      // formats below the block types in the row only.
+      // formats below the block types in the row only (its own chunk,
+      // fetched on this first open).
       await expect(
         menu.getByRole("menuitemradio", { name: "Text" }),
       ).toHaveAttribute("aria-checked", "true");
-      await expect(menu.getByText("Your formats")).toBeVisible();
+      await expect(menu.getByText("Your formats")).toBeVisible({
+        timeout: LAZY_CHUNK_TIMEOUT_MS,
+      });
       await menu.getByRole("menuitemradio", { name: item }).click();
       await expect(page.getByRole("menu")).toHaveCount(0);
       await expect.poll(() => blockOf(page, "Plain")).toBe(type);
