@@ -37,6 +37,10 @@ since the previous tag.
   test now types `Line N.` in one action (about 70% fewer keys, the same
   45 paragraphs and pages) and is marked slow.
 
+#### Deploy
+
+- Nothing to deploy.
+
 ### Fixed: the Your formats tests wait for their lazy chunk (#533)
 
 #### Fixed
