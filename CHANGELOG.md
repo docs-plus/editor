@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: the Linked-from row-cap unit test sets up in one commit (#542)
+### Fixed: the Linked-from row-cap unit test inserts its links in one commit (#542)
 
 #### Fixed
 

@@ -418,10 +418,16 @@ describe("derive.put (§4.3)", () => {
     // The links in one commit: one commit each was most of the test's time
     // (0.3 to 1 s on CI, once 5.4 s on a loaded runner).
     row("BEGIN").all();
-    for (const id of sources)
-      for (let ord = 0; ord < 5; ord += 1) linkRow(id, ord, target.linkKey);
-    linkRow(target.id, 0, target.linkKey); // to itself: no backlink
-    row("COMMIT").all();
+    try {
+      for (const id of sources)
+        for (let ord = 0; ord < 5; ord += 1) linkRow(id, ord, target.linkKey);
+      linkRow(target.id, 0, target.linkKey); // to itself: no backlink
+      row("COMMIT").all();
+    } catch (error) {
+      // Else shutdown's checkpoint fails too and hides this error.
+      row("ROLLBACK").all();
+      throw error;
+    }
 
     const page = library.linkedFrom(target.linkKey);
     expect(page.documents).toBe(450);
