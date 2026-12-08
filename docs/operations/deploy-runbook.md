@@ -285,7 +285,7 @@ run or connection). The sweep's `skippedDeletes` counts the same for images.
 
 ## CI checks and the merge queue
 
-CI (`.github/workflows/ci.yml`) reports two checks that the `main` ruleset
+CI (`.github/workflows/ci.yml`) reports three checks that the `main` ruleset
 (**Protect main**) requires. Their names are what the ruleset matches, so they
 must not change:
 
@@ -293,21 +293,14 @@ must not change:
 | --- | --- | --- |
 | `Lint, typecheck, unit tests, build` | `checks` | audit, Biome, ESLint, typecheck, unit tests, production build on the code defaults, its editor and library chunk fences |
 | `Playwright (Chromium)` | `e2e-gate` | passes only when the four `Playwright shard N/4` jobs, `Playwright perf (typing budget)` and `Playwright perf (features)` passed, or when the pull request changes only `docs/**` or Markdown files (outside `desktop/**`) and they were skipped |
+| `Bundle fences (production flags)` | `fences` | a production build with `deploy/production.env` applied as `deploy.sh` applies it, then the editor and library chunk fences and the desktop-only code check on that build (#475); runs on every event, drafts and docs-only changes included; required since 2026-12-08 (owner decision), so flag-on growth can't merge unrecorded |
 
 The desktop shell workflow (`.github/workflows/desktop-shell.yml`) adds a
-third check for the ruleset:
+fourth check for the ruleset:
 
 | Check | Job | What it covers |
 | --- | --- | --- |
 | `Desktop shell (gate)` | `gate` | passes only when `Renderer export (Linux)` and the three `Package, install and test` legs passed, or when a pull request is a draft or changes none of the shell's paths and they were skipped; in the merge queue it always builds |
-
-`Bundle fences (production flags)` (`fences`) builds with
-`deploy/production.env` applied as `deploy.sh` applies it and runs the editor
-and library chunk fences and the desktop-only code check on that build
-(#475). It runs on every event, drafts and docs-only changes included, but
-is not in the ruleset yet: the owner adds it under **Require status checks
-to pass** (recommended, so flag-on growth can't merge unrecorded; it is
-already named for that).
 
 The shard, perf and `Changed files` jobs are not required on their own:
 `Playwright (Chromium)` always runs and fails if any of them failed, was
@@ -336,13 +329,14 @@ pull requests ahead of it, and merges only what passed. CI already runs on
    - Only merge non-failing pull requests: on (**All green**).
    - Status check timeout: **60 minutes**.
 2. In the same ruleset, keep **Require status checks to pass** with exactly
-   `Lint, typecheck, unit tests, build`, `Playwright (Chromium)` and
-   `Desktop shell (gate)` (source: GitHub Actions). Do not add the shard,
+   `Lint, typecheck, unit tests, build`, `Playwright (Chromium)`,
+   `Bundle fences (production flags)` and `Desktop shell (gate)` (source:
+   GitHub Actions). Do not add the shard,
    perf, `Changed files`, renderer or package jobs.
 3. Save, then merge pull requests with **Merge when ready** (or
    `gh pr merge <n> --auto --merge`) instead of the merge button.
 
-Draft pull requests run the checks job only: `Playwright (Chromium)` passes
+Draft pull requests run the checks and fences jobs only: `Playwright (Chromium)` passes
 on a draft with a notice, and marking it ready for review starts the full
 run. Agent sessions open their pull requests as drafts and mark them ready
 when they are; a draft cannot enter the merge queue. The merge queue and

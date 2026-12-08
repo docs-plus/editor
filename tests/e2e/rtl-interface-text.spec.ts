@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { LAZY_CHUNK_TIMEOUT_MS } from "./helpers/lazy-chunk";
+import { paletteFocus } from "./helpers/palette";
 import { openStringsDoc } from "./helpers/ui-strings";
 
 /**
@@ -152,7 +153,7 @@ test.describe("English interface text in RTL", () => {
     await caretAtEnd(page);
     await page.keyboard.press("Alt+Slash");
     const palette = page.locator("[data-command-palette]");
-    await expect(palette).toBeVisible();
+    await expect(palette).toBeVisible(paletteFocus);
     expect(await misplacedPunctuation(palette)).toEqual([]);
     // "Search actions…": the hint sets its own direction, at the right.
     // Gecko ignores `unicode-bidi` on a placeholder (the hint stays as
