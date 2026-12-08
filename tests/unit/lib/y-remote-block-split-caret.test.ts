@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 
 import type { JSONContent } from "@tiptap/core";
-import { Fragment, Slice } from "@tiptap/pm/model";
+import {
+  Fragment,
+  type Node as ProseMirrorNode,
+  Slice,
+} from "@tiptap/pm/model";
 
 import type { CollabEditorFixture } from "../../helpers/collab-editor";
 import {
@@ -359,6 +363,154 @@ describe("another block with your paragraph's text", () => {
       expect(bodyShape(a, to + 1)).toBe("quick!brown");
       closeAll();
     }
+  });
+});
+
+describe("another nested block with your block's text", () => {
+  // Upstream's recovery recurses into the caret's list or quote and
+  // matches a block by its text and occurrence, so after a split or join
+  // of the caret's item it found the other item with the old text (#529).
+  // The list or quote itself is a new node after the change, so the
+  // duplicate is told apart by its text block's identity, not its
+  // top-level block's.
+  const item = (...content: JSONContent[]): JSONContent => ({
+    type: "listItem",
+    content,
+  });
+  const list = (...items: JSONContent[]): JSONContent => ({
+    type: "bulletList",
+    content: items,
+  });
+
+  /** Every text block's text after the title, and where its content starts. */
+  const textBlocks = (doc: ProseMirrorNode) => {
+    const out: { text: string; start: number }[] = [];
+    doc.descendants((node, pos) => {
+      if (!node.isTextblock) return true;
+      out.push({ text: node.textContent, start: pos + 1 });
+      return false;
+    });
+    return out.slice(1);
+  };
+
+  /** Puts A's caret at `caret` in the `nth` text block, runs B's `edit` with every text block's start, types `!` in A, and returns the text blocks' texts. */
+  function nestedAfterRemote(
+    blocks: JSONContent[],
+    nth: number,
+    caret: number,
+    edit: (b: CollabEditorFixture, starts: number[]) => void,
+  ) {
+    const { a, b } = twoWindows(blocks);
+    const starts = textBlocks(a.editor.state.doc).map(({ start }) => start);
+    a.editor.commands.setTextSelection(starts[nth] + caret);
+    edit(b, starts);
+    press(a, "!");
+    expectConverged(a, b);
+    // Without the empty paragraph the editor keeps after a trailing list.
+    return textBlocks(a.editor.state.doc)
+      .map(({ text }) => text)
+      .filter(Boolean);
+  }
+
+  /** Puts A's caret after `quickbr` in the `nth` text block, has B split it after `qu`, and types `!` in A. */
+  const splitAndType = (
+    blocks: JSONContent[],
+    nth: number,
+    split = (b: CollabEditorFixture) =>
+      b.editor.commands.splitListItem("listItem"),
+  ) =>
+    nestedAfterRemote(blocks, nth, 7, (b, starts) => {
+      b.editor.commands.setTextSelection(starts[nth] + 2);
+      split(b);
+    });
+
+  it("keeps your caret in your item through an Enter before it (#529)", () => {
+    expect(
+      splitAndType(
+        [
+          list(
+            item(paragraph("quickbrown")),
+            item(paragraph("middle")),
+            item(paragraph("quickbrown")),
+          ),
+        ],
+        0,
+      ),
+    ).toEqual(["qu", "ickbr!own", "middle", "quickbrown"]);
+  });
+
+  it("keeps your caret in your nested item through an Enter before it", () => {
+    expect(
+      splitAndType(
+        [
+          list(
+            item(
+              paragraph("intro"),
+              list(
+                item(paragraph("quickbrown")),
+                item(paragraph("middle")),
+                item(paragraph("quickbrown")),
+              ),
+            ),
+          ),
+        ],
+        1,
+      ),
+    ).toEqual(["intro", "qu", "ickbr!own", "middle", "quickbrown"]);
+  });
+
+  it("keeps your caret in your item when the other is in another list", () => {
+    expect(
+      splitAndType(
+        [
+          list(item(paragraph("quickbrown"))),
+          paragraph("middle"),
+          list(item(paragraph("quickbrown"))),
+        ],
+        0,
+      ),
+    ).toEqual(["qu", "ickbr!own", "middle", "quickbrown"]);
+  });
+
+  it("keeps your caret in your quoted paragraph through an Enter before it", () => {
+    expect(
+      splitAndType(
+        [
+          {
+            type: "blockquote",
+            content: [
+              paragraph("quickbrown"),
+              paragraph("middle"),
+              paragraph("quickbrown"),
+            ],
+          },
+        ],
+        0,
+        (b) => b.editor.commands.splitBlock(),
+      ),
+    ).toEqual(["qu", "ickbr!own", "middle", "quickbrown"]);
+  });
+
+  it("keeps your caret in your item through a deletion joining it to the one before", () => {
+    expect(
+      nestedAfterRemote(
+        [
+          list(
+            item(paragraph("abcdef")),
+            item(paragraph("quickbrown")),
+            item(paragraph("middle")),
+            item(paragraph("quickbrown")),
+          ),
+        ],
+        1,
+        3,
+        (b, starts) =>
+          b.editor.commands.deleteRange({
+            from: starts[0] + 3,
+            to: starts[1] + 1,
+          }),
+      ),
+    ).toEqual(["abcui!ckbrown", "middle", "quickbrown"]);
   });
 });
 

@@ -9,6 +9,36 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: a repeated list item or quoted paragraph no longer pulls your caret after a collaborator splits or joins your block (#532)
+
+#### Fixed
+
+- **A collaborator's Enter before your caret in a list item sent your
+  next keystroke to another item with the same text**: in a list
+  `quickbrown` / `middle` / `quickbrown`, with your caret after `quickbr`
+  in the first item, a collaborator's Enter after `qu` made your `!` land
+  in the last item (`qu` / `ickbrown` / `middle` / `quickbr!own`). It now
+  stays in your item (`qu` / `ickbr!own` / `middle` / `quickbrown`), also
+  in a nested list, in a blockquote's paragraphs, and when a deletion
+  across two items joins yours to the one before. Upstream's recovery
+  matches a block by its text and recurses into lists and quotes, and
+  #527's duplicate check compared top-level blocks by identity, but the
+  split or join makes the whole list or quote a new node. The
+  y-tiptap patch's `unchangedElsewhere` now compares the text block the
+  recovery found with the old document's text blocks at any depth (one
+  walk, only when the edit mapping found nothing), so an unchanged item
+  with the same text is dropped as a duplicate. Top-level paragraphs
+  behave as before.
+
+#### Deploy
+
+Nothing to do. The editor chunk group grows 8 B gz with production's
+flags and 14 B in the default build (y-tiptap's sync plugin is eager),
+measured with clean builds on `main` at 1b08ad9 (424,463 → 424,471 B and
+416,354 → 416,368 B) and recorded in the D23 ledger:
+`EDITOR_CHUNK_LEDGER_BYTES` 31,293 → 31,301 B and
+`EDITOR_CHUNK_PRODUCTION_FLAGS_BYTES` 8,108 → 8,102 B.
+
 ### Changed: `Bundle fences (production flags)` is a required check (#530)
 
 #### Changed
