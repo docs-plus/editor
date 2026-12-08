@@ -9,6 +9,27 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Changed: every e2e first open of the palette waits for its chunks (#538)
+
+#### Changed
+
+- **Tests:** every first Alt+/ on a page in the e2e suite now waits up to
+  15 s for the palette's search to take focus (`openPalette` in
+  `tests/e2e/helpers/palette.ts`, `PALETTE_FIRST_OPEN_MS`) instead of
+  Playwright's 5 s, and types only after it. The palette's chunks (about
+  1.4 MB under `next dev`) can take past 5 s on a busy CI runner; a test in
+  `rtl-interface-text.spec.ts` failed both tries in a merge-queue run that
+  way. Covered: the i18n surface capture (`captureSurfaces`), the palette leak cycle, Document and Download from the palette,
+  the Mermaid template, Comment and Comments in the web and library
+  editors, Restore after Remove a format, the palette's chunk budget, and
+  the opens after a failed palette or engine chunk comes back. The Recently
+  closed menu, its own lazy chunk, waits `LAZY_CHUNK_TIMEOUT_MS` on its
+  first open. Later waits keep their defaults; no product code changes.
+
+#### Deploy
+
+Nothing to deploy.
+
 ### Changed: the RTL palette test waits for the palette's first open (#537)
 
 #### Changed

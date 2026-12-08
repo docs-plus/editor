@@ -1,6 +1,7 @@
 import { type CDPSession, expect, type Page, test } from "@playwright/test";
 
 import { EditorPage } from "./helpers/editor-page";
+import { openPalette } from "./helpers/palette";
 
 /**
  * HoE gate for PR E: window/document listeners and the heap return to
@@ -102,7 +103,7 @@ async function heapUsed(cdp: CDPSession): Promise<number> {
 }
 
 async function paletteCycle(page: Page): Promise<void> {
-  await page.keyboard.press("Alt+Slash");
+  await openPalette(page);
   await expect(page.locator(PALETTE)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(PALETTE)).toHaveCount(0);
