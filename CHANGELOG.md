@@ -9,7 +9,7 @@ since the previous tag.
 
 ## [Unreleased]
 
-### Fixed: the iPhone nightly's print test no longer times out (#PRNUM)
+### Fixed: the iPhone nightly's print test no longer times out (#531)
 
 #### Fixed
 
