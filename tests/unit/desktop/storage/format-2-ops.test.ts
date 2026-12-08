@@ -434,7 +434,9 @@ describe("derive.put (§4.3)", () => {
       .sort()
       .slice(0, 2_000);
     expect(kept).toEqual(first);
-  });
+    // About 2,700 commits of setup: 0.3 s on CI, once 5.4 s on a loaded
+    // runner, past bun's 5 s default. It checks results, not speed.
+  }, 30_000);
 
   test("Linked from orders by the last open, never-opened sources last", () => {
     const target = library.createDoc({ title: "Target" });

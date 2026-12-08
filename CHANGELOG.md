@@ -9,6 +9,21 @@ since the previous tag.
 
 ## [Unreleased]
 
+### Fixed: the Linked-from row-cap unit test gets 30 s (#542)
+
+#### Fixed
+
+- **Tests:** "Linked from past the row cap" (`format-2-ops.test.ts`) now has
+  a 30 s timeout instead of bun's 5 s default. Its setup makes about 2,700
+  storage commits (450 documents and 2,250 links). It takes about 0.3 s on
+  CI, but in one merge-queue run it took 5.4 s on a loaded runner and failed
+  the required unit check. It checks results, not speed. No product code
+  changes.
+
+#### Deploy
+
+- Nothing to deploy.
+
 ### Changed: every e2e first open of the palette waits for its chunks (#538)
 
 #### Changed
