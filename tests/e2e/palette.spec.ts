@@ -1595,7 +1595,7 @@ test.describe("palette budget", () => {
         }),
       );
     });
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await expect(page.locator(PALETTE)).toBeVisible();
     await page.waitForLoadState("networkidle");
     await Promise.all(pending);

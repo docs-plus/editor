@@ -12,6 +12,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { setTheme } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
 import { CHUNK_MARKERS, holdChunk } from "./helpers/lazy-chunk";
+import { openPalette } from "./helpers/palette";
 
 const text = (value: string, marks?: unknown[]) => ({
   type: "text",
@@ -913,7 +914,7 @@ test.describe("Your formats in the text style dropdown", () => {
     expect(await stored()).toEqual(["Note"]);
 
     await page.locator(".tiptap").focus();
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     const palette = page.locator("[data-command-palette]");
     const suggested = palette.getByRole("group", { name: "Suggested here" });
     const restore = suggested.getByRole("option").first();

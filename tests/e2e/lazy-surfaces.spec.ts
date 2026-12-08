@@ -9,7 +9,12 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { openToolbarTestDoc } from "./helpers/a11y";
 import { typeInNewParagraphAtEnd } from "./helpers/editor-page";
-import { CHUNK_MARKERS, interceptChunk } from "./helpers/lazy-chunk";
+import {
+  CHUNK_MARKERS,
+  interceptChunk,
+  LAZY_CHUNK_TIMEOUT_MS,
+} from "./helpers/lazy-chunk";
+import { openPalette, paletteFocus, paletteSearch } from "./helpers/palette";
 
 const row = (page: Page) =>
   page.locator('[role="toolbar"][data-variant="fixed"]');
@@ -188,7 +193,7 @@ test.describe("lazy surface chunks", () => {
 
     // Back online: the next Alt+/ opens it.
     await restore();
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await expect(palette).toBeVisible();
     await expect(
       page.getByRole("combobox", { name: "Search actions" }),
@@ -204,6 +209,7 @@ test.describe("lazy surface chunks", () => {
     await expect(pill).toContainText(PALETTE_FAILED, { timeout: 10_000 });
     await restore();
     await pill.getByRole("button", { name: /^Retry/ }).click();
+    await expect(paletteSearch(page)).toBeFocused(paletteFocus);
     await expect(page.locator("[data-command-palette]")).toBeVisible();
     await expect(
       page.getByRole("combobox", { name: "Search actions" }),
@@ -294,7 +300,7 @@ test.describe("lazy surface chunks", () => {
         '[data-command-palette] [cmdk-item][data-action-id="repeat.apply"]',
       )
       .last();
-    await page.keyboard.press("Alt+Slash");
+    await openPalette(page);
     await page.keyboard.type("repeat formatting");
     // Loading is never a state the user sees (design pass §6).
     await expect(repeatRow).toBeVisible();
@@ -310,7 +316,10 @@ test.describe("lazy surface chunks", () => {
     await restore();
     await page.keyboard.press("Alt+Slash");
     await page.keyboard.type("repeat formatting");
-    await expect(repeatRow).toContainText("Nothing to repeat yet");
+    // The engine's chunk, fetched again on this open.
+    await expect(repeatRow).toContainText("Nothing to repeat yet", {
+      timeout: LAZY_CHUNK_TIMEOUT_MS,
+    });
     await page.keyboard.press("Escape");
   });
 

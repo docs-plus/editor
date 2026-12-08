@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { expectNoSeriousA11yViolations } from "./helpers/a11y";
 import { EditorPage } from "./helpers/editor-page";
+import { openPalette } from "./helpers/palette";
 
 /*
  * P2.12's surfaces (details spec §5: E2 hint, E3 word count, E4 block move
@@ -276,16 +277,12 @@ test.describe("⋯ › Document", () => {
 });
 
 test.describe("palette (Alt+/)", () => {
-  const palette = (page: Page) =>
-    page.locator("[data-command-palette]").getByRole("combobox");
-
   test("lists Block in Format and Document in View, and runs them", async ({
     page,
   }) => {
     await open(page);
     await caretIn(page, "Alpha");
-    await page.keyboard.press("Alt+/");
-    await expect(palette(page)).toBeFocused();
+    await openPalette(page);
     await page.keyboard.type("move block down");
     const option = page.getByRole("option", { name: /Move block down/ });
     await expect(option).toBeVisible();
