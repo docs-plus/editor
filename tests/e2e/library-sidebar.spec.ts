@@ -765,6 +765,18 @@ test.describe("accessibility", () => {
       await expect(page.getByRole("option").first()).toBeVisible();
       expect((await scan()).violations).toEqual([]);
       await page.keyboard.press("Escape");
+      // The dialog unmounts on Esc and gives the row focus back at once;
+      // `focusSoon` focuses the row again a frame later and would undo a
+      // type-ahead that ran first (CI: Work selected, Archive focused).
+      // Wait past that frame.
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+      await expect.poll(() => activeKey(page)).toBe("folder:f-archive");
 
       await typeTo(page, "work", "folder:f-work");
       await openRowMenu(page);

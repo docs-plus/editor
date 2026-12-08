@@ -21,7 +21,12 @@ import {
 } from "./helpers/a11y";
 import { dispatchClipboardEvent } from "./helpers/clipboard-event";
 import { EditorPage } from "./helpers/editor-page";
-import { CHUNK_MARKERS, holdChunk, interceptChunk } from "./helpers/lazy-chunk";
+import {
+  CHUNK_MARKERS,
+  holdChunk,
+  interceptChunk,
+  LAZY_CHUNK_TIMEOUT_MS,
+} from "./helpers/lazy-chunk";
 import { listenerCounts } from "./helpers/listener-counts";
 
 const SCREENS = ".superpowers/screens-r2-bubble";
@@ -2014,6 +2019,19 @@ test.describe("selection bubble controller (spec §12.1)", () => {
   }) => {
     test.skip(browserName !== "chromium", "CDP only");
     test.setTimeout(120_000);
+    // The continue recorder adds a `visibilitychange` and a `pagehide`
+    // listener once its lazy chunk loads, on the first idle after the
+    // editor mounts. Under `next dev` on CI that chunk can arrive after the
+    // first count, so wait for it: otherwise the second count is one more.
+    let chipServed = false;
+    const restore = await interceptChunk(
+      page,
+      CHUNK_MARKERS.continueChip,
+      async (route, response) => {
+        await route.fulfill({ response });
+        chipServed = true;
+      },
+    );
     await openDoc(page);
     const id = await docTabId(page);
     // Warm up: both editors, their chunks and the bubble chunk exist.
@@ -2027,7 +2045,12 @@ test.describe("selection bubble controller (spec §12.1)", () => {
     });
     await expect(bubble(page)).toHaveCount(0);
     const cdp = await page.context().newCDPSession(page);
-    // Past collab-session's deferred release (1 s).
+    await expect
+      .poll(() => chipServed, { timeout: LAZY_CHUNK_TIMEOUT_MS })
+      .toBe(true);
+    await restore();
+    // Past collab-session's deferred release (1 s), and the recorder's
+    // install once the chip chunk has run.
     await page.waitForTimeout(PAST_RELEASE_MS);
     const before = await listenerCounts(cdp);
 
@@ -2045,12 +2068,16 @@ test.describe("selection bubble controller (spec §12.1)", () => {
       await page.evaluate(() => window.__tiptap_editor?.state.selection.empty),
     ).toBe(true);
     await page.waitForTimeout(PAST_RELEASE_MS);
+    // The last editor's recorder installs on its first idle, which a busy
+    // runner can hold past the wait above: poll. A leak never goes away.
+    await expect
+      .poll(() => listenerCounts(cdp), { timeout: 5_000 })
+      .toEqual(before);
     const after = await listenerCounts(cdp);
     test.info().annotations.push({
       type: "document + window listeners",
       description: `${JSON.stringify(before)} → ${JSON.stringify(after)}`,
     });
-    expect(after).toEqual(before);
   });
 
   test("a collaborator deleting the selection hides the bubble", async ({
