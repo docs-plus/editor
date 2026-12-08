@@ -96,7 +96,9 @@ manual, but:
   shares (`MAX_TOTAL_SHARES`) at 8 MiB each, the database can reach about
   32 GiB, up from 8 GiB, and the purge's backups copy it: a dated
   `VACUUM INTO` copy each day kept 14 days, plus `db-first.sqlite` kept
-  forever.
+  forever, so about 15 × 32 GiB ≈ 480 GiB at worst with backups.
+- **Check free disk on the host before deploying**, against that worst
+  case.
 
 ### Fixed: a key pressed as a library dialog closes keeps its focus (#544)
 

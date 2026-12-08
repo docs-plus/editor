@@ -133,7 +133,7 @@ module.exports = {
         // WS_CONNECTION_LIMIT, 30). Bun holds a whole frame, up to the
         // frame cap (8.06 MiB), before Hocus sees it, so each socket can
         // pin one. A browser tab multiplexes every document on one socket;
-        // each /s/ page and each desktop window with a live document opens
+        // each /s/ page and each live document open in the desktop app opens
         // one more. 12 covers a person with many tabs, while the connection
         // limits (10 sandbox and 10 share documents per IP) bound what they
         // can open anyway.

@@ -80,12 +80,14 @@ This runbook covers operational handling for TinyDocy demo abuse guardrails:
 - `WS_SOCKETS_PER_IP` (default 3x `WS_CONNECTION_LIMIT`; production `12`),
   `MAX_WS_SOCKETS=5000`, `WS_UPGRADE_RATE_LIMIT=60` per minute: admission at the
   WebSocket upgrade, before any document auth; rejected upgrades get HTTP 429/503.
+  An upgrade refused by `WS_SOCKETS_PER_IP` is a bare HTTP 429, so the person sees the
+  document connecting or the server unreachable, not the busy notice.
   Bun buffers a whole frame, up to `HOCUS_MAX_PAYLOAD_BYTES` (8,454,144 B in
   production), before Hocus sees any of it, so every open socket can pin one frame's
   worth: 30 unauthenticated sockets from one address each holding an unfinished
   8.3 MB frame took Hocus to 292 MiB (2026-12-08). Production allows 12 per address
   (about 100 MB at worst): a browser tab multiplexes every document on one socket,
-  and each `/s/` page and each desktop window with a live document opens one more,
+  and each `/s/` page and each live document open in the desktop app opens one more,
   while the connection limits (10 sandbox and 10 share documents per address) bound
   what one address can open anyway. Many people behind one address (an office NAT)
   share the 12; raise it if `ws_upgrade_rejected` with `ws_sockets_per_ip` shows
